@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +24,10 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         self.assertIn("FROM channels WHERE id = 42 FOR UPDATE;", sql)
         self.assertIn("SHA2(CONCAT(base_url, 0x00, `key`), 256)", sql)
         self.assertIn("source.`key`", sql)
-        self.assertIn("source.base_url", sql)
+        self.assertIn(
+            f"REGEXP_REPLACE(source.base_url, {completion.sync.sql_quote(completion.ROUTE_BASE_URL_SUFFIX)}, '', 1, 1, 'c')",
+            sql,
+        )
         self.assertIn("INSERT INTO abilities", sql)
         self.assertIn("UPDATE test_price;\nCOMMIT;", sql)
         self.assertNotIn("UPDATE channels SET", sql)
@@ -32,6 +36,19 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         pricing.assert_called_once_with(
             {"claude-sonnet-5-5": completion.sync.CLAUDE_COMPLETION_PRICES["claude-sonnet-5-5"]},
         )
+
+    def test_route_base_url_keeps_origin_and_non_version_path(self) -> None:
+        for source, expected in (
+            ("https://example.invalid", "https://example.invalid"),
+            ("https://example.invalid/", "https://example.invalid"),
+            ("https://example.invalid/v1", "https://example.invalid"),
+            ("https://example.invalid/v1/", "https://example.invalid"),
+            ("https://example.invalid/proxy/v1///", "https://example.invalid/proxy"),
+            ("https://example.invalid/v10/", "https://example.invalid/v10"),
+            ("https://example.invalid/v1/proxy/", "https://example.invalid/v1/proxy"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(re.sub(completion.ROUTE_BASE_URL_SUFFIX, "", source, count=1), expected)
 
     def test_dry_run_and_manually_disabled_route_leave_configuration_alone(self) -> None:
         tags = completion.selected_routes(["claude-opus-5"])

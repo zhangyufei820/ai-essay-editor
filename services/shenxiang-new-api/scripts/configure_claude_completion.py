@@ -20,6 +20,8 @@ SOURCE_SHAPE_SQL = (
     "AND REGEXP_LIKE(`key`, '^[[:graph:]]{16,}$', 'c') "
     "AND LEFT(`key`, 1) NOT IN ('[', '{')"
 )
+# The Chat and Claude Messages adaptors both need a base URL before /v1.
+ROUTE_BASE_URL_SUFFIX = r"/v1/*$|/+$"
 
 
 def selected_routes(models: list[str]) -> tuple[str, ...]:
@@ -91,6 +93,7 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
         ])
 
     group = sync.sql_quote(sync.CLAUDE_COMPLETION_GROUP)
+    base_url = f"REGEXP_REPLACE(source.base_url, {sync.sql_quote(ROUTE_BASE_URL_SUFFIX)}, '', 1, 1, 'c')"
     for tag in tags:
         source, model, priority = sync.CLAUDE_COMPLETION_CHANNELS[tag]
         source_id, _ = sources[source]
@@ -104,7 +107,7 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
             "INSERT INTO channels (type, `key`, status, name, weight, created_time, test_time, "
             "response_time, base_url, models, `group`, model_mapping, priority, auto_ban, tag, remark, settings) "
             f"SELECT 1, source.`key`, 1, {sync.sql_quote('Claude ' + model.removeprefix('claude-'))}, "
-            f"100, @now, 0, 0, source.base_url, {model_literal}, {group}, {mapping}, {priority}, "
+            f"100, @now, 0, 0, {base_url}, {model_literal}, {group}, {mapping}, {priority}, "
             f"1, {target_tag}, '独立 Claude 模型链路', '{{}}' FROM channels AS source WHERE source.id = {source_id};",
             "SET @claude_channel_id := LAST_INSERT_ID();",
             "INSERT INTO abilities (`group`, model, channel_id, enabled, priority, weight, tag) "
