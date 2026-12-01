@@ -88,7 +88,7 @@ class ConfigurePdhlzyClaudeTest(unittest.TestCase):
         self.assertEqual(completion_ratios["claude-fable-5"], 5)
         self.assertEqual(cache_ratios["claude-fable-5"], 0.1)
         self.assertEqual(create_cache_ratios["claude-fable-5"], 1.25)
-        self.assertAlmostEqual(model_ratios["claude-opus-5"], 5 / 14)
+        self.assertAlmostEqual(model_ratios["claude-opus-5"] * 14 * .22, 1.8)
         self.assertEqual(completion_ratios["claude-opus-5"], 5)
         self.assertEqual(cache_ratios["claude-opus-5"], 0.1)
         self.assertEqual(create_cache_ratios["claude-opus-5"], 1.25)
@@ -98,8 +98,9 @@ class ConfigurePdhlzyClaudeTest(unittest.TestCase):
         self.assertEqual(
             self.module.model_description("claude-opus-5"),
             "Claude claude-opus-5｜Kiro 稳定版 0.22x｜"
-            "输入人民币 ¥1.1000/M Tokens｜输出人民币 ¥5.5000/M Tokens｜"
-            "缓存读取人民币 ¥0.1100/M Tokens｜缓存写入人民币 ¥1.3750/M Tokens",
+            "输入人民币 ¥1.8000/M Tokens｜输出人民币 ¥9.0000/M Tokens｜"
+            "缓存读取人民币 ¥0.1800/M Tokens｜5分钟缓存写入人民币 ¥2.2500/M Tokens｜"
+            "1小时缓存写入人民币 ¥3.6000/M Tokens",
         )
 
     def test_sql_disables_legacy_channels_and_pins_claude_tokens(self) -> None:

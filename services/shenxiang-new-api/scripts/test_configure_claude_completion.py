@@ -92,3 +92,25 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         self.assertNotIn(f"SELECT 'kiro-stable', '{model}'", sql)
         self.assertIn(f"WHERE c.tag = '{tag}' AND NOT (", sql)
         self.assertIn(f"AND a.model = '{model}' AND a.`group` = 'kiro-stable'", sql)
+
+    def test_repricing_updates_only_existing_route_price_options(self) -> None:
+        tags = completion.selected_routes([])
+        with (
+            patch.object(completion, "inspect_routes", return_value=dict.fromkeys(tags, "enabled")),
+            patch.object(completion.sync, "parse_json_option", return_value={"kiro-stable": 0.22}),
+            patch.object(completion.sync, "usd_exchange_rate", return_value=completion.sync.Decimal("7.3")),
+            patch.object(completion.sync, "mysql_exec") as write,
+        ):
+            preview = completion.run(tags, apply=False, pricing_only=True)
+            write.assert_not_called()
+            self.assertEqual(completion.run(tags, apply=True, pricing_only=True)["prices_cny_per_million"], preview["prices_cny_per_million"])
+
+        sql = write.call_args.args[0]
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("billing_setting.billing_expr", sql)
+        self.assertIn("UPDATE models SET description", sql)
+        self.assertNotIn("INSERT INTO models", sql)
+        self.assertNotIn("INSERT INTO channels", sql)
+        self.assertNotIn("UPDATE channels", sql)
+        self.assertNotIn("abilities", sql)
+        self.assertTrue(sql.endswith("COMMIT;"))

@@ -401,15 +401,16 @@ class ClaudeCnyPrice(NamedTuple):
     output_cny: Decimal
     cache_read_cny: Decimal
     cache_create_cny: Decimal
+    cache_create_1h_cny: Decimal
 
 
-CLAUDE_EXISTING_OPUS5_PRICE = ClaudeCnyPrice(Decimal("5"), Decimal("25"), Decimal("0.5"), Decimal("6.25"))
-# Website base rates in CNY per million tokens, before the stable group multiplier.
+# Effective website prices in CNY per million tokens, including the stable group multiplier.
 CLAUDE_COMPLETION_PRICES = {
-    "claude-fable-5-1": ClaudeCnyPrice(Decimal("10"), Decimal("50"), Decimal("0.25"), Decimal("12.5")),
-    "claude-opus-5": CLAUDE_EXISTING_OPUS5_PRICE,
-    "claude-opus-5-5": ClaudeCnyPrice(Decimal("4"), Decimal("20"), Decimal("0.20"), Decimal("5")),
-    "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("2"), Decimal("10"), Decimal("0.10"), Decimal("2.5")),
+    "claude-fable-5-1": ClaudeCnyPrice(Decimal("3.6"), Decimal("18"), Decimal("0.36"), Decimal("4.5"), Decimal("7.2")),
+    "claude-opus-5": ClaudeCnyPrice(Decimal("1.8"), Decimal("9"), Decimal("0.18"), Decimal("2.25"), Decimal("3.6")),
+    # Geek2API charged its standard write rate on explicit 1h requests for both models.
+    "claude-opus-5-5": ClaudeCnyPrice(Decimal("1.8"), Decimal("9"), Decimal("0.09"), Decimal("2.25"), Decimal("2.25")),
+    "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("0.9"), Decimal("4.5"), Decimal("0.09"), Decimal("1.125"), Decimal("1.125")),
 }
 CLAUDE_ALLOWED_MODELS = [
     "claude-fable-5",
@@ -1431,16 +1432,29 @@ def sync_public_openai_text_pricing(models: tuple[str, ...] | None = None) -> No
     upsert_json_string_option("billing_setting.billing_expr", billing_exprs)
 
 
-def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice]) -> list[str]:
+def claude_stable_price_description(model: str, price: ClaudeCnyPrice) -> str:
+    return (
+        f"Claude {model}｜Kiro 稳定版 {CLAUDE_STABLE_GROUP_RATIO}x｜"
+        f"输入人民币 ¥{price.input_cny:.4f}/M Tokens｜输出人民币 ¥{price.output_cny:.4f}/M Tokens｜"
+        f"缓存读取人民币 ¥{price.cache_read_cny:.4f}/M Tokens｜"
+        f"5分钟缓存写入人民币 ¥{price.cache_create_cny:.4f}/M Tokens｜"
+        f"1小时缓存写入人民币 ¥{price.cache_create_1h_cny:.4f}/M Tokens"
+    )
+
+
+def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice], *, pricing_only: bool = False) -> list[str]:
     if not prices:
         return []
 
     exchange_rate = usd_exchange_rate()
-    ratio_options: dict[str, dict[str, float]] = {
+    rate_divisor = exchange_rate * CLAUDE_STABLE_GROUP_RATIO
+    price_options: dict[str, dict[str, float | str]] = {
         "ModelRatio": {},
         "CompletionRatio": {},
         "CacheRatio": {},
         "CreateCacheRatio": {},
+        "billing_setting.billing_mode": {},
+        "billing_setting.billing_expr": {},
     }
     endpoints = sql_quote('{"chat-completion":"/v1/chat/completions"}')
     statements = ["SET @now := UNIX_TIMESTAMP();"]
@@ -1450,17 +1464,21 @@ def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice]) -> list[s
         if any(not value.is_finite() or value < 0 for value in price) or not (price.input_cny and price.output_cny):
             raise ValueError(f"invalid Claude price: {model}")
 
-        ratio_options["ModelRatio"][model] = decimal_to_float(price.input_cny / (Decimal("2") * exchange_rate))
-        ratio_options["CompletionRatio"][model] = decimal_to_float(price.output_cny / price.input_cny)
-        ratio_options["CacheRatio"][model] = decimal_to_float(price.cache_read_cny / price.input_cny)
-        ratio_options["CreateCacheRatio"][model] = decimal_to_float(price.cache_create_cny / price.input_cny)
-        description = sql_quote(
-            f"Claude {model}｜Kiro 稳定版 {CLAUDE_STABLE_GROUP_RATIO}x｜"
-            f"输入人民币 ¥{price.input_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"输出人民币 ¥{price.output_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"缓存读取人民币 ¥{price.cache_read_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"缓存写入人民币 ¥{price.cache_create_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens"
-        )
+        price_options["ModelRatio"][model] = decimal_to_float(price.input_cny / (Decimal("2") * rate_divisor))
+        price_options["CompletionRatio"][model] = decimal_to_float(price.output_cny / price.input_cny)
+        price_options["CacheRatio"][model] = decimal_to_float(price.cache_read_cny / price.input_cny)
+        price_options["CreateCacheRatio"][model] = decimal_to_float(price.cache_create_cny / price.input_cny)
+        items = ("p", "c", "cr", "cc", "cc1h")
+        terms = " + ".join(f"{item} * {decimal_to_expr_literal(amount / rate_divisor)}" for item, amount in zip(items, price))
+        price_options["billing_setting.billing_mode"][model] = "tiered_expr"
+        price_options["billing_setting.billing_expr"][model] = f'tier("base", {terms})'
+        description = sql_quote(claude_stable_price_description(model, price))
+        if pricing_only:
+            statements.append(
+                "UPDATE models SET description = " + description + ", updated_time = @now "
+                f"WHERE model_name = {sql_quote(model)} AND deleted_at IS NULL AND NOT (description <=> {description});"
+            )
+            continue
         statements.extend(
             [
                 "SET @claude_model := " + sql_quote(model) + " COLLATE utf8mb4_unicode_ci;",
@@ -1479,8 +1497,11 @@ def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice]) -> list[s
     # Modify only these model properties so concurrent updates to other option entries survive.
     option_object = "CASE WHEN COALESCE(`value`, '') = '' THEN '{}' WHEN JSON_TYPE(`value`) = 'OBJECT' THEN `value` ELSE '' END"
     json_paths = {model: sql_quote("$." + json.dumps(model)) for model in prices}
-    for key, values in ratio_options.items():
-        patch = ", ".join(f"{json_paths[model]}, {value}" for model, value in values.items())
+    for key, values in price_options.items():
+        patch = ", ".join(
+            f"{json_paths[model]}, {sql_quote(value) if isinstance(value, str) else value}"
+            for model, value in values.items()
+        )
         statements.append(
             f"INSERT INTO options (`key`, `value`) VALUES ({sql_quote(key)}, {sql_quote(json.dumps(values))}) "
             f"ON DUPLICATE KEY UPDATE `value` = JSON_SET({option_object}, {patch});"
@@ -1488,7 +1509,7 @@ def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice]) -> list[s
     paths = ", ".join(json_paths.values())
     statements.append(
         f"UPDATE options SET `value` = JSON_REMOVE({option_object}, {paths}) "
-        "WHERE `key` IN ('ModelPrice', 'billing_setting.billing_mode', 'billing_setting.billing_expr');"
+        "WHERE `key` = 'ModelPrice';"
     )
     return statements
 
@@ -1525,7 +1546,7 @@ def ensure_claude_opus5_stable_model() -> None:
     mapping[CLAUDE_OPUS5_MODEL] = CLAUDE_OPUS5_MODEL
     statements = [
         "START TRANSACTION;",
-        *claude_model_publish_statements({CLAUDE_OPUS5_MODEL: CLAUDE_EXISTING_OPUS5_PRICE}),
+        *claude_model_publish_statements({CLAUDE_OPUS5_MODEL: CLAUDE_COMPLETION_PRICES[CLAUDE_OPUS5_MODEL]}),
         "UPDATE channels SET models = " + sql_quote(",".join(models)) + ", model_mapping = " + sql_quote(json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"))) + " WHERE id = " + sql_quote(channel_id) + " AND tag = " + sql_quote(CLAUDE_OPUS5_CHANNEL_TAG) + " AND status = 1 AND REPLACE(COALESCE(`group`, ''), ' ', '') = " + sql_quote(CLAUDE_PRODUCT_GROUP) + ";",
         "COMMIT;",
     ]

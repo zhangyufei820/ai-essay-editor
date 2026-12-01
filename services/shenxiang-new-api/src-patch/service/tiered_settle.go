@@ -32,7 +32,12 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		cc5m -= cc12h
 	}
 
-	if usage.UsageSemantic == "anthropic" {
+	if usedVars["cc1h"] {
+		// Compatibility relays can report Claude TTL splits with inclusive OpenAI input.
+		// Keep aggregate-only writes in the standard bucket.
+		cc1h = float64(max(usage.ClaudeCacheCreation1hTokens, 0))
+		cc5m = max(cc5m-cc1h, float64(max(usage.ClaudeCacheCreation5mTokens, 0)))
+	} else if usage.UsageSemantic == "anthropic" {
 		cc1h = float64(usage.ClaudeCacheCreation1hTokens)
 		cc5m = float64(usage.ClaudeCacheCreation5mTokens)
 	}

@@ -15,6 +15,8 @@ import subprocess
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
+from sync_app_model_permissions import CLAUDE_COMPLETION_PRICES, CLAUDE_OPUS5_MODEL, CLAUDE_STABLE_GROUP_RATIO, claude_stable_price_description
+
 
 ROOT = Path("/opt/shenxiang-new-api")
 MYSQL_CONTAINER = os.environ.get("MYSQL_CONTAINER", "shenxiang-new-api-mysql")
@@ -22,7 +24,7 @@ OLD_CHANNEL_TAGS = (
     "xingren-claude-moonapix-fallback",
     "xingren-claude-geek2api-primary",
 )
-OPUS5_STABLE_GROUP_RATIO = Decimal("0.22")
+OPUS5_STABLE_PRICE = CLAUDE_COMPLETION_PRICES[CLAUDE_OPUS5_MODEL]
 
 MODEL_PRICES_CNY = {
     "claude-fable-5": (Decimal("10"), Decimal("50"), Decimal("12.5"), Decimal("1")),
@@ -31,7 +33,12 @@ MODEL_PRICES_CNY = {
     "claude-opus-4-6": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
     "claude-opus-4-7": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
     "claude-opus-4-8": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
-    "claude-opus-5": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
+    CLAUDE_OPUS5_MODEL: (
+        OPUS5_STABLE_PRICE.input_cny / CLAUDE_STABLE_GROUP_RATIO,
+        OPUS5_STABLE_PRICE.output_cny / CLAUDE_STABLE_GROUP_RATIO,
+        OPUS5_STABLE_PRICE.cache_create_cny / CLAUDE_STABLE_GROUP_RATIO,
+        OPUS5_STABLE_PRICE.cache_read_cny / CLAUDE_STABLE_GROUP_RATIO,
+    ),
     "claude-sonnet-4-5-20250929": (Decimal("3"), Decimal("15"), Decimal("3.75"), Decimal("0.3")),
     "claude-sonnet-4-6": (Decimal("3"), Decimal("15"), Decimal("3.75"), Decimal("0.3")),
     "claude-sonnet-5": (Decimal("2"), Decimal("10"), Decimal("2.5"), Decimal("0.2")),
@@ -290,15 +297,9 @@ def option_updates(options: dict[str, object], exchange_rate: Decimal) -> dict[s
 
 
 def model_description(model: str) -> str:
+    if model == CLAUDE_OPUS5_MODEL:
+        return claude_stable_price_description(model, OPUS5_STABLE_PRICE)
     input_price, output_price, cache_write, cache_read = MODEL_PRICES_CNY[model]
-    if model == "claude-opus-5":
-        return (
-            "Claude claude-opus-5｜Kiro 稳定版 0.22x｜"
-            f"输入人民币 ¥{input_price * OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"输出人民币 ¥{output_price * OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"缓存读取人民币 ¥{cache_read * OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-            f"缓存写入人民币 ¥{cache_write * OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens"
-        )
     return (
         f"Claude {model}｜输入人民币 ¥{input_price:.4f}/M Tokens｜输出人民币 ¥{output_price:.4f}/M Tokens｜"
         f"缓存读取人民币 ¥{cache_read:.4f}/M Tokens｜缓存写入人民币 ¥{cache_write:.4f}/M Tokens"

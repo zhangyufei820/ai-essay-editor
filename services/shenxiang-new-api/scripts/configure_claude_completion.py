@@ -66,12 +66,8 @@ def source_identities(tags: tuple[str, ...]) -> dict[str, tuple[int, str]]:
     return result
 
 
-def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, str]]) -> str:
-    prices = {
-        model: sync.CLAUDE_COMPLETION_PRICES[model]
-        for _, model, _ in (sync.CLAUDE_COMPLETION_CHANNELS[tag] for tag in tags)
-    }
-    statements = [
+def pricing_transaction_start() -> list[str]:
+    return [
         "CREATE TEMPORARY TABLE claude_activation_guard (failure TINYINT PRIMARY KEY);",
         "INSERT INTO claude_activation_guard VALUES (1);",
         "START TRANSACTION;",
@@ -82,6 +78,17 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
         f"CAST(JSON_UNQUOTE(JSON_EXTRACT(@claude_group_ratio, '$.\"{sync.CLAUDE_COMPLETION_GROUP}\"')) AS DECIMAL(10, 6)) "
         f"ELSE 0 END <=> {sync.CLAUDE_STABLE_GROUP_RATIO});",
     ]
+
+
+def selected_prices(tags: tuple[str, ...]) -> dict[str, sync.ClaudeCnyPrice]:
+    return {
+        model: sync.CLAUDE_COMPLETION_PRICES[model]
+        for _, model, _ in (sync.CLAUDE_COMPLETION_CHANNELS[tag] for tag in tags)
+    }
+
+
+def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, str]]) -> str:
+    statements = pricing_transaction_start()
     for source, (source_id, fingerprint) in sources.items():
         source_tag = sync.sql_quote(source)
         statements.extend([
@@ -113,31 +120,45 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
             "INSERT INTO abilities (`group`, model, channel_id, enabled, priority, weight, tag) "
             f"VALUES ({group}, {model_literal}, @claude_channel_id, 1, {priority}, 100, {target_tag});",
         ])
-    statements.extend(sync.claude_model_publish_statements(prices))
+    statements.extend(sync.claude_model_publish_statements(selected_prices(tags)))
     statements.append("COMMIT;")
     return "\n".join(statements) + "\n"
 
 
-def run(tags: tuple[str, ...], apply: bool) -> dict:
+def run(tags: tuple[str, ...], apply: bool, pricing_only: bool = False) -> dict:
     states = inspect_routes(tags)
     pending = tuple(tag for tag in tags if states[tag] == "pending")
-    if pending:
+    if pricing_only and pending:
+        raise RuntimeError("Claude price updates require existing dedicated channels")
+    if pending or pricing_only:
         rate = sync.parse_json_option("GroupRatio").get(sync.CLAUDE_COMPLETION_GROUP)
         if rate != float(sync.CLAUDE_STABLE_GROUP_RATIO):
             raise RuntimeError("the Claude stable group does not have the verified pricing multiplier")
-        sql = build_activation_sql(pending, source_identities(pending))
+        if pricing_only:
+            prices = selected_prices(tags)
+            statements = pricing_transaction_start()
+            statements.extend(sync.claude_model_publish_statements(prices, pricing_only=True))
+            sql = "\n".join([*statements, "COMMIT;"])
+        else:
+            sql = build_activation_sql(pending, source_identities(pending))
         if apply:
             sync.mysql_exec(sql)
             states = inspect_routes(tags)
             if any(states[tag] != "enabled" for tag in pending):
                 raise RuntimeError("the Claude activation could not be verified")
-    return {
+    report = {
         "mode": "apply" if apply else "dry-run",
         "routes": [
             {"model": sync.CLAUDE_COMPLETION_CHANNELS[tag][1], "state": states[tag]}
             for tag in tags
         ],
     }
+    if pricing_only:
+        report["prices_cny_per_million"] = {
+            model: {field: str(value) for field, value in price._asdict().items()}
+            for model, price in prices.items()
+        }
+    return report
 
 
 def main() -> int:
@@ -145,6 +166,7 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="preview without writing configuration (default)")
     mode.add_argument("--apply", action="store_true", help="publish the verified configuration")
+    parser.add_argument("--pricing-only", action="store_true", help="update prices for existing routes")
     parser.add_argument("--model", action="append", choices=tuple(sync.CLAUDE_COMPLETION_PRICES))
     args = parser.parse_args()
     tags = selected_routes(args.model or [])
@@ -152,9 +174,9 @@ def main() -> int:
         if args.apply:
             with MODEL_SYNC_LOCK.open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                report = run(tags, apply=True)
+                report = run(tags, apply=True, pricing_only=args.pricing_only)
         else:
-            report = run(tags, apply=False)
+            report = run(tags, apply=False, pricing_only=args.pricing_only)
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
         print(f"Claude route activation failed: {reason}", file=sys.stderr)

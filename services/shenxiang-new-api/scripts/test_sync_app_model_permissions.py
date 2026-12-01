@@ -1673,24 +1673,30 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         sql = "\n".join(statements)
         self.assertIn("WHERE model_name = @claude_model AND deleted_at IS NULL", sql)
         self.assertIn("IFNULL(@claude_model_id, (SELECT MIN(id) FROM models WHERE model_name = @claude_model))", sql)
-        self.assertIn("输入人民币 ¥2.2000/M Tokens", sql)
-        self.assertIn("输出人民币 ¥11.0000/M Tokens", sql)
-        self.assertIn("缓存读取人民币 ¥0.0550/M Tokens", sql)
-        self.assertIn("缓存写入人民币 ¥2.7500/M Tokens", sql)
+        self.assertIn("输入人民币 ¥3.6000/M Tokens", sql)
+        self.assertIn("输出人民币 ¥18.0000/M Tokens", sql)
+        self.assertIn("缓存读取人民币 ¥0.3600/M Tokens", sql)
+        self.assertIn("5分钟缓存写入人民币 ¥4.5000/M Tokens", sql)
+        self.assertIn("1小时缓存写入人民币 ¥7.2000/M Tokens", sql)
         self.assertNotIn("claude-opus-5", sql)
         self.assertNotIn("START TRANSACTION", sql)
         self.assertNotIn("COMMIT", sql)
         self.assertIn("JSON_SET", sql)
         self.assertIn("JSON_REMOVE", sql)
-        self.assertIn("'ModelPrice', 'billing_setting.billing_mode', 'billing_setting.billing_expr'", sql)
+        self.assertIn("WHERE `key` = 'ModelPrice'", sql)
         option_values = {
-            key: self.module.json.loads(value)["claude-fable-5-1"]
+            key: self.module.json.loads(value.replace("\\\\", "\\"))["claude-fable-5-1"]
             for key, value in self.module.re.findall(r"VALUES \('([^']+)', '([^']+)'\)", sql)
         }
-        self.assertAlmostEqual(option_values["ModelRatio"] * 2 * 7.3 * 0.22, 2.2)
+        self.assertAlmostEqual(option_values["ModelRatio"] * 2 * 7.3 * 0.22, 3.6)
         self.assertEqual(option_values["CompletionRatio"], 5.0)
-        self.assertEqual(option_values["CacheRatio"], 0.025)
+        self.assertEqual(option_values["CacheRatio"], 0.1)
         self.assertEqual(option_values["CreateCacheRatio"], 1.25)
+        self.assertEqual(option_values["billing_setting.billing_mode"], "tiered_expr")
+        coefficients = self.module.re.findall(r"(\w+) \* ([0-9.]+)", option_values["billing_setting.billing_expr"])
+        for (category, rate), expected in zip(coefficients, (3.6, 18, .36, 4.5, 7.2), strict=True):
+            with self.subTest(category=category):
+                self.assertAlmostEqual(float(rate) * 7.3 * .22, expected)
 
     def test_ensure_claude_opus5_preserves_dedicated_route(self) -> None:
         with (
@@ -1728,9 +1734,9 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertIn("xingren-claude-pdhlzy-kiro-stable", sql)
         self.assertNotIn("xingren-claude-pdhlzy-kiro'", sql)
         self.assertIn("Kiro 稳定版 0.22x", sql)
-        self.assertIn("输入人民币 ¥1.1000/M Tokens", sql)
-        self.assertIn("缓存写入人民币 ¥1.3750/M Tokens", sql)
-        self.assertIn("VALUES ('ModelRatio', '{\"claude-opus-5\": 0.342465753425}')", sql)
+        self.assertIn("输入人民币 ¥1.8000/M Tokens", sql)
+        self.assertIn("缓存写入人民币 ¥2.2500/M Tokens", sql)
+        self.assertIn("VALUES ('ModelRatio', '{\"claude-opus-5\": 0.560398505604}')", sql)
         self.assertIn("VALUES ('CompletionRatio', '{\"claude-opus-5\": 5.0}')", sql)
         self.assertIn("VALUES ('CacheRatio', '{\"claude-opus-5\": 0.1}')", sql)
         self.assertIn("VALUES ('CreateCacheRatio', '{\"claude-opus-5\": 1.25}')", sql)

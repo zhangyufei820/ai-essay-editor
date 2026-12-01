@@ -185,7 +185,7 @@
   },
   {
     "package": "./service",
-    "run": "^TestGpt62CacheWriteBreakdownPreservesLegacyExpressions$"
+    "run": "^(TestGpt62CacheWriteBreakdownPreservesLegacyExpressions|TestClaudeTieredBillingNormalizesCacheWriteBuckets)$"
   },
   {
     "package": "./dto",
