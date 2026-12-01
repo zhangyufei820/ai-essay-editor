@@ -642,12 +642,16 @@ function createClientRequestId(prefix = "chat") {
 
 const PENDING_TASK_STORAGE_KEY = "shenxiang.pendingAiTasks"
 const savedMessageKeys = new Set<string>()
-const essayRecoveryInFlight = new Map<string, Promise<{ answer: string; sessionId: string } | null>>()
+type EssayResultRecovery =
+  | { status: "ready"; answer: string; sessionId: string }
+  | { status: "missing" }
+  | null
+const essayRecoveryInFlight = new Map<string, Promise<EssayResultRecovery>>()
 
 function waitForRecoveredEssayResult(requestId: string) {
   const existing = essayRecoveryInFlight.get(requestId)
   if (existing) return existing
-  const pending = (async () => {
+  const pending = (async (): Promise<EssayResultRecovery> => {
     const startedAt = Date.now()
     const deadline = Date.now() + 180_000
     while (Date.now() < deadline) {
@@ -657,11 +661,12 @@ function waitForRecoveredEssayResult(requestId: string) {
           cache: "no-store",
           signal: AbortSignal.timeout(10_000),
         })
-        if (response.status === 400 || (response.status === 404 && Date.now() - startedAt > 20_000)) return null
+        if (response.status === 400) return null
+        if (response.status === 404 && Date.now() - startedAt > 20_000) return { status: "missing" }
         if (response.ok) {
           const payload = await response.json()
           if (payload.ready && typeof payload.answer === "string" && typeof payload.sessionId === "string") {
-            return { answer: payload.answer, sessionId: payload.sessionId }
+            return { status: "ready", answer: payload.answer, sessionId: payload.sessionId }
           }
         }
       } catch {
@@ -1636,7 +1641,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
 	        if (task.model !== "standard" || typeof task.sessionId !== "string") continue
 	        void (async () => {
 	          const recovered = await waitForRecoveredEssayResult(String(task.requestId))
-	          if (!recovered || recovered.sessionId !== task.sessionId) return
+	          if (recovered?.status !== "ready" || recovered.sessionId !== task.sessionId) return
 	          try {
 	            await saveRecoveredEssayResult({
 	              requestId: String(task.requestId),
@@ -1668,7 +1673,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
 	          Date.now() - Date.parse(task.created_at) > 24 * 60 * 60 * 1000) continue
 	        void (async () => {
 	          const recovered = await waitForRecoveredEssayResult(task.request_id)
-	          if (!recovered) return
+	          if (recovered?.status !== "ready") return
 	          try {
 	            const newlySaved = await saveRecoveredEssayResult({
 	              requestId: task.request_id,
@@ -2668,6 +2673,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
     })()
 
     let fullText = ""; let hasRec = false
+    let hasChatResponseHeaders = false
     let wordCard: FrontendWordCard | null = null
     const isWordCardRequest = selectedModel === "vocab-card"
     const codexSkillInputs = selectedModel === "super-all-in-one-agent" && selectedCodexSkill
@@ -2761,7 +2767,10 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
           const hasAuthorization = Boolean(authHeaders.Authorization)
           recordChatPerf(requestId, "click_to_request_start", requestStartedAt - clickStartedAt, { model: selectedModel })
 
-	        const res = await fetch(getApiUrl(isTeacherAgentSubmit ? "/api/agent-chat" : "/api/dify-chat"), {
+          const chatUrl = selectedModel === "standard" && !isTeacherAgentSubmit
+            ? "/api/dify-chat"
+            : getApiUrl(isTeacherAgentSubmit ? "/api/agent-chat" : "/api/dify-chat")
+	        const res = await fetch(chatUrl, {
 	            method: "POST",
 	            headers: {
 	              "Content-Type": "application/json",
@@ -2804,6 +2813,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
 	              messageId: botId,
 	            })
 	        })
+          hasChatResponseHeaders = true
           recordChatPerf(requestId, "request_headers", Date.now() - requestStartedAt, {
             hasAuthorization,
             hasCookie: false,
@@ -2854,6 +2864,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
         }
         const decoder = new TextDecoder();
         let buffer = "";
+        let receivedEssayEnd = false
         let firstChunkAt: number | null = null
         let firstAnswerAt: number | null = null
         let firstRenderMarked = false
@@ -2921,6 +2932,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                     if (json.event === "error") {
                       throw new Error(String(json.message || json.error || "服务返回错误"))
                     }
+                    if (json.event === "message_end") receivedEssayEnd = true
 
                     // 🎯 只处理后端明确允许的公共流程事件，避免原始节点或工作流标识进入用户端。
                     if (json.event === "workflow_started" || json.event === "workflow_finished") {
@@ -3021,6 +3033,9 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                 }
             }
 	        }
+          if (selectedModel === "standard" && (!receivedEssayEnd || !fullText.trim())) {
+            throw new Error("作文批改连接中断，未收到完整结果。")
+          }
 	        if (isWordCardRequest && !wordCard) {
 	          const handledFallback = applyVocabResult(fullText)
 	          if (!handledFallback && !hasRec) {
@@ -3077,20 +3092,24 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
         console.error("❌ [对话异常] 模型:", selectedModel, "模式:", genMode)
 
         const taskFailure = await getTaskFailureMessage(requestId, selectedModel)
-        const errorMsg = normalizeChatTaskFailureMessage(
+        let errorMsg = normalizeChatTaskFailureMessage(
           taskFailure?.message || getChatErrorMessage(e, undefined, selectedModel),
           selectedModel,
         )
         const rawError = e instanceof Error ? e.message : String(e || "")
-        const mayRecoverFromHistory = !taskFailure && isNetworkStreamError(rawError, rawError.toLowerCase())
+        const isTransportFailure = isNetworkStreamError(rawError, rawError.toLowerCase())
+        const mayRecoverFromHistory = !taskFailure && isTransportFailure
         if (selectedModel === "standard" && (
-          mayRecoverFromHistory || /abort|aborted/i.test(rawError) || ["cancelled", "succeeded"].includes(taskFailure?.status || "")
+          isTransportFailure || /abort|aborted/i.test(rawError) || ["cancelled", "succeeded"].includes(taskFailure?.status || "")
         )) {
+          const recoveryMessage = hasChatResponseHeaders
+            ? "作文批改回复传输中断，正在找回完整结果…"
+            : "未收到批改服务的响应，正在查找这次批改的结果…"
           setMessages((previous) => previous.map((message) => message.id === botId
-            ? { ...message, content: "作文批改连接中断，正在找回完整结果，请保持页面打开…" }
+            ? { ...message, content: recoveryMessage }
             : message))
           const recovered = await waitForRecoveredEssayResult(requestId)
-          if (recovered) {
+          if (recovered?.status === "ready" && recovered.sessionId === sid) {
             await persistUserMessagePromise
             let saved = false
             try {
@@ -3110,6 +3129,11 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             if (saved) forgetPendingTask(requestId)
             toast.success(saved ? "已找回完整作文批改结果" : "已找回批改结果，历史记录保存仍在重试")
             return
+          }
+          if (recovered?.status === "missing") {
+            errorMsg = "没有找到可恢复的批改记录。请检查网络连接后重新提交。"
+          } else if (isTransportFailure && !hasChatResponseHeaders && !taskFailure) {
+            errorMsg = "未收到批改服务的响应，暂时无法确认提交结果。请检查网络后刷新历史记录。"
           }
         }
         toast.error(errorMsg, {

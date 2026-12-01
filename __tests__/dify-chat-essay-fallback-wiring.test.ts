@@ -18,7 +18,7 @@ describe("Dify image essay fallback wiring", () => {
 
   it.each([
     'tryEssayGradeFallback("blocking_terminal_failure", controller)',
-    'tryEssayGradeFallback("invalid_or_empty_dify_report", controller)',
+    'const reason = essayUpstreamCompleted ? "invalid_or_empty_dify_report" : "incomplete_dify_essay_stream"',
     'tryEssayGradeFallback(`dify_stream_${reason}_timeout`, controller)',
     'tryEssayGradeFallback(`dify_${json.event || "terminal"}_failure`, controller)',
     'tryEssayGradeFallback("visual_node_failure", controller)',
@@ -44,10 +44,9 @@ describe("Dify image essay fallback wiring", () => {
   it("emits the recovered report once and records a zero-credit success", () => {
     expect(route).toContain("!essayDisplaySent")
     expect(route).toContain("essayDisplaySent = true")
-    expect(route).toContain("essayFallbackUsed && !finalFailed && !essayFallbackTerminalSent")
+    expect(route).toContain('model === "standard" && !finalFailed')
     expect(route).toContain('event: "message_end"')
     expect(route).toContain("essay_fallback_used: true")
-    expect(route).toContain("essayFallbackTerminalSent = true")
     expect(route).toContain("const shouldCharge = !essayFallbackUsed")
     expect(route).toContain("essay_fallback_used: essayFallbackUsed")
     expect(route).toContain("charged_credits: essayFallbackUsed ? 0 : undefined")

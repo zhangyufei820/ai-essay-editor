@@ -59,7 +59,10 @@ test("uploads an essay image and renders a grading report in production", async 
   await expect(page.getByText("当前回复未完整送达")).toHaveCount(0)
   const response = await gradingResponse
   expect(response.ok()).toBe(true)
-  expect(await response.text()).not.toMatch(/"essay_fallback_used"\s*:\s*true/)
+  expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin)
+  const stream = await response.text()
+  expect(stream).toMatch(/"event"\s*:\s*"message_end"/)
+  expect(stream).not.toMatch(/"essay_fallback_used"\s*:\s*true/)
 
   const downloadPromise = page.waitForEvent("download", { timeout: 90_000 })
   await page.getByRole("button", { name: "导出 PDF" }).last().click()
@@ -88,7 +91,10 @@ test("recovers a completed grading report when the browser response is lost", as
   await page.waitForURL(/\/chat\/standard(?:$|\?)/, { timeout: 45_000 })
 
   let sessionId = ""
+  let submissions = 0
   await page.route("**/api/dify-chat", async (route) => {
+    submissions++
+    expect(new URL(route.request().url()).origin).toBe(new URL(page.url()).origin)
     sessionId = route.request().postDataJSON().sessionId
     const response = await route.fetch({ timeout: 240_000 })
     expect(response.ok()).toBe(true)
@@ -110,6 +116,7 @@ test("recovers a completed grading report when the browser response is lost", as
     .toBeVisible({ timeout: 270_000 })
   await expect(page.getByText("当前回复未完整送达")).toHaveCount(0)
   expect(sessionId).toMatch(/^[0-9a-f-]{36}$/i)
+  expect(submissions).toBe(1)
 
   await page.goto(`/chat?sessionId=${encodeURIComponent(sessionId)}&agent=standard`, { waitUntil: "domcontentloaded" })
   await expect(page.getByText(/综合评分[:：]?\s*\d+|综合总分[:：]?\s*\d+/).last())

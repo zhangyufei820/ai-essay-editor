@@ -4625,8 +4625,8 @@ export async function POST(request: NextRequest) {
     let workflowNodeFailure: { message: string; code: string } | null = null
     let pendingEssayNodeFailure: { message: string; code: string } | null = null
     let writingTerminalSucceeded = false
+    let essayUpstreamCompleted = false
     let essayDisplaySent = false
-    let essayFallbackTerminalSent = false
     let allInOneDisplaySent = false
     let allInOneStreamedAnswer = false
     let finalNodeOutputText = ""
@@ -4990,6 +4990,8 @@ export async function POST(request: NextRequest) {
 
       if (shouldBufferWorkflowSkill) {
         writingTerminalSucceeded = true
+      } else if (model === "standard") {
+        essayUpstreamCompleted = true
       } else {
         enqueueSseEvent(controller, {
           event: "message_end",
@@ -5040,8 +5042,9 @@ export async function POST(request: NextRequest) {
           hasReceivedContent = true
         }
 
-        if (!validateEssayCorrectionResponse(fullResponseText, "standard")) {
-          const recovered = await tryEssayGradeFallback("invalid_or_empty_dify_report", controller)
+        if ((!essayUpstreamCompleted && !essayFallbackUsed) || !validateEssayCorrectionResponse(fullResponseText, "standard")) {
+          const reason = essayUpstreamCompleted ? "invalid_or_empty_dify_report" : "incomplete_dify_essay_stream"
+          const recovered = await tryEssayGradeFallback(reason, controller)
           if (!recovered) {
             const fallbackFailure = pendingEssayNodeFailure || {
               message: "作文批改本次没有返回有效结果，请重新提交。本次未扣费。",
@@ -5055,6 +5058,11 @@ export async function POST(request: NextRequest) {
           enqueueSseAnswer(controller, fullResponseText)
           essayDisplaySent = true
         }
+      }
+
+      if (model === "standard" && !shouldBufferEssayCorrection && !essayUpstreamCompleted && !workflowNodeFailure) {
+        workflowNodeFailure = { message: "作文批改回复未完整送达，请重试。本次未扣费。", code: "DIFY_INCOMPLETE_ESSAY_STREAM" }
+        enqueueSseError(controller, workflowNodeFailure.message, workflowNodeFailure.code)
       }
 
       if (shouldBufferWorkflowSkill) {
@@ -5127,16 +5135,21 @@ export async function POST(request: NextRequest) {
       }
 
       const finalFailed = Boolean(workflowNodeFailure) || !hasReceivedContent
-      if (essayFallbackUsed && !finalFailed && !essayFallbackTerminalSent) {
+      if (model === "standard" && !finalFailed) {
         enqueueSseEvent(controller, {
           event: "message_end",
           conversation_id: conversationId || undefined,
           metadata: {
-            essay_fallback_used: true,
-            charged_credits: 0,
+            essay_fallback_used: essayFallbackUsed || undefined,
+            charged_credits: essayFallbackUsed ? 0 : undefined,
+            usage: latestParsedUsage?.rawUsage || null,
+            usage_source: latestParsedUsage?.usageSource,
+            estimated: latestParsedUsage?.estimated,
+            prompt_tokens: promptTokens,
+            completion_tokens: completionTokens,
+            total_tokens: totalTokens,
           },
         })
-        essayFallbackTerminalSent = true
       }
       taskCompleted = true
       fireAndForget(
@@ -5480,6 +5493,9 @@ export async function POST(request: NextRequest) {
 
       if (shouldBufferWorkflowSkill && (json.event === "message_end" || (json.data?.status || json.status) === "succeeded")) {
         writingTerminalSucceeded = true
+      }
+      if (model === "standard" && (json.event === "message_end" || (json.data?.status || json.status) === "succeeded" || hasValidEssayFallback)) {
+        essayUpstreamCompleted = true
       }
       if (json.event !== "workflow_finished") return false
 

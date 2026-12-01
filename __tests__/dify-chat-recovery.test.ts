@@ -112,6 +112,34 @@ describe("Dify chat recovery", () => {
     jest.mocked(chargeCreditsSafely).mockResolvedValue(true)
   })
 
+  it.each(["streaming", "blocking"])("acknowledges standard essay success only after delivering the %s report", async (mode) => {
+    const usage = { prompt_tokens: 45, completion_tokens: 16 }
+    jest.mocked(internalDifyFetch).mockResolvedValueOnce(mode === "streaming"
+      ? difyStream({ event: "message", answer: gradingReport }, { event: "message_end", metadata: { usage } })
+      : Response.json({ answer: gradingReport, metadata: { usage } }))
+
+    const response = await POST(requestEssay(pastedEssay))
+    const events = getEvents(await response.text()).filter(({ event }) => event !== "status")
+
+    expect(events.map(({ event }) => event)).toEqual(["message", "message_end"])
+    expect(events[0].answer).toBe(gradingReport)
+    expect(events[1].metadata).toMatchObject({ prompt_tokens: 45, completion_tokens: 16 })
+    expect(chargeCreditsSafely).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not acknowledge or charge for an abruptly closed stream with a plausible essay fragment", async () => {
+    jest.mocked(internalDifyFetch).mockResolvedValueOnce(difyStream(
+      { event: "message", answer: gradingReport },
+    ))
+
+    const response = await POST(requestEssay(pastedEssay))
+    const events = getEvents(await response.text()).filter(({ event }) => event !== "status")
+
+    expect(events.map(({ event }) => event)).toEqual(["error"])
+    expect(chargeCreditsSafely).not.toHaveBeenCalled()
+    expect(updateTaskRun).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ status: "failed" }))
+  })
+
   it.each([
     {}, { model: "gpt-5", workflowSkillId: "thesis-helper" },
   ])("keeps routing fragments out of the answer and records a failed writing run (%j)", async (overrides) => {
