@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sync_app_model_permissions import CLAUDE_COMPLETION_CHANNELS
+
 
 ROOT = Path(os.environ.get("SHENXIANG_NEW_API_ROOT", "/opt/shenxiang-new-api"))
 STATE_PATH = ROOT / "data" / "provider-monitor-state.json"
@@ -209,6 +211,19 @@ TEXT_FAMILIES = (
         baseline_priorities={47: 30},
         standalone=True,
         expected_tags={47: "xingren-claude-pdhlzy-kiro-stable"},
+    ),
+    TextFamily(
+        name="claude_completion_text",
+        models=tuple(dict.fromkeys(model for _, model, _ in CLAUDE_COMPLETION_CHANNELS.values())),
+        channel_ids=(),
+        baseline_priorities={},
+        standalone=True,
+        manage_channel_status=False,
+        managed_tag_priorities=tuple(
+            (tag, priority) for tag, (_, _, priority) in CLAUDE_COMPLETION_CHANNELS.items()
+        ),
+        optional_managed_tags=tuple(CLAUDE_COMPLETION_CHANNELS),
+        probe_models_by_tag={tag: (model,) for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items()},
     ),
     TextFamily(
         name="claude_ccmax_terminal_text",

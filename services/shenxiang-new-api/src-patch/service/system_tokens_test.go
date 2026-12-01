@@ -133,6 +133,25 @@ func TestPublicClaudeTokenModelsSupportsTerminalGroup(t *testing.T) {
 	require.Equal(t, externalModels, welfare001Models)
 }
 
+func TestPublicClaudeTokenModelsScopesNewModelsToStableGroup(t *testing.T) {
+	stableModels, ok := PublicClaudeTokenModels(ClaudeKiroStablePricingGroupName)
+	require.True(t, ok)
+	newModels := []string{"claude-fable-5-1", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5"}
+	for _, modelName := range newModels {
+		require.Contains(t, stableModels, modelName)
+	}
+	for _, group := range []string{
+		ClaudeKiroPricingGroupName, ClaudeTerminalPricingGroupName, ClaudeExternalPricingGroupName,
+		ClaudeWelfarePricingGroupName, ClaudeWelfare001PricingGroupName,
+	} {
+		models, ok := PublicClaudeTokenModels(group)
+		require.True(t, ok)
+		for _, modelName := range newModels {
+			require.NotContains(t, models, modelName)
+		}
+	}
+}
+
 func TestMergeModelLimitsCanonicalizesRawGPTImage2(t *testing.T) {
 	limits := mergeModelLimits("gpt-5.5,gpt-image-2,gpt-image-2-4K", []string{"gpt-image-2-4K"})
 

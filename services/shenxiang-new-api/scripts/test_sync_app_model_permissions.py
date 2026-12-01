@@ -1660,25 +1660,64 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertNotIn("claude-haiku-4-5-20251001", kiro_models)
         self.assertIn("claude-haiku-4-5-20251001", external_models)
         self.assertNotIn("claude-sonnet-4-5-20250929", external_models)
-        self.assertIn("claude-opus-5", stable_models)
-        self.assertNotIn("claude-opus-5", kiro_models)
-        self.assertNotIn("claude-opus-5", external_models)
+        for model in self.module.CLAUDE_COMPLETION_PRICES:
+            self.assertIn(model, stable_models)
+            self.assertNotIn(model, kiro_models)
+            self.assertNotIn(model, external_models)
+
+    def test_publish_claude_models_uses_cny_and_updates_only_targeted_price_keys(self) -> None:
+        price_config = {"claude-fable-5-1": self.module.CLAUDE_COMPLETION_PRICES["claude-fable-5-1"]}
+        with mock.patch.object(self.module, "usd_exchange_rate", return_value=self.module.Decimal("7.3")):
+            statements = self.module.claude_model_publish_statements(price_config)
+
+        sql = "\n".join(statements)
+        self.assertIn("WHERE model_name = @claude_model AND deleted_at IS NULL", sql)
+        self.assertIn("IFNULL(@claude_model_id, (SELECT MIN(id) FROM models WHERE model_name = @claude_model))", sql)
+        self.assertIn("输入人民币 ¥2.2000/M Tokens", sql)
+        self.assertIn("输出人民币 ¥11.0000/M Tokens", sql)
+        self.assertIn("缓存读取人民币 ¥0.0550/M Tokens", sql)
+        self.assertIn("缓存写入人民币 ¥2.7500/M Tokens", sql)
+        self.assertNotIn("claude-opus-5", sql)
+        self.assertNotIn("START TRANSACTION", sql)
+        self.assertNotIn("COMMIT", sql)
+        self.assertIn("JSON_SET", sql)
+        self.assertIn("JSON_REMOVE", sql)
+        self.assertIn("'ModelPrice', 'billing_setting.billing_mode', 'billing_setting.billing_expr'", sql)
+        option_values = {
+            key: self.module.json.loads(value)["claude-fable-5-1"]
+            for key, value in self.module.re.findall(r"VALUES \('([^']+)', '([^']+)'\)", sql)
+        }
+        self.assertAlmostEqual(option_values["ModelRatio"] * 2 * 7.3 * 0.22, 2.2)
+        self.assertEqual(option_values["CompletionRatio"], 5.0)
+        self.assertEqual(option_values["CacheRatio"], 0.025)
+        self.assertEqual(option_values["CreateCacheRatio"], 1.25)
+
+    def test_ensure_claude_opus5_preserves_dedicated_route(self) -> None:
+        with (
+            mock.patch.object(self.module, "mysql", return_value=[["1"]]) as select,
+            mock.patch.object(self.module, "mysql_exec") as execute,
+        ):
+            self.module.ensure_claude_opus5_stable_model()
+
+        select.assert_called_once()
+        sql = select.call_args.args[0]
+        self.assertIn("FROM channels AS c WHERE", sql)
+        self.assertIn("COALESCE(c.models, '') = 'claude-opus-5'", sql)
+        self.assertNotIn("status = 1", sql)
+        execute.assert_not_called()
 
     def test_ensure_claude_opus5_stable_model_updates_only_verified_stable_channel(self) -> None:
         captured: list[str] = []
-        option_updates: dict[str, dict[str, float]] = {}
 
         def fake_mysql(query: str) -> list[list[str]]:
-            if "FROM channels WHERE tag" in query:
+            if "FROM channels AS c WHERE" in query:
+                return []
+            if "FROM channels WHERE tag =" in query:
                 return [["47", "claude-opus-4-8", '{"claude-opus-4-8":"claude-opus-4-8"}']]
-            if "FROM options WHERE `key`" in query:
-                return [["7.3"]]
             raise AssertionError(query)
 
         self.module.mysql = fake_mysql
         self.module.mysql_exec = captured.append
-        self.module.parse_json_option = lambda _key: {}
-        self.module.upsert_json_option = lambda key, values: option_updates.setdefault(key, values)
         self.module.usd_exchange_rate = lambda: self.module.Decimal("7.3")
 
         self.module.ensure_claude_opus5_stable_model()
@@ -1691,10 +1730,10 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertIn("Kiro 稳定版 0.22x", sql)
         self.assertIn("输入人民币 ¥1.1000/M Tokens", sql)
         self.assertIn("缓存写入人民币 ¥1.3750/M Tokens", sql)
-        self.assertAlmostEqual(option_updates["ModelRatio"]["claude-opus-5"], 5 / 14.6)
-        self.assertEqual(option_updates["CompletionRatio"]["claude-opus-5"], 5.0)
-        self.assertEqual(option_updates["CacheRatio"]["claude-opus-5"], 0.1)
-        self.assertEqual(option_updates["CreateCacheRatio"]["claude-opus-5"], 1.25)
+        self.assertIn("VALUES ('ModelRatio', '{\"claude-opus-5\": 0.342465753425}')", sql)
+        self.assertIn("VALUES ('CompletionRatio', '{\"claude-opus-5\": 5.0}')", sql)
+        self.assertIn("VALUES ('CacheRatio', '{\"claude-opus-5\": 0.1}')", sql)
+        self.assertIn("VALUES ('CreateCacheRatio', '{\"claude-opus-5\": 1.25}')", sql)
 
     def test_sync_user_video_tokens_replaces_all_public_video_limits(self) -> None:
         captured: list[str] = []

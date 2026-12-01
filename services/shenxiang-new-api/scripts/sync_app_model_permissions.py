@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from typing import NamedTuple
 
 
 ROOT = Path("/opt/shenxiang-new-api")
@@ -312,7 +313,26 @@ GROK_CHANNEL_MODEL_BY_TAG = {
 }
 GROK_CHANNEL_TAGS = tuple(GROK_CHANNEL_MODEL_BY_TAG)
 GROK_TEXT_MODELS = tuple(dict.fromkeys(GROK_CHANNEL_MODEL_BY_TAG.values()))
+CLAUDE_COMPLETION_GROUP = "kiro-stable"
+CLAUDE_COMPLETION_CHANNELS = {
+    "xingren-claude-expanded-pdhlzy-fable-5-1": (
+        "xingren-claude-pdhlzy-kiro-stable", "claude-fable-5-1", 20,
+    ),
+    "xingren-claude-expanded-pdhlzy-opus-5": (
+        "xingren-claude-pdhlzy-kiro-stable", "claude-opus-5", 20,
+    ),
+    "xingren-claude-expanded-geek2api-opus-5-5": (
+        "xingren-claude-geek2api-primary", "claude-opus-5-5", 10,
+    ),
+    "xingren-claude-expanded-geek2api-sonnet-5-5": (
+        "xingren-claude-geek2api-primary", "claude-sonnet-5-5", 10,
+    ),
+}
+CLAUDE_COMPLETION_CHANNEL_MODELS = {
+    tag: {model: model} for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items()
+}
 MANAGED_CLAUDE_CHANNEL_GROUPS = {
+    **dict.fromkeys(CLAUDE_COMPLETION_CHANNELS, CLAUDE_COMPLETION_GROUP),
     "xingren-claude-pdhlzy-kiro": "kiro",
     "xingren-claude-pdhlzy-kiro-stable": "kiro-stable",
     "xingren-claude-moonapix-fallback": "kiro-stable",
@@ -370,25 +390,41 @@ CODEX_STANDARD_ALLOWED_MODELS = [
 ]
 CODEX_DEFAULT_MODEL = "gpt-6.1-sol"
 CODEX_CHAT_FALLBACK_MODEL = "gpt-5.4-mini"
-CLAUDE_PRODUCT_GROUP = "kiro-stable"
+CLAUDE_PRODUCT_GROUP = CLAUDE_COMPLETION_GROUP
 CLAUDE_OPUS5_MODEL = "claude-opus-5"
 CLAUDE_OPUS5_CHANNEL_TAG = "xingren-claude-pdhlzy-kiro-stable"
-CLAUDE_OPUS5_STABLE_GROUP_RATIO = Decimal("0.22")
-CLAUDE_OPUS5_INPUT_CNY_PER_M = Decimal("5")
-CLAUDE_OPUS5_OUTPUT_CNY_PER_M = Decimal("25")
-CLAUDE_OPUS5_CACHE_READ_CNY_PER_M = Decimal("0.5")
-CLAUDE_OPUS5_CACHE_CREATE_CNY_PER_M = Decimal("6.25")
+CLAUDE_STABLE_GROUP_RATIO = Decimal("0.22")
+
+
+class ClaudeCnyPrice(NamedTuple):
+    input_cny: Decimal
+    output_cny: Decimal
+    cache_read_cny: Decimal
+    cache_create_cny: Decimal
+
+
+CLAUDE_EXISTING_OPUS5_PRICE = ClaudeCnyPrice(Decimal("5"), Decimal("25"), Decimal("0.5"), Decimal("6.25"))
+# Website base rates in CNY per million tokens, before the stable group multiplier.
+CLAUDE_COMPLETION_PRICES = {
+    "claude-fable-5-1": ClaudeCnyPrice(Decimal("10"), Decimal("50"), Decimal("0.25"), Decimal("12.5")),
+    "claude-opus-5": CLAUDE_EXISTING_OPUS5_PRICE,
+    "claude-opus-5-5": ClaudeCnyPrice(Decimal("4"), Decimal("20"), Decimal("0.20"), Decimal("5")),
+    "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("2"), Decimal("10"), Decimal("0.10"), Decimal("2.5")),
+}
 CLAUDE_ALLOWED_MODELS = [
     "claude-fable-5",
+    "claude-fable-5-1",
     "claude-haiku-4-5-20251001",
     "claude-opus-4-5-20251101",
     "claude-opus-4-6",
     "claude-opus-4-7",
     "claude-opus-4-8",
     "claude-opus-5",
+    "claude-opus-5-5",
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-6",
     "claude-sonnet-5",
+    "claude-sonnet-5-5",
 ]
 CLAUDE_KIRO_MODELS = [
     "claude-fable-5",
@@ -906,6 +942,17 @@ def sql_quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
+def claude_completion_route_conditions(tag: str, alias: str = "c") -> str:
+    mapping = CLAUDE_COMPLETION_CHANNEL_MODELS[tag]
+    model = next(iter(mapping))
+    return (
+        f"COALESCE({alias}.type, 0) = 1 AND {alias}.tag = {sql_quote(tag)} "
+        f"AND COALESCE({alias}.`group`, '') = {sql_quote(CLAUDE_COMPLETION_GROUP)} "
+        f"AND COALESCE({alias}.models, '') = {sql_quote(model)} "
+        f"AND COALESCE({alias}.model_mapping, '') = {sql_quote(json.dumps(mapping, separators=(',', ':')))}"
+    )
+
+
 def discount_text_models_allowed_sql(column: str) -> str:
     return (
         "REPLACE(COALESCE(" + column + ", ''), ' ', '') REGEXP BINARY "
@@ -1384,7 +1431,78 @@ def sync_public_openai_text_pricing(models: tuple[str, ...] | None = None) -> No
     upsert_json_string_option("billing_setting.billing_expr", billing_exprs)
 
 
+def claude_model_publish_statements(prices: dict[str, ClaudeCnyPrice]) -> list[str]:
+    if not prices:
+        return []
+
+    exchange_rate = usd_exchange_rate()
+    ratio_options: dict[str, dict[str, float]] = {
+        "ModelRatio": {},
+        "CompletionRatio": {},
+        "CacheRatio": {},
+        "CreateCacheRatio": {},
+    }
+    endpoints = sql_quote('{"chat-completion":"/v1/chat/completions"}')
+    statements = ["SET @now := UNIX_TIMESTAMP();"]
+    for model, price in prices.items():
+        if model not in CLAUDE_TOKEN_MODELS_BY_GROUP[CLAUDE_PRODUCT_GROUP]:
+            raise ValueError(f"Claude model is outside the stable group: {model}")
+        if any(not value.is_finite() or value < 0 for value in price) or not (price.input_cny and price.output_cny):
+            raise ValueError(f"invalid Claude price: {model}")
+
+        ratio_options["ModelRatio"][model] = decimal_to_float(price.input_cny / (Decimal("2") * exchange_rate))
+        ratio_options["CompletionRatio"][model] = decimal_to_float(price.output_cny / price.input_cny)
+        ratio_options["CacheRatio"][model] = decimal_to_float(price.cache_read_cny / price.input_cny)
+        ratio_options["CreateCacheRatio"][model] = decimal_to_float(price.cache_create_cny / price.input_cny)
+        description = sql_quote(
+            f"Claude {model}｜Kiro 稳定版 {CLAUDE_STABLE_GROUP_RATIO}x｜"
+            f"输入人民币 ¥{price.input_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
+            f"输出人民币 ¥{price.output_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
+            f"缓存读取人民币 ¥{price.cache_read_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
+            f"缓存写入人民币 ¥{price.cache_create_cny * CLAUDE_STABLE_GROUP_RATIO:.4f}/M Tokens"
+        )
+        statements.extend(
+            [
+                "SET @claude_model := " + sql_quote(model) + " COLLATE utf8mb4_unicode_ci;",
+                "SET @claude_model_id := (SELECT MIN(id) FROM models WHERE model_name = @claude_model AND deleted_at IS NULL);",
+                "SET @claude_model_id := IFNULL(@claude_model_id, (SELECT MIN(id) FROM models WHERE model_name = @claude_model));",
+                "INSERT INTO models (model_name, description, icon, tags, vendor_id, endpoints, status, sync_official, created_time, updated_time, name_rule) "
+                "SELECT @claude_model, " + description + ", 'Claude.Color', 'text,claude', 2, " + endpoints
+                + ", 1, 0, @now, @now, 0 WHERE @claude_model_id IS NULL;",
+                "SET @claude_model_id := IFNULL(@claude_model_id, LAST_INSERT_ID());",
+                "UPDATE models SET description = " + description + ", icon = 'Claude.Color', tags = 'text,claude', "
+                "vendor_id = 2, endpoints = " + endpoints + ", status = 1, sync_official = 0, deleted_at = NULL, "
+                "updated_time = @now, name_rule = 0 WHERE id = @claude_model_id;",
+            ]
+        )
+
+    # Modify only these model properties so concurrent updates to other option entries survive.
+    option_object = "CASE WHEN COALESCE(`value`, '') = '' THEN '{}' WHEN JSON_TYPE(`value`) = 'OBJECT' THEN `value` ELSE '' END"
+    json_paths = {model: sql_quote("$." + json.dumps(model)) for model in prices}
+    for key, values in ratio_options.items():
+        patch = ", ".join(f"{json_paths[model]}, {value}" for model, value in values.items())
+        statements.append(
+            f"INSERT INTO options (`key`, `value`) VALUES ({sql_quote(key)}, {sql_quote(json.dumps(values))}) "
+            f"ON DUPLICATE KEY UPDATE `value` = JSON_SET({option_object}, {patch});"
+        )
+    paths = ", ".join(json_paths.values())
+    statements.append(
+        f"UPDATE options SET `value` = JSON_REMOVE({option_object}, {paths}) "
+        "WHERE `key` IN ('ModelPrice', 'billing_setting.billing_mode', 'billing_setting.billing_expr');"
+    )
+    return statements
+
+
 def ensure_claude_opus5_stable_model() -> None:
+    dedicated_routes = [
+        "(" + claude_completion_route_conditions(tag) + ")"
+        for tag, models in CLAUDE_COMPLETION_CHANNEL_MODELS.items()
+        if CLAUDE_OPUS5_MODEL in models
+    ]
+    # A paused dedicated route still owns the model. Keep the legacy channel status untouched.
+    if dedicated_routes and mysql("SELECT 1 FROM channels AS c WHERE " + " OR ".join(dedicated_routes) + " LIMIT 1;"):
+        return
+
     rows = mysql(
         "SELECT id, COALESCE(models, ''), COALESCE(model_mapping, '') FROM channels WHERE tag = "
         + sql_quote(CLAUDE_OPUS5_CHANNEL_TAG)
@@ -1405,44 +1523,13 @@ def ensure_claude_opus5_stable_model() -> None:
     if not isinstance(mapping, dict):
         raise RuntimeError("Kiro stable channel model mapping must be an object")
     mapping[CLAUDE_OPUS5_MODEL] = CLAUDE_OPUS5_MODEL
-    # ModelRatio remains the base rate because New API applies GroupRatio at billing time.
-    # This model is intentionally available only in the stable group, so expose its final rate.
-    description = (
-        "Claude claude-opus-5｜Kiro 稳定版 0.22x｜"
-        f"输入人民币 ¥{CLAUDE_OPUS5_INPUT_CNY_PER_M * CLAUDE_OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-        f"输出人民币 ¥{CLAUDE_OPUS5_OUTPUT_CNY_PER_M * CLAUDE_OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-        f"缓存读取人民币 ¥{CLAUDE_OPUS5_CACHE_READ_CNY_PER_M * CLAUDE_OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens｜"
-        f"缓存写入人民币 ¥{CLAUDE_OPUS5_CACHE_CREATE_CNY_PER_M * CLAUDE_OPUS5_STABLE_GROUP_RATIO:.4f}/M Tokens"
-    )
     statements = [
         "START TRANSACTION;",
-        "SET @now := UNIX_TIMESTAMP();",
-        "SET @model_id := (SELECT MIN(id) FROM models WHERE model_name = " + sql_quote(CLAUDE_OPUS5_MODEL) + " AND deleted_at IS NULL);",
-        "INSERT INTO models (model_name, description, icon, tags, vendor_id, endpoints, status, sync_official, created_time, updated_time, name_rule) "
-        "SELECT " + ", ".join([sql_quote(CLAUDE_OPUS5_MODEL), sql_quote(description), sql_quote("Claude.Color"), sql_quote("text,claude"), "2", sql_quote('{\"chat-completion\":\"/v1/chat/completions\"}'), "1", "0", "@now", "@now", "0"]) + " WHERE @model_id IS NULL;",
-        "SET @model_id := IFNULL(@model_id, LAST_INSERT_ID());",
-        "UPDATE models SET description = " + sql_quote(description) + ", icon = " + sql_quote("Claude.Color") + ", tags = " + sql_quote("text,claude") + ", vendor_id = 2, endpoints = " + sql_quote('{\"chat-completion\":\"/v1/chat/completions\"}') + ", status = 1, sync_official = 0, deleted_at = NULL, updated_time = @now, name_rule = 0 WHERE id = @model_id;",
+        *claude_model_publish_statements({CLAUDE_OPUS5_MODEL: CLAUDE_EXISTING_OPUS5_PRICE}),
         "UPDATE channels SET models = " + sql_quote(",".join(models)) + ", model_mapping = " + sql_quote(json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(",", ":"))) + " WHERE id = " + sql_quote(channel_id) + " AND tag = " + sql_quote(CLAUDE_OPUS5_CHANNEL_TAG) + " AND status = 1 AND REPLACE(COALESCE(`group`, ''), ' ', '') = " + sql_quote(CLAUDE_PRODUCT_GROUP) + ";",
         "COMMIT;",
     ]
     mysql_exec("\n".join(statements))
-
-    exchange_rate = usd_exchange_rate()
-    model_ratios = parse_json_option("ModelRatio")
-    completion_ratios = parse_json_option("CompletionRatio")
-    cache_ratios = parse_json_option("CacheRatio")
-    create_cache_ratios = parse_json_option("CreateCacheRatio")
-    model_prices = parse_json_option("ModelPrice")
-    model_ratios[CLAUDE_OPUS5_MODEL] = decimal_to_float(CLAUDE_OPUS5_INPUT_CNY_PER_M / (Decimal("2") * exchange_rate))
-    completion_ratios[CLAUDE_OPUS5_MODEL] = decimal_to_float(CLAUDE_OPUS5_OUTPUT_CNY_PER_M / CLAUDE_OPUS5_INPUT_CNY_PER_M)
-    cache_ratios[CLAUDE_OPUS5_MODEL] = decimal_to_float(CLAUDE_OPUS5_CACHE_READ_CNY_PER_M / CLAUDE_OPUS5_INPUT_CNY_PER_M)
-    create_cache_ratios[CLAUDE_OPUS5_MODEL] = decimal_to_float(CLAUDE_OPUS5_CACHE_CREATE_CNY_PER_M / CLAUDE_OPUS5_INPUT_CNY_PER_M)
-    model_prices.pop(CLAUDE_OPUS5_MODEL, None)
-    upsert_json_option("ModelRatio", model_ratios)
-    upsert_json_option("CompletionRatio", completion_ratios)
-    upsert_json_option("CacheRatio", cache_ratios)
-    upsert_json_option("CreateCacheRatio", create_cache_ratios)
-    upsert_json_option("ModelPrice", model_prices)
 
 
 def ensure_codex_text_channel_models() -> dict[str, int]:
@@ -3146,6 +3233,9 @@ def sync_abilities() -> None:
         for row in mysql("SELECT model_name FROM models WHERE deleted_at IS NULL AND status = 1")
         if should_sync_ability_model(row[0])
     }
+    completion_only_models = {model for _, model, _ in CLAUDE_COMPLETION_CHANNELS.values()} - {
+        CLAUDE_OPUS5_MODEL,
+    }
     discount_channel_tags = set(DISCOUNT_TEXT_CHANNEL_TAGS)
     discount_channel_tags_sql = ", ".join(sql_quote(tag) for tag in DISCOUNT_TEXT_CHANNEL_TAGS)
     special_channel_tags = set(SPECIAL_TEXT_CHANNEL_TAGS)
@@ -3610,6 +3700,10 @@ def sync_abilities() -> None:
                 sync_groups = []
         elif tag in DEFAULT_CODEX_CHANNEL_TAGS:
             sync_groups = ["default"] if channel_groups == ["default"] else []
+        elif tag in CLAUDE_COMPLETION_CHANNELS:
+            # The activation transaction creates these abilities. The generic sync
+            # must preserve an operator's or a circuit breaker's disabled state.
+            sync_groups = []
         elif tag in CLAUDE_CHANNEL_GROUPS:
             expected_group = CLAUDE_CHANNEL_GROUPS[tag]
             if channel_groups != [expected_group]:
@@ -3629,6 +3723,8 @@ def sync_abilities() -> None:
                 and group not in ISOLATED_CLAUDE_GROUPS
             ]
         for model in channel_models:
+            if model in completion_only_models:
+                continue
             if (model == SEEDREAM55_MODEL) != (tag == SEEDREAM55_CHANNEL_TAG):
                 continue
             if model in UPSCALE_MODELS and upscale_model_by_tag.get(tag) != model:
@@ -4061,6 +4157,23 @@ def sync_abilities() -> None:
                 + allowed_tags_sql
                 + "));",
             ]
+        )
+    completion_only_models_sql = ", ".join(sql_quote(model) for model in sorted(completion_only_models))
+    completion_tags_sql = ", ".join(sql_quote(tag) for tag in CLAUDE_COMPLETION_CHANNELS)
+    statements.append(
+        "UPDATE abilities SET enabled = 0 WHERE model IN ("
+        + completion_only_models_sql
+        + ") AND channel_id NOT IN (SELECT id FROM channels WHERE tag IN ("
+        + completion_tags_sql
+        + "));"
+    )
+    for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items():
+        statements.append(
+            "UPDATE abilities AS a JOIN channels AS c ON c.id = a.channel_id SET a.enabled = 0 "
+            f"WHERE c.tag = {sql_quote(tag)} AND NOT ({claude_completion_route_conditions(tag)} "
+            f"AND COALESCE(c.status, 0) = 1 AND a.model = {sql_quote(model)} "
+            f"AND a.`group` = {sql_quote(CLAUDE_COMPLETION_GROUP)} "
+            f"AND COALESCE(a.tag, '') = {sql_quote(tag)});"
         )
     statements.append("COMMIT;")
     mysql_exec("\n".join(statements))

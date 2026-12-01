@@ -100,6 +100,16 @@ class ProviderMonitorClaudeTest(unittest.TestCase):
         self.assertTrue(body["stream"])
         self.assertTrue(result["ok"])
 
+    def test_completion_monitor_observes_only_provisioned_model_routes(self) -> None:
+        family = next(f for f in self.module.TEXT_FAMILIES if f.name == "claude_completion_text")
+        tag = "xingren-claude-expanded-pdhlzy-fable-5-1"
+        with mock.patch.object(self.module, "mysql_json", return_value=[{"id": 611, "tag": tag}]):
+            resolved, = self.module.resolve_dynamic_text_families({}, (family,))
+
+        self.assertEqual(resolved.channel_ids, (611,))
+        self.assertEqual(self.module.probe_models_for_channel(resolved, 611), ("claude-fable-5-1",))
+        self.assertFalse(resolved.manage_channel_status)
+        self.assertFalse(resolved.manage_model_abilities)
 
     def test_messages_probe_rejects_partial_or_failed_stream(self) -> None:
         cases = [
