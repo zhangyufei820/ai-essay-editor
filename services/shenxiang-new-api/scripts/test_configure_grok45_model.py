@@ -28,6 +28,12 @@ def load_module():
 class ConfigureGrok45ModelTests(unittest.TestCase):
     def setUp(self) -> None:
         self.module = load_module()
+        lock_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(
+            mock.patch.object(self.module, "MODEL_SYNC_LOCK_PATH", str(Path(lock_dir) / "model-sync.lock"))
+        )
+        self.enterContext(mock.patch.dict(self.module.os.environ, {}, clear=False))
+        self.module.os.environ.pop(self.module.MODEL_SYNC_LOCK_HELD_ENV, None)
 
     def base_options(self) -> dict[str, str]:
         return {
@@ -272,13 +278,10 @@ class ConfigureGrok45ModelTests(unittest.TestCase):
         self.assertIsNone(redirected)
 
     def test_model_sync_lock_rejects_concurrent_writer(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
-            self.module, "MODEL_SYNC_LOCK_PATH", str(Path(directory) / "model-sync.lock")
-        ), mock.patch.dict(self.module.os.environ, {}, clear=True):
-            with self.module.model_sync_lock():
-                with self.assertRaisesRegex(self.module.ConfigurationError, "already running"):
-                    with self.module.model_sync_lock():
-                        self.fail("concurrent lock unexpectedly acquired")
+        with self.module.model_sync_lock():
+            with self.assertRaisesRegex(self.module.ConfigurationError, "already running"):
+                with self.module.model_sync_lock():
+                    self.fail("concurrent lock unexpectedly acquired")
 
     def test_mysql_timeout_uses_generic_error_without_secret(self) -> None:
         secret = "fake-grok-secret-for-timeout-test"
