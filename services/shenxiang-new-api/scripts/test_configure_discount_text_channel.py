@@ -26,6 +26,9 @@ def load_module():
 class ConfigureDiscountTextChannelTests(unittest.TestCase):
     def setUp(self) -> None:
         self.module = load_module()
+        lock_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(lock_dir.cleanup)
+        self.enterContext(mock.patch.object(self.module, "MODEL_SYNC_LOCK_PATH", str(Path(lock_dir.name) / "model-sync.lock")))
         self.options = {
             "GroupRatio": '{"default":1,"internal":1}',
             "UserUsableGroups": '{"default":"默认","internal":"内部兼容"}',
