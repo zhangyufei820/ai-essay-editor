@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
@@ -30,6 +31,14 @@ func SpecialPricingModels() []string {
 		"gpt-5.6-sol",
 		"gpt-5.6-terra",
 	}
+}
+
+func SpecialCodexTokenModels(tokenName string) []string {
+	models := SpecialPricingModels()
+	if tokenName == model.CodexAutoTokenName {
+		models = append(models, model.CodexAutoSonnetModelName)
+	}
+	return models
 }
 
 func IsSpecialPricingGroup(relayInfo *relaycommon.RelayInfo) bool {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -21,17 +23,27 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func shouldResponsesUseChatCompletionsCompat(info *relaycommon.RelayInfo) bool {
-	if info == nil || info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
+func shouldResponsesUseChatCompletionsCompat(info *relaycommon.RelayInfo, channelTag string) bool {
+	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
 		return false
 	}
-	return info.ChannelId == 42 && strings.TrimSpace(info.UsingGroup) == service.DiscountPricingGroupName
+	if info.ChannelId == 42 && strings.TrimSpace(info.UsingGroup) == service.DiscountPricingGroupName {
+		return true
+	}
+	return channelTag == model.CodexAutoSonnetChannelTag &&
+		info.OriginModelName == model.CodexAutoSonnetModelName && info.UpstreamModelName == model.CodexAutoSonnetModelName &&
+		info.UsingGroup == service.ClaudeKiroStablePricingGroupName
 }
 
 func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request *dto.OpenAIResponsesRequest) (*dto.Usage, *types.NewAPIError) {
 	chatReq, err := service.ResponsesRequestToChatCompletionsRequest(request)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+	}
+	if info.OriginModelName == model.CodexAutoSonnetModelName {
+		if err := prepareSonnetChatRequest(chatReq); err != nil {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 	}
 	if chatReq.Stream != nil && *chatReq.Stream && chatReq.StreamOptions == nil {
 		chatReq.StreamOptions = &dto.StreamOptions{IncludeUsage: true}
@@ -101,6 +113,30 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	return responsesChatHandler(c, info, httpResp, request)
 }
 
+// Codex offers optional Responses-native tools along with its JSON functions.
+func prepareSonnetChatRequest(req *dto.GeneralOpenAIRequest) error {
+	originalCount := len(req.Tools)
+	req.Tools = slices.DeleteFunc(req.Tools, func(tool dto.ToolCallRequest) bool { return tool.Type != "function" })
+	if originalCount != len(req.Tools) {
+		switch choice := req.ToolChoice.(type) {
+		case string:
+			if choice == "required" && len(req.Tools) == 0 {
+				return fmt.Errorf("this model requires a JSON function tool for required tool choice")
+			}
+		case map[string]any:
+			if choice["type"] != "function" {
+				return fmt.Errorf("this model supports selection of JSON function tools only")
+			}
+		}
+	}
+	for i := range req.Messages {
+		if req.Messages[i].Role == "developer" {
+			req.Messages[i].Role = "system"
+		}
+	}
+	return nil
+}
+
 func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, request *dto.OpenAIResponsesRequest) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
 
@@ -146,7 +182,10 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 	messageID := "msg_" + responseID
 	reasoningID := "rs_" + responseID
 	createdAt := int(time.Now().Unix())
-	model := info.UpstreamModelName
+	responseModel := info.OriginModelName
+	if responseModel == "" {
+		responseModel = info.UpstreamModelName
+	}
 	var responseText strings.Builder
 	var reasoningText strings.Builder
 	usage := &dto.Usage{}
@@ -219,13 +258,16 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		})
 	}
 
+	c.Set("responses_stream_output_tracking", true)
 	helper.SetEventStreamHeaders(c)
 	if err := writeResponsesCompatEvent(c, "response.created", map[string]any{
-		"response": responseEnvelope(responseID, createdAt, model, "in_progress", nil, nil),
+		"response": responseEnvelope(responseID, createdAt, responseModel, "in_progress", nil, nil),
 	}); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
 
+	finished := false
+	var chunkErr error
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if strings.TrimSpace(data) == "[DONE]" {
 			sr.Done()
@@ -233,12 +275,24 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		}
 		var chunk dto.ChatCompletionsStreamResponse
 		if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
-			logger.LogError(c, "failed to unmarshal chat stream response: "+err.Error())
-			sr.Error(err)
+			chunkErr = fmt.Errorf("invalid chat stream event")
+			logger.LogError(c, "failed to unmarshal chat stream response")
+			sr.Stop(chunkErr)
 			return
 		}
-		if chunk.Model != "" {
-			model = chunk.Model
+
+		if len(chunk.Choices) == 0 && chunk.Usage == nil {
+			var event struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal([]byte(data), &event) == nil && len(event.Error) > 0 && string(event.Error) != "null" {
+				chunkErr = fmt.Errorf("upstream chat stream error")
+				sr.Stop(chunkErr)
+				return
+			}
+		}
+		if chunk.IsFinished() {
+			finished = true
 		}
 		if chunk.Created != 0 {
 			createdAt = int(chunk.Created)
@@ -335,19 +389,30 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		}
 	})
 
+	// A disconnected or errored chat stream must never become a successful tool execution.
+	if chunkErr != nil || !info.StreamStatus.IsNormalEnd() ||
+		(!finished && info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone) ||
+		(!messageStarted && len(toolCallOrder) == 0) {
+		return nil, types.NewOpenAIError(fmt.Errorf("incomplete upstream chat response"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+	}
+	for _, call := range toolCallOrder {
+		if info.OriginModelName == model.CodexAutoSonnetModelName && (call.name == "" || !json.Valid([]byte(call.arguments.String()))) {
+			return nil, types.NewOpenAIError(fmt.Errorf("invalid upstream tool call"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+		}
+	}
 	text := responseText.String()
 	reasoning := reasoningText.String()
 	if !service.ValidUsage(usage) {
 		// 计费回退需把推理内容计入补全 token：推理流即使无可见正文也消耗了输出，
 		// 仅按可见 text 估算会漏计 reasoning，造成欠计费。
-		usage = service.ResponseText2Usage(c, text+reasoning, info.UpstreamModelName, info.GetEstimatePromptTokens())
+		var toolText strings.Builder
+		for _, call := range toolCallOrder {
+			toolText.WriteString(call.name)
+			toolText.WriteString(call.arguments.String())
+		}
+		usage = service.ResponseText2Usage(c, text+reasoning+toolText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 	}
 	service.CopyResponseHeaderCostFields(usage, resp.Header)
-
-	// Pure tool-call responses must not gain a synthetic empty assistant message.
-	if !messageStarted && len(toolCallOrder) == 0 {
-		startMessageItem()
-	}
 
 	// 最终 output 数组必须按 output_index 顺序排列，槽位与事件中的 index 一致。
 	ordered := make([]any, nextOutputIndex)
@@ -437,7 +502,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 	}
 
 	_ = writeResponsesCompatEvent(c, "response.completed", map[string]any{
-		"response": responseEnvelope(responseID, createdAt, model, "completed", ordered, usage),
+		"response": responseEnvelope(responseID, createdAt, responseModel, "completed", ordered, usage),
 	})
 	c.Set("response_completed_seen", true)
 
@@ -445,6 +510,18 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 }
 
 func responseEnvelope(id string, createdAt int, model string, status string, output []any, usage *dto.Usage) map[string]any {
+	if output == nil {
+		output = []any{}
+	}
+	var publicUsage map[string]any
+	if usage != nil {
+		publicUsage = map[string]any{
+			"input_tokens": usage.PromptTokens, "output_tokens": usage.CompletionTokens, "total_tokens": usage.TotalTokens,
+			"input_tokens_details":  map[string]int{"cached_tokens": usage.PromptTokensDetails.CachedTokens},
+			"output_tokens_details": map[string]int{"reasoning_tokens": usage.CompletionTokenDetails.ReasoningTokens},
+		}
+	}
+
 	return map[string]any{
 		"id":                   id,
 		"object":               "response",
@@ -466,7 +543,7 @@ func responseEnvelope(id string, createdAt int, model string, status string, out
 		"tools":                []any{},
 		"top_p":                nil,
 		"truncation":           "disabled",
-		"usage":                usage,
+		"usage":                publicUsage,
 		"user":                 nil,
 		"metadata":             nil,
 	}

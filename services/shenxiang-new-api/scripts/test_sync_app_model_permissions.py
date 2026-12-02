@@ -1431,6 +1431,29 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertNotIn("codex-auto-review", special_update)
         self.assertIn("CACHE:admin-codex-key,user-claude-key,user-image-key,user-special-codex-key", sql)
 
+    def test_only_codex_auto_adds_sonnet_when_the_stable_route_is_active(self) -> None:
+        mod = self.module
+        sonnet = mod.CODEX_AUTO_SONNET_MODEL
+        profiles = {"codex": ["gpt-6.1-sol", "gpt-5.4-mini"], "claude": [sonnet], "image": [], "video": []}
+        tokens = [
+            ["101", "auto", mod.CODEX_AUTO_TOKEN_NAME, "", "1", "discount,plus"],
+            ["102", "text", mod.TOKEN_PROFILES["codex"][0], "", "1", "discount,plus"],
+        ]
+        for active in (True, False):
+            routes = {"discount": {"gpt-6.1-sol"}, "plus": {"gpt-5.4-mini"},
+                      mod.CLAUDE_COMPLETION_GROUP: {sonnet} if active else set()}
+            with self.subTest(active=active), mock.patch.object(mod, "mysql", return_value=tokens), mock.patch.object(
+                mod, "commit_token_updates", return_value=2
+            ) as commit:
+                mod.sync_tokens(profiles, routes)
+                statements, keys = commit.call_args.args
+                auto, text = [sql for sql in statements if sql.startswith("UPDATE tokens")]
+                self.assertEqual(sonnet in auto, active)
+                self.assertNotIn(sonnet, text)
+                self.assertIn("gpt-6.1-sol,gpt-5.4-mini", auto)
+                self.assertNotIn("`group` =", auto.split("WHERE", 1)[0])
+                self.assertEqual(keys, ["auto", "text"])
+
     def test_routable_codex_models_follow_token_group_chain(self) -> None:
         routes = {
             "default": {"gpt-6.1-sol", "gpt-5.6-sol"},

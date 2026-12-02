@@ -120,12 +120,22 @@ func videoTokenModels() []string {
 	}
 }
 
+func (profile SystemTokenProfile) isCodex() bool {
+	return profile.Mode == "codex" || profile.Mode == "codex-auto"
+}
+
 func SystemTokenProfiles() []SystemTokenProfile {
+	codexModels := []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.5-openai-compact", "codex-auto-review", codexImage15KModelName}
 	return []SystemTokenProfile{
 		{
 			Mode:   "codex",
 			Name:   "星人 Codex 文本令牌",
-			Models: []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.5-openai-compact", "codex-auto-review", codexImage15KModelName},
+			Models: codexModels,
+		},
+		{
+			Mode:   "codex-auto",
+			Name:   model.CodexAutoTokenName,
+			Models: append(codexModels, model.CodexAutoSonnetModelName),
 		},
 		{
 			Mode:   "claude",
@@ -184,13 +194,19 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 
 		userSetting := user.GetSetting()
 		preferredTextGroup, hasPreferredTextGroup := model.NormalizeTextPricingGroup(userSetting.TextPricingGroup)
+		// The text profile is reconciled first. New auto keys inherit its GPT
+		// group chain, including existing customers' fallback preferences.
+		textTokenGroup := ""
 		for _, profile := range systemTokenProfilesForUserID(userID) {
 			tokenGroup := strings.TrimSpace(profile.Group)
 			if tokenGroup == "" {
 				tokenGroup = user.Group
 			}
-			if profile.Mode == "codex" && hasPreferredTextGroup {
+			if profile.isCodex() && hasPreferredTextGroup {
 				tokenGroup = preferredTextGroup
+			}
+			if profile.Mode == "codex-auto" && textTokenGroup != "" {
+				tokenGroup = textTokenGroup
 			}
 			var token model.Token
 			if err := tx.Where("user_id = ? AND name = ?", user.Id, profile.Name).First(&token).Error; err != nil {
@@ -198,7 +214,7 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 					return err
 				}
 			} else {
-				if profile.Mode == "codex" {
+				if profile.isCodex() {
 					if legacyGroupChain, _, ok := model.NormalizeTextPricingGroupChain(token.Group); ok &&
 						(strings.Contains(legacyGroupChain, ",") || !hasPreferredTextGroup) {
 						tokenGroup = legacyGroupChain
@@ -208,6 +224,9 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 					if claudeGroup, _, chainErr := NormalizeTokenGroupChain(token.Group); chainErr == nil && IsPublicClaudeTokenGroupChain(claudeGroup) {
 						tokenGroup = claudeGroup
 					}
+				}
+				if profile.Mode == "codex" {
+					textTokenGroup = tokenGroup
 				}
 				profileModels := systemTokenModelsForGroup(profile, tokenGroup)
 				updates := map[string]interface{}{}
@@ -224,7 +243,7 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 				if token.Group != tokenGroup {
 					updates["group"] = tokenGroup
 				}
-				if (profile.Mode == "grok" || profile.Mode == "codex" || profile.Mode == "claude") && token.CrossGroupRetry {
+				if (profile.Mode == "grok" || profile.isCodex() || profile.Mode == "claude") && token.CrossGroupRetry {
 					updates["cross_group_retry"] = false
 				}
 				if len(updates) > 0 {
@@ -238,6 +257,9 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 				continue
 			}
 
+			if profile.Mode == "codex" {
+				textTokenGroup = tokenGroup
+			}
 			var count int64
 			if err := tx.Model(&model.Token{}).Where("user_id = ? AND name = ?", user.Id, profile.Name).Count(&count).Error; err != nil {
 				return err
@@ -264,7 +286,7 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 				ModelLimitsEnabled: true,
 				ModelLimits:        strings.Join(systemTokenModelsForGroup(profile, tokenGroup), ","),
 				Group:              tokenGroup,
-				CrossGroupRetry:    profile.Mode != "grok" && profile.Mode != "codex" && profile.Mode != "claude",
+				CrossGroupRetry:    profile.Mode != "grok" && !profile.isCodex() && profile.Mode != "claude",
 			}
 			if err := tx.Create(&newToken).Error; err != nil {
 				return err
@@ -332,8 +354,8 @@ func mustPublicClaudeTokenModels(group string) []string {
 }
 
 func systemTokenModelsForGroup(profile SystemTokenProfile, group string) []string {
-	if profile.Mode == "codex" && strings.TrimSpace(group) == SpecialPricingGroupName {
-		return SpecialPricingModels()
+	if profile.isCodex() && strings.TrimSpace(group) == SpecialPricingGroupName {
+		return SpecialCodexTokenModels(profile.Name)
 	}
 	if profile.Mode == "claude" {
 		return mustPublicClaudeTokenModels(group)

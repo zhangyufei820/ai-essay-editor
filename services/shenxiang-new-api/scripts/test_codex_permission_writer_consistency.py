@@ -32,6 +32,11 @@ class CodexPermissionWriterConsistencyTest(unittest.TestCase):
             tuple(self.guard.CODEX_ALLOWED_MODELS),
         )
 
+    def test_text_only_repair_writers_exclude_combined_token(self) -> None:
+        self.assertNotIn(self.sync.CODEX_AUTO_TOKEN_NAME, self.guard.CODEX_TOKEN_NAMES)
+        self.assertNotIn(self.sync.CODEX_AUTO_TOKEN_NAME, self.sync.TOKEN_PROFILES["codex"])
+        self.assertFalse(self.sync.CODEX_AUTO_TOKEN_NAME.startswith(self.sync.USER_CODEX_TOKEN_NAME_PREFIXES))
+
     def test_standard_codex_models_match_across_all_periodic_writers(self) -> None:
         self.assertEqual(
             tuple(self.sync.CODEX_STANDARD_ALLOWED_MODELS),

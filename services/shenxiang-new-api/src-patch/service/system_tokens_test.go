@@ -174,16 +174,24 @@ func TestEnsureSystemTokensForCommonUserCreatesPublicProfilesOnly(t *testing.T) 
 
 	require.NoError(t, err)
 	require.Equal(t, userID, result.UserID)
-	require.Equal(t, 4, result.Created)
+	require.Equal(t, 5, result.Created)
 	require.Zero(t, result.Updated)
 	require.Zero(t, result.Skipped)
 	var tokens []model.Token
 	require.NoError(t, model.DB.Where("user_id = ?", userID).Order("name").Find(&tokens).Error)
-	require.Len(t, tokens, 4)
+	require.Len(t, tokens, 5)
 	for _, token := range tokens {
 		require.NotEqual(t, Grok45AdminTokenName, token.Name)
 		require.Equal(t, common.TokenStatusEnabled, token.Status)
 		require.True(t, token.ModelLimitsEnabled)
+		switch token.Name {
+		case model.CodexAutoTokenName:
+			require.Contains(t, strings.Split(token.ModelLimits, ","), model.CodexAutoSonnetModelName)
+			require.Contains(t, strings.Split(token.ModelLimits, ","), "gpt-6.2-sol")
+			require.False(t, token.CrossGroupRetry)
+		case "星人 Codex 文本令牌":
+			require.NotContains(t, token.ModelLimits, "claude-")
+		}
 	}
 }
 
@@ -204,12 +212,17 @@ func TestEnsureSystemTokensForSpecialUserCreatesExactCodexModels(t *testing.T) {
 	result, err := EnsureSystemTokensForUserID(context.Background(), userID)
 
 	require.NoError(t, err)
-	require.Equal(t, 4, result.Created)
+	require.Equal(t, 5, result.Created)
 	var token model.Token
 	require.NoError(t, model.DB.Where("user_id = ? AND name = ?", userID, "星人 Codex 文本令牌").First(&token).Error)
 	require.Equal(t, SpecialPricingGroupName, token.Group)
 	require.Equal(t, strings.Join(SpecialPricingModels(), ","), token.ModelLimits)
 	require.False(t, token.CrossGroupRetry)
+	var auto model.Token
+	require.NoError(t, model.DB.Where("user_id = ? AND name = ?", userID, model.CodexAutoTokenName).First(&auto).Error)
+	require.Equal(t, SpecialPricingGroupName, auto.Group)
+	require.Equal(t, append(SpecialPricingModels(), model.CodexAutoSonnetModelName), strings.Split(auto.ModelLimits, ","))
+	require.False(t, auto.CrossGroupRetry)
 }
 
 func TestEnsureSystemTokensPreservesPublicClaudeGroupAndRepairsModelLimits(t *testing.T) {
@@ -394,12 +407,12 @@ func TestReconcileUserSystemTokensForEnabledUsersBackfillsAndIsIdempotent(t *tes
 
 	require.NoError(t, err)
 	require.Equal(t, 1, result.UsersScanned)
-	require.Equal(t, 4, result.Created)
+	require.Equal(t, 5, result.Created)
 	require.Zero(t, result.Updated)
 	require.Zero(t, result.Failed)
 	var enabledTokenCount int64
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("user_id = ?", 301).Count(&enabledTokenCount).Error)
-	require.EqualValues(t, 4, enabledTokenCount)
+	require.EqualValues(t, 5, enabledTokenCount)
 	var disabledTokenCount int64
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("user_id = ?", 302).Count(&disabledTokenCount).Error)
 	require.Zero(t, disabledTokenCount)
@@ -409,7 +422,7 @@ func TestReconcileUserSystemTokensForEnabledUsersBackfillsAndIsIdempotent(t *tes
 	require.Equal(t, 1, secondResult.UsersScanned)
 	require.Zero(t, secondResult.Created)
 	require.Zero(t, secondResult.Updated)
-	require.Equal(t, 4, secondResult.Skipped)
+	require.Equal(t, 5, secondResult.Skipped)
 	require.Zero(t, secondResult.Failed)
 }
 
@@ -478,7 +491,7 @@ func TestSystemTokenProfilesReconcilePreservesExternallyManagedModelLimitsExcept
 			ModelLimitsEnabled: true,
 			ModelLimits:        limits,
 			Group:              group,
-			CrossGroupRetry:    profile.Mode != "codex" && profile.Mode != "grok" && profile.Mode != "claude",
+			CrossGroupRetry:    !profile.isCodex() && profile.Mode != "grok" && profile.Mode != "claude",
 		}).Error)
 	}
 

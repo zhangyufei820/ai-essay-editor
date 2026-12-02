@@ -10,6 +10,7 @@ import (
 
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
@@ -47,7 +48,7 @@ func TestResponsesChatCompatIsScopedToDiscountChannel42(t *testing.T) {
 			ApiType:   appconstant.APITypeOpenAI,
 		},
 	}
-	require.True(t, shouldResponsesUseChatCompletionsCompat(&base))
+	require.True(t, shouldResponsesUseChatCompletionsCompat(&base, ""))
 
 	tests := []struct {
 		name   string
@@ -64,7 +65,7 @@ func TestResponsesChatCompatIsScopedToDiscountChannel42(t *testing.T) {
 			meta := *base.ChannelMeta
 			info.ChannelMeta = &meta
 			test.mutate(&info)
-			require.False(t, shouldResponsesUseChatCompletionsCompat(&info))
+			require.False(t, shouldResponsesUseChatCompletionsCompat(&info, ""))
 		})
 	}
 }
@@ -111,4 +112,55 @@ func TestResponsesChatStreamHandlerEmitsFunctionCallEvents(t *testing.T) {
 	require.Contains(t, output, "event: response.completed")
 	require.NotContains(t, output, "event: response.output_text.delta")
 	require.True(t, ctx.GetBool("response_stream_output_sent"))
+}
+
+func TestCodexAutoSonnetChatRoute(t *testing.T) {
+	info := &relaycommon.RelayInfo{
+		OriginModelName: model.CodexAutoSonnetModelName, RelayMode: relayconstant.RelayModeResponses,
+		UsingGroup:  service.ClaudeKiroStablePricingGroupName,
+		ChannelMeta: &relaycommon.ChannelMeta{ApiType: appconstant.APITypeOpenAI, UpstreamModelName: model.CodexAutoSonnetModelName},
+	}
+	require.True(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
+	require.False(t, shouldResponsesUseChatCompletionsCompat(info, "some-other-tag"))
+	info.UpstreamModelName = "other"
+	require.False(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
+	info.UpstreamModelName = info.OriginModelName
+	info.UsingGroup = service.DiscountPricingGroupName
+	require.False(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
+}
+
+func TestCodexAutoSonnetChatTools(t *testing.T) {
+	req := &dto.OpenAIResponsesRequest{Model: model.CodexAutoSonnetModelName, Input: json.RawMessage(`[{"type":"message","role":"developer","content":[{"type":"input_text","text":"fixture"}]},{"type":"function_call","name":"exec_command","call_id":"abc","arguments":"{}"},{"type":"function_call_output","call_id":"abc","output":"result"}]`), Tools: json.RawMessage(`[{"type":"function","name":"exec_command","parameters":{"type":"object"}},{"type":"namespace","name":"multi_agent_v1","tools":[]}]`), ToolChoice: json.RawMessage(`"auto"`)}
+	chat, err := service.ResponsesRequestToChatCompletionsRequest(req)
+	require.NoError(t, err)
+	require.NoError(t, prepareSonnetChatRequest(chat))
+	require.Len(t, chat.Tools, 1)
+	require.Equal(t, "exec_command", chat.Tools[0].Function.Name)
+	require.Equal(t, "system", chat.Messages[0].Role)
+	require.Equal(t, "abc", chat.Messages[2].ToolCallId)
+	require.Equal(t, "result", chat.Messages[2].Content)
+	req.Tools = json.RawMessage(`[{"type":"web_search"}]`)
+	req.ToolChoice = json.RawMessage(`"required"`)
+	chat, err = service.ResponsesRequestToChatCompletionsRequest(req)
+	require.NoError(t, err)
+	require.Error(t, prepareSonnetChatRequest(chat))
+}
+
+func TestCodexAutoSonnetRejectsTruncatedToolCall(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	old := appconstant.StreamingTimeout
+	appconstant.StreamingTimeout = 30
+	t.Cleanup(func() { appconstant.StreamingTimeout = old })
+	for _, last := range []string{"", "data: [DONE]\n\n", `data: {"error":{"message":"private supplier error"}}` + "\n\ndata: [DONE]\n\n"} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		body := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"exec_command","arguments":"{"}}]}}]}` + "\n\n" + last
+		info := &relaycommon.RelayInfo{OriginModelName: model.CodexAutoSonnetModelName, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: model.CodexAutoSonnetModelName}}
+		_, e := responsesChatStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &dto.OpenAIResponsesRequest{})
+		require.NotNil(t, e)
+		require.NotContains(t, recorder.Body.String(), "event: response.completed")
+		require.NotContains(t, recorder.Body.String(), "event: response.output_item.done")
+		require.NotContains(t, recorder.Body.String(), "private supplier")
+	}
 }

@@ -54,7 +54,10 @@ func TestGetAllTokensWithSystemSyncCreatesPublicTokensBeforeListing(t *testing.T
 	require.Equal(t, http.StatusOK, recorder.Code)
 	var tokenCount int64
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("user_id = ?", userID).Count(&tokenCount).Error)
-	require.EqualValues(t, 4, tokenCount)
+	require.EqualValues(t, 5, tokenCount)
+	var auto model.Token
+	require.NoError(t, model.DB.Where("user_id = ? AND name = ?", userID, model.CodexAutoTokenName).First(&auto).Error)
+	require.True(t, auto.GetModelLimitsMap()[model.CodexAutoSonnetModelName])
 	var grokTokenCount int64
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("user_id = ? AND name = ?", userID, service.Grok45AdminTokenName).Count(&grokTokenCount).Error)
 	require.Zero(t, grokTokenCount)

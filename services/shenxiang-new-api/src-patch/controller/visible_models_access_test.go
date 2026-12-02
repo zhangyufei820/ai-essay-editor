@@ -10,6 +10,8 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -223,4 +225,41 @@ func TestRetrieveVisibleModelUsesSameTokenAndGroupVisibility(t *testing.T) {
 		require.Equal(t, "model_not_found", response.Error.Code)
 		require.NotContains(t, recorder.Body.String(), service.InternalDiscountImage2ModelName)
 	})
+}
+
+func TestCodexAutoSonnetDiscoveryRequiresPermissionAndVerifiedRoute(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	db := setupModelListControllerTestDB(t)
+	groups, ratios := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(groups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(ratios))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT","kiro-stable":"Claude"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"kiro-stable":0.22}`))
+	tag := model.CodexAutoSonnetChannelTag
+	group, sonnet := service.ClaudeKiroStablePricingGroupName, model.CodexAutoSonnetModelName
+	require.NoError(t, db.Create(&model.Channel{Id: 301, Type: constant.ChannelTypeOpenAI, Name: "verified", Status: common.ChannelStatusEnabled, Tag: &tag, Group: group, Models: sonnet}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: group, Model: sonnet, ChannelId: 301, Tag: &tag, Enabled: true}).Error)
+	visible := func(tokenName string, grant bool) []string {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		c.Set("token_name", tokenName)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		service.SetTokenGroupChain(c, []string{"default"})
+		common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+		common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{sonnet: grant})
+		names, err := visibleModelsForToken(c)
+		require.NoError(t, err)
+		return names.modelNames
+	}
+	require.Contains(t, visible(model.CodexAutoTokenName, true), sonnet)
+	require.NotContains(t, visible(model.CodexAutoTokenName, false), sonnet)
+	require.NotContains(t, visible("星人 Codex 文本令牌", true), sonnet)
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT"}`))
+	require.NotContains(t, visible(model.CodexAutoTokenName, true), sonnet)
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT","kiro-stable":"Claude"}`))
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 301).Update("tag", "unverified").Error)
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 301).Update("tag", "unverified").Error)
+	require.NotContains(t, visible(model.CodexAutoTokenName, true), sonnet)
 }

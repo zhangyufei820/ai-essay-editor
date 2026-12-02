@@ -706,6 +706,25 @@ class ProviderMonitorModelCircuitTest(unittest.TestCase):
         )
         self.assertEqual(state["managed_token_cache_pending"], [])
 
+    def test_codex_auto_sonnet_route_is_independent_of_gpt_group(self) -> None:
+        token = {
+            "token_id": 12, "token_name": "星人 Codex 自动令牌",
+            "api_key": "test-token", "group_name": "discount",
+            "model_limits": "gpt-6.1-sol,claude-sonnet-5-5",
+        }
+        with (
+            mock.patch.object(self.module, "load_routable_models_by_group", return_value={
+                "discount": {"gpt-6.1-sol"}, "kiro-stable": {"claude-sonnet-5-5"},
+            }),
+            mock.patch.object(self.module, "load_managed_codex_tokens", return_value=[token]),
+            mock.patch.object(self.module, "write_event"),
+        ):
+            result = self.module.reconcile_managed_codex_token_routes({}, {}, True)
+            self.assertEqual(result["models_suppressed"], 0)
+            token["token_name"] = "星人 Codex 文本令牌"
+            result = self.module.reconcile_managed_codex_token_routes({}, {}, True)
+            self.assertEqual(result["models_suppressed"], 1)
+
     def test_managed_codex_tokens_restore_only_monitor_suppressed_models(self) -> None:
         state = {
             "managed_token_routes": {

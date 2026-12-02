@@ -10,6 +10,8 @@ import (
 )
 
 const (
+	CodexAutoTokenName       = "星人 Codex 自动令牌"
+	CodexAutoSonnetModelName = "claude-sonnet-5-5"
 	TextPricingGroupDefault  = "default"
 	TextPricingGroupDiscount = "discount"
 	TextPricingGroupPlus     = "plus"
@@ -19,7 +21,7 @@ const (
 
 var managedTextPricingTokenNames = []string{
 	"星人 Codex 文本令牌",
-	"星人 Codex 自动令牌",
+	CodexAutoTokenName,
 }
 
 func NormalizeTextPricingGroup(group string) (string, bool) {

@@ -179,8 +179,23 @@ func visibleModelsForToken(c *gin.Context) (visibleModelSet, error) {
 	rawOwnerByModel := getPreferredModelOwners(modelNames, ownerGroups)
 	routableModelNames := make([]string, 0, len(modelNames))
 	for _, modelName := range modelNames {
+		// The auto token uses its dedicated Claude route even if a GPT group
+		// later happens to advertise the same name.
+		if modelName == model.CodexAutoSonnetModelName && c.GetString("token_name") == model.CodexAutoTokenName {
+			continue
+		}
 		if _, routable := rawOwnerByModel[modelName]; routable {
 			routableModelNames = append(routableModelNames, modelName)
+		}
+	}
+
+	if service.CodexAutoSonnetAllowed(c) {
+		channel, err := model.SelectLiveChannelForGroupModel(service.ClaudeKiroStablePricingGroupName, model.CodexAutoSonnetModelName, "/v1/responses", nil, 0)
+		if err != nil {
+			return visibleModelSet{}, err
+		}
+		if channel != nil {
+			routableModelNames = append(routableModelNames, model.CodexAutoSonnetModelName)
 		}
 	}
 

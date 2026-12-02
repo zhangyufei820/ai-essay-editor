@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -274,4 +278,18 @@ func GetUserGroupRatio(userGroup, group string) float64 {
 		return ratio
 	}
 	return ratio_setting.GetGroupRatio(group)
+}
+
+// CodexAutoSonnetAllowed checks the authenticated token's explicit grant and
+// the same user-group and pricing settings TokenAuth requires for a Claude key.
+func CodexAutoSonnetAllowed(c *gin.Context) bool {
+	if c.GetString("token_name") != model.CodexAutoTokenName ||
+		!common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+		return false
+	}
+	raw, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
+	limits, _ := raw.(map[string]bool)
+	return limits[model.CodexAutoSonnetModelName] &&
+		GroupInUserUsableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup), ClaudeKiroStablePricingGroupName) &&
+		ratio_setting.ContainsGroupRatio(ClaudeKiroStablePricingGroupName)
 }

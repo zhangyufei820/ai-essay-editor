@@ -19,8 +19,12 @@ TOKEN_CACHE_PENDING_PATH = ROOT / "data" / "model-permission-token-cache-pending
 CODEX_ROOT = Path("/opt/shenxiang-codex-workspace")
 ADMIN_SYSTEM_TOKEN_USER_ID = 1
 
+CODEX_AUTO_TOKEN_NAME = "星人 Codex 自动令牌"
+CODEX_AUTO_SONNET_MODEL = "claude-sonnet-5-5"
+CODEX_AUTO_SONNET_CHANNEL = "xingren-claude-expanded-geek2api-sonnet-5-5"
+
 TOKEN_PROFILES = {
-    "codex": ("星人 Codex 文本令牌", "星人 Codex 自动令牌"),
+    "codex": ("星人 Codex 文本令牌",),
     "claude": ("星人 Claude 高阶令牌",),
     "image": ("星人图像生成令牌",),
     "video": ("星人视频生成令牌",),
@@ -324,8 +328,8 @@ CLAUDE_COMPLETION_CHANNELS = {
     "xingren-claude-expanded-geek2api-opus-5-5": (
         "xingren-claude-geek2api-primary", "claude-opus-5-5", 10,
     ),
-    "xingren-claude-expanded-geek2api-sonnet-5-5": (
-        "xingren-claude-geek2api-primary", "claude-sonnet-5-5", 10,
+    CODEX_AUTO_SONNET_CHANNEL: (
+        "xingren-claude-geek2api-primary", CODEX_AUTO_SONNET_MODEL, 10,
     ),
 }
 CLAUDE_COMPLETION_CHANNEL_MODELS = {
@@ -1061,9 +1065,12 @@ def load_routable_codex_models_by_group() -> dict[str, set[str]]:
         "JOIN channels AS channel ON channel.id = ability.channel_id "
         "JOIN models AS public_model ON public_model.model_name = ability.model "
         "AND public_model.deleted_at IS NULL AND public_model.status = 1 "
-        "WHERE ability.enabled = 1 AND channel.status = 1;"
+        "WHERE ability.enabled = 1 AND channel.status = 1 "
+        "AND (ability.model <> " + sql_quote(CODEX_AUTO_SONNET_MODEL)
+        + " OR (ability.`group` = " + sql_quote(CLAUDE_COMPLETION_GROUP)
+        + " AND channel.type = 1 AND channel.tag = " + sql_quote(CODEX_AUTO_SONNET_CHANNEL) + "));"
     )
-    allowed = set(CODEX_ALLOWED_MODELS)
+    allowed = {*CODEX_ALLOWED_MODELS, CODEX_AUTO_SONNET_MODEL}
     result: dict[str, set[str]] = {}
     for group, model in rows:
         normalized_group = group.strip()
@@ -2906,6 +2913,8 @@ def sync_tokens(
             expected_models_by_name[name] = models
             if profile == "claude":
                 expected_groups_by_name[name] = CLAUDE_PRODUCT_GROUP
+    # This profile has an independent model-specific Claude route alongside its GPT group chain.
+    expected_models_by_name[CODEX_AUTO_TOKEN_NAME] = ",".join(profiles["codex"])
     managed_names = tuple(expected_models_by_name)
     token_rows = mysql(
         "SELECT id, COALESCE(`key`, ''), name, COALESCE(model_limits, ''), "
@@ -2914,12 +2923,12 @@ def sync_tokens(
         + ", ".join(sql_quote(name) for name in managed_names)
         + ");"
     )
-    token_updates: list[tuple[str, str, str, str | None]] = []
+    token_updates: list[tuple[str, str, str, str | None, str, str]] = []
     for token_id, token_key, name, raw_limits, raw_enabled, raw_group in token_rows:
         expected_models = expected_models_by_name.get(name)
         if expected_models is None:
             continue
-        if name in TOKEN_PROFILES["codex"]:
+        if name == CODEX_AUTO_TOKEN_NAME or name in TOKEN_PROFILES["codex"]:
             candidates = (
                 list(SPECIAL_TEXT_ALLOWED_MODELS) + list(GPT62_MODELS)
                 if raw_group == SPECIAL_TEXT_GROUP
@@ -2932,13 +2941,20 @@ def sync_tokens(
             )
             if routable_by_group is not None and not scoped_models:
                 raise RuntimeError(f"no routable Codex models for managed system token group {raw_group or 'default'}")
+            if (
+                name == CODEX_AUTO_TOKEN_NAME
+                and routable_by_group is not None
+                and CODEX_AUTO_SONNET_MODEL in routable_by_group.get(CLAUDE_COMPLETION_GROUP, set())
+                and CODEX_AUTO_SONNET_MODEL in profiles["claude"]
+            ):
+                scoped_models.append(CODEX_AUTO_SONNET_MODEL)
             expected_models = ",".join(scoped_models)
         expected_group = expected_groups_by_name.get(name)
         if raw_limits != expected_models or raw_enabled != "1" or (expected_group is not None and raw_group != expected_group):
-            token_updates.append((token_id, token_key, expected_models, expected_group))
+            token_updates.append((token_id, token_key, expected_models, expected_group, name, raw_group))
 
     statements = ["START TRANSACTION;"]
-    for token_id, _token_key, expected_models, expected_group in token_updates:
+    for token_id, _token_key, expected_models, expected_group, name, raw_group in token_updates:
         group_sql = ""
         if expected_group is not None:
             group_sql = ", `group` = " + sql_quote(expected_group) + ", cross_group_retry = 0"
@@ -2948,10 +2964,12 @@ def sync_tokens(
             + group_sql
             + " WHERE id = "
             + sql_quote(token_id)
+            + " AND deleted_at IS NULL AND BINARY name = BINARY " + sql_quote(name)
+            + " AND COALESCE(`group`, '') = " + sql_quote(raw_group)
             + ";"
         )
     statements.append("COMMIT;")
-    caches_deleted = commit_token_updates(statements, [token_key for _token_id, token_key, _expected_models, _expected_group in token_updates])
+    caches_deleted = commit_token_updates(statements, [row[1] for row in token_updates])
     return {"tokens_rewritten": len(token_updates), "token_caches_deleted": caches_deleted}
 
 

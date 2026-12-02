@@ -154,6 +154,15 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
+				if modelRequest.Model == model.CodexAutoSonnetModelName && c.GetString("token_name") == model.CodexAutoTokenName {
+					if !service.CodexAutoSonnetAllowed(c) {
+						abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
+						return
+					}
+					usingGroup = service.ClaudeKiroStablePricingGroupName
+					service.SetTokenGroupChain(c, []string{usingGroup})
+				}
+
 				if kimiGroup := applyKimiK3PricingRoute(c, modelRequest); kimiGroup != "" {
 					usingGroup = kimiGroup
 				}

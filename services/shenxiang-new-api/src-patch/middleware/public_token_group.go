@@ -106,7 +106,7 @@ func EnforcePublicTokenGroupSelection() gin.HandlerFunc {
 					request["group"] = json.RawMessage(groupJSON)
 					if group == service.SpecialPricingGroupName {
 						request["model_limits_enabled"] = json.RawMessage(`true`)
-						modelLimitsJSON, marshalErr := common.Marshal(strings.Join(service.SpecialPricingModels(), ","))
+						modelLimitsJSON, marshalErr := common.Marshal(strings.Join(service.SpecialCodexTokenModels(name), ","))
 						if marshalErr != nil {
 							c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "message": "令牌配置无效"})
 							return

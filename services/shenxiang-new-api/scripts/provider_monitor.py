@@ -59,7 +59,9 @@ GATEWAY_RESPONSES_BASE_URL = os.environ.get(
 REDACTED = "***redacted***"
 ADMIN_SYSTEM_TOKEN_USER_ID = 1
 ADMIN_CODEX_TOKEN_NAME = "星人 Codex 文本令牌"
-MANAGED_CODEX_TOKEN_NAMES = (ADMIN_CODEX_TOKEN_NAME, "星人 Codex 自动令牌")
+AUTO_CODEX_TOKEN_NAME = "星人 Codex 自动令牌"
+AUTO_CODEX_SONNET_MODEL = "claude-sonnet-5-5"
+MANAGED_CODEX_TOKEN_NAMES = (ADMIN_CODEX_TOKEN_NAME, AUTO_CODEX_TOKEN_NAME)
 USER_CODEX_TOKEN_NAME_PREFIX = "星人Codex "
 SENSITIVE_TEXT_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9][A-Za-z0-9_\-]{8,}"),
@@ -375,7 +377,7 @@ def load_managed_codex_tokens(env: dict[str, str]) -> list[dict[str, Any]]:
     names = ",".join(shell_quote(name) for name in MANAGED_CODEX_TOKEN_NAMES)
     return mysql_json(
         "SELECT JSON_OBJECT("
-        "'token_id', id, 'api_key', `key`, 'group_name', COALESCE(`group`, ''), "
+        "'token_id', id, 'token_name', name, 'api_key', `key`, 'group_name', COALESCE(`group`, ''), "
         "'model_limits', COALESCE(model_limits, '')"
         ") FROM tokens WHERE deleted_at IS NULL AND status = 1 "
         "AND model_limits_enabled = 1 AND (name IN ("
@@ -446,6 +448,9 @@ def reconcile_managed_codex_token_routes(
         current_models = split_csv(raw_limits)
         group_names = split_csv(str(token.get("group_name") or "")) or ["default"]
         routable = set().union(*(routable_by_group.get(group, set()) for group in group_names))
+
+        if token.get("token_name") == AUTO_CODEX_TOKEN_NAME and AUTO_CODEX_SONNET_MODEL in routable_by_group.get("kiro-stable", set()):
+            routable.add(AUTO_CODEX_SONNET_MODEL)
 
         previous = token_state.get(str(token_id))
         previous_suppressed: list[str] = []

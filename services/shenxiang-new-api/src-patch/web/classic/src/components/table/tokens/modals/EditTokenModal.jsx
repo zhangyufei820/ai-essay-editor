@@ -42,6 +42,7 @@ import {
   IconClose,
   IconKey,
 } from '@douyinfe/semi-icons';
+import CodexConfigDownload from './CodexConfigDownload';
 import { useTranslation } from 'react-i18next';
 const { Text, Title } = Typography;
 
@@ -378,6 +379,9 @@ const EditTokenModal = (props) => {
         >
           {({ values }) => (
             <div className='p-2'>
+              {props.visiable && props.editingToken.name === '星人 Codex 自动令牌' && (
+                <CodexConfigDownload key={props.editingToken.id} tokenId={props.editingToken.id} />
+              )}
               {/* 基本信息 */}
               <Card className='!rounded-2xl shadow-sm border-0'>
                 <div className='flex items-center mb-2'>

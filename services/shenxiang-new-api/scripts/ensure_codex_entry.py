@@ -26,7 +26,8 @@ INTERNAL_DISCOUNT_IMAGE2_MODEL = "geek2api-image-2"
 FALLBACK_DISCOUNT_IMAGE2_MODEL = "internal-image2-discount-v2"
 CODEX_IMAGE_15K_MODEL = "image 2电商商品图快速通道(1.5K)"
 CODEX_IMAGE_15K_PUBLIC_TAGS = "image,openai,ecommerce,1.5k"
-CODEX_TOKEN_NAMES = ("星人 Codex 文本令牌", "星人 Codex 自动令牌")
+# The dedicated GPT guard must leave the mixed auto token to sync_app_model_permissions.py.
+CODEX_TOKEN_NAMES = ("星人 Codex 文本令牌",)
 USER_CODEX_TOKEN_NAME_PREFIXES = ("星人Codex ",)
 ADMIN_SYSTEM_TOKEN_USER_ID = 1
 CODEX_AUTO_REVIEW_MODEL = "codex-auto-review"
