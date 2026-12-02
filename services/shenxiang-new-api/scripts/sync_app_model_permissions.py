@@ -321,6 +321,7 @@ GROK_CHANNEL_MODEL_BY_TAG = {
 GROK_CHANNEL_TAGS = tuple(GROK_CHANNEL_MODEL_BY_TAG)
 GROK_TEXT_MODELS = tuple(dict.fromkeys(GROK_CHANNEL_MODEL_BY_TAG.values()))
 CLAUDE_COMPLETION_GROUP = "kiro-stable"
+DRAGTOKENS_OPUS55_TAG = "xingren-claude-dragtokens-opus-5-5"
 CLAUDE_COMPLETION_CHANNELS = {
     "xingren-claude-expanded-pdhlzy-fable-5-1": (
         "xingren-claude-pdhlzy-kiro-stable", "claude-fable-5-1", 20,
@@ -358,7 +359,12 @@ CODEX_LEGACY_CLAUDE_CHANNELS = {
         "xingren-claude-expanded-geek2api-opus-5-5", "claude-haiku-4-5-20251001", -10,
     ),
 }
-CLAUDE_DEDICATED_CHANNELS = {**CLAUDE_COMPLETION_CHANNELS, **CODEX_LEGACY_CLAUDE_CHANNELS}
+CLAUDE_VERIFIED_BACKUP_CHANNELS = {
+    DRAGTOKENS_OPUS55_TAG: ("dragtokens-claude-kiro", "claude-opus-5-5", 30),
+}
+CLAUDE_DEDICATED_CHANNELS = {
+    **CLAUDE_COMPLETION_CHANNELS, **CODEX_LEGACY_CLAUDE_CHANNELS, **CLAUDE_VERIFIED_BACKUP_CHANNELS,
+}
 CLAUDE_COMPLETION_CHANNEL_MODELS = {
     tag: {model: model} for tag, (_, model, _) in CLAUDE_DEDICATED_CHANNELS.items()
 }
@@ -439,8 +445,9 @@ class ClaudeCnyPrice(NamedTuple):
 CLAUDE_COMPLETION_PRICES = {
     "claude-fable-5-1": ClaudeCnyPrice(Decimal("3.6"), Decimal("18"), Decimal("0.36"), Decimal("4.5"), Decimal("7.2")),
     "claude-opus-5": ClaudeCnyPrice(Decimal("1.8"), Decimal("9"), Decimal("0.18"), Decimal("2.25"), Decimal("3.6")),
-    # Geek2API charged its standard write rate on explicit 1h requests for both models.
-    "claude-opus-5-5": ClaudeCnyPrice(Decimal("1.8"), Decimal("9"), Decimal("0.09"), Decimal("2.25"), Decimal("2.25")),
+    # Opus 5.5 uses the published dragtokens Claude-Kiro tariff (0.4x) times three.
+    "claude-opus-5-5": ClaudeCnyPrice(Decimal("4.8"), Decimal("24"), Decimal("0.24"), Decimal("6"), Decimal("9.6")),
+    # Geek2API charged its standard write rate on explicit 1h requests for Sonnet.
     "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("0.9"), Decimal("4.5"), Decimal("0.09"), Decimal("1.125"), Decimal("1.125")),
 }
 CLAUDE_ALLOWED_MODELS = [
@@ -4222,7 +4229,9 @@ def sync_abilities() -> None:
             ]
         )
     completion_only_models_sql = ", ".join(sql_quote(model) for model in sorted(completion_only_models))
-    completion_tags_sql = ", ".join(sql_quote(tag) for tag in CLAUDE_COMPLETION_CHANNELS)
+    completion_tags_sql = ", ".join(
+        sql_quote(tag) for tag in (*CLAUDE_COMPLETION_CHANNELS, *CLAUDE_VERIFIED_BACKUP_CHANNELS)
+    )
     statements.append(
         "UPDATE abilities SET enabled = 0 WHERE model IN ("
         + completion_only_models_sql

@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Any
 
 from codex_claude_routes import CODEX_AUTO_TOKEN_NAME, CODEX_CLAUDE_ROUTES, codex_claude_route_condition
-from sync_app_model_permissions import CLAUDE_COMPLETION_CHANNELS
+from sync_app_model_permissions import CLAUDE_COMPLETION_CHANNELS, CLAUDE_VERIFIED_BACKUP_CHANNELS
+
+
+MONITORED_CLAUDE_CHANNELS = {**CLAUDE_COMPLETION_CHANNELS, **CLAUDE_VERIFIED_BACKUP_CHANNELS}
 
 
 ROOT = Path(os.environ.get("SHENXIANG_NEW_API_ROOT", "/opt/shenxiang-new-api"))
@@ -215,18 +218,18 @@ TEXT_FAMILIES = (
     ),
     TextFamily(
         name="claude_completion_text",
-        models=tuple(dict.fromkeys(model for _, model, _ in CLAUDE_COMPLETION_CHANNELS.values())),
+        models=tuple(dict.fromkeys(model for _, model, _ in MONITORED_CLAUDE_CHANNELS.values())),
         channel_ids=(),
         baseline_priorities={},
         standalone=True,
         manage_channel_status=False,
         managed_tag_priorities=tuple(
-            (tag, priority) for tag, (_, _, priority) in CLAUDE_COMPLETION_CHANNELS.items()
+            (tag, priority) for tag, (_, _, priority) in MONITORED_CLAUDE_CHANNELS.items()
         ),
-        optional_managed_tags=tuple(CLAUDE_COMPLETION_CHANNELS),
+        optional_managed_tags=tuple(MONITORED_CLAUDE_CHANNELS),
         request_formats_by_tag={route.channel_tag: route.protocol for route in CODEX_CLAUDE_ROUTES
-                                if route.channel_tag in CLAUDE_COMPLETION_CHANNELS},
-        probe_models_by_tag={tag: (model,) for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items()},
+                                if route.channel_tag in MONITORED_CLAUDE_CHANNELS},
+        probe_models_by_tag={tag: (model,) for tag, (_, model, _) in MONITORED_CLAUDE_CHANNELS.items()},
     ),
     TextFamily(
         name="claude_ccmax_terminal_text",

@@ -28,6 +28,13 @@
     "protocol": "messages"
   },
   {
+    "model": "claude-opus-5-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-dragtokens-opus-5-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
     "model": "claude-fable-5",
     "group": "kiro-stable",
     "channel_tag": "xingren-claude-codex-pdhlzy-fable-5",
