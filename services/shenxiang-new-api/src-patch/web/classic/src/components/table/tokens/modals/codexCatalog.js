@@ -1,13 +1,13 @@
 // A custom provider needs a Codex-native catalog. Derive its entries from the
 // authenticated model list so account permissions also govern the picker.
-const SONNET = 'claude-sonnet-5-5';
+const CLAUDE_MODEL = /^claude-(opus|sonnet|haiku|fable)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/;
 const PREFERRED_MODEL = 'gpt-6.1-sol';
 export const CODEX_CATALOG_FILENAME = 'xingren-models.json';
 
 export function buildCodexCatalog(rows) {
   const ids = new Set(
     rows.map(({ id }) => id).filter((id) =>
-      /^gpt-\d[\w.-]*$/.test(id) || id === SONNET || id === 'codex-auto-review',
+      /^gpt-\d[\w.-]*$/.test(id) || CLAUDE_MODEL.test(id) || id === 'codex-auto-review',
     ),
   );
   const ordered = [...ids].sort((a, b) => a.localeCompare(b));
@@ -17,26 +17,29 @@ export function buildCodexCatalog(rows) {
   }
   return {
     models: ordered.map((id, priority) => {
-      const sonnet = id === SONNET;
+      const claude = CLAUDE_MODEL.exec(id);
+      const family = claude && claude[1];
+      const version = claude && claude[2].replaceAll('-', '.');
+      const displayName = claude ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}` : id;
       return {
         slug: id,
-        display_name: sonnet ? 'Claude Sonnet 5.5' : id,
-        description: sonnet ? 'Claude Sonnet 5.5' : id,
+        display_name: displayName,
+        description: displayName,
         visibility: 'list',
         supported_in_api: true,
         priority,
         shell_type: 'shell_command',
         base_instructions: 'You are Codex, a coding assistant. Use the available tools to carry out the user’s request and verify your work.',
-        supported_reasoning_levels: sonnet ? [] : ['low', 'medium', 'high'].map((effort) => ({ effort, description: effort })),
-        ...(sonnet ? {} : { default_reasoning_level: 'medium', apply_patch_tool_type: 'freeform' }),
+        supported_reasoning_levels: claude ? [] : ['low', 'medium', 'high'].map((effort) => ({ effort, description: effort })),
+        ...(claude ? {} : { default_reasoning_level: 'medium', apply_patch_tool_type: 'freeform' }),
         supports_reasoning_summaries: false,
         support_verbosity: false,
-        supports_parallel_tool_calls: !sonnet,
+        supports_parallel_tool_calls: !claude,
         supports_search_tool: false,
         truncation_policy: { mode: 'tokens', limit: 10000 },
         experimental_supported_tools: [],
-        input_modalities: sonnet ? ['text'] : ['text', 'image'],
-        context_window: sonnet ? 128000 : 272000,
+        input_modalities: claude ? ['text'] : ['text', 'image'],
+        context_window: claude ? 128000 : 272000,
       };
     }),
   };

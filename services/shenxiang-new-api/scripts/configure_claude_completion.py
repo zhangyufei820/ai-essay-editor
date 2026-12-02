@@ -24,12 +24,10 @@ SOURCE_SHAPE_SQL = (
 ROUTE_BASE_URL_SUFFIX = r"/v1/*$|/+$"
 
 
-def selected_routes(models: list[str]) -> tuple[str, ...]:
-    selected = set(models) if models else set(sync.CLAUDE_COMPLETION_PRICES)
-    return tuple(
-        tag for tag, (_, model, _) in sync.CLAUDE_COMPLETION_CHANNELS.items()
-        if model in selected
-    )
+def selected_routes(models: list[str], *, codex_legacy: bool = False) -> tuple[str, ...]:
+    routes = sync.CODEX_LEGACY_CLAUDE_CHANNELS if codex_legacy else sync.CLAUDE_COMPLETION_CHANNELS
+    selected = set(models)
+    return tuple(tag for tag, (_, model, _) in routes.items() if not selected or model in selected)
 
 
 def inspect_routes(tags: tuple[str, ...]) -> dict[str, str]:
@@ -52,15 +50,23 @@ def inspect_routes(tags: tuple[str, ...]) -> dict[str, str]:
     return states
 
 
+def legacy_source_conditions(source: str) -> str:
+    return f"status = 1 AND {sync.claude_completion_route_conditions(source, alias='channels')}"
+
+
 def source_identities(tags: tuple[str, ...]) -> dict[str, tuple[int, str]]:
-    sources = dict.fromkeys(sync.CLAUDE_COMPLETION_CHANNELS[tag][0] for tag in tags)
+    sources = dict.fromkeys(sync.CLAUDE_DEDICATED_CHANNELS[tag][0] for tag in tags)
+    legacy_sources = {sync.CODEX_LEGACY_CLAUDE_CHANNELS[tag][0] for tag in tags if tag in sync.CODEX_LEGACY_CLAUDE_CHANNELS}
     result = {}
     for source in sources:
+        source_shape = SOURCE_SHAPE_SQL
+        if source in legacy_sources:
+            source_shape += f" AND {legacy_source_conditions(source)}"
         rows = sync.mysql(
-            f"SELECT id, IF({SOURCE_SHAPE_SQL}, {SOURCE_FINGERPRINT_SQL}, '') "
+            f"SELECT id, IF({source_shape}, {SOURCE_FINGERPRINT_SQL}, '') "
             f"FROM channels WHERE tag = {sync.sql_quote(source)}"
         )
-        if len(rows) != 1 or len(rows[0][1]) != 64:
+        if len(rows) != 1 or len(rows[0][1]) != 64 or any(c not in "0123456789abcdefABCDEF" for c in rows[0][1]):
             raise RuntimeError("an existing Claude source is missing, duplicated, or invalid")
         result[source] = (int(rows[0][0]), rows[0][1])
     return result
@@ -83,30 +89,46 @@ def pricing_transaction_start() -> list[str]:
 def selected_prices(tags: tuple[str, ...]) -> dict[str, sync.ClaudeCnyPrice]:
     return {
         model: sync.CLAUDE_COMPLETION_PRICES[model]
-        for _, model, _ in (sync.CLAUDE_COMPLETION_CHANNELS[tag] for tag in tags)
+        for _, model, _ in (sync.CLAUDE_COMPLETION_CHANNELS[tag] for tag in tags if tag in sync.CLAUDE_COMPLETION_CHANNELS)
     }
 
 
 def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, str]]) -> str:
     statements = pricing_transaction_start()
+    legacy_tags = [tag for tag in tags if tag in sync.CODEX_LEGACY_CLAUDE_CHANNELS]
+    legacy_sources = {sync.CODEX_LEGACY_CLAUDE_CHANNELS[tag][0] for tag in legacy_tags}
     for source, (source_id, fingerprint) in sources.items():
         source_tag = sync.sql_quote(source)
+        source_conditions = f" AND {legacy_source_conditions(source)}" if source in legacy_sources else ""
         statements.extend([
             f"SELECT id INTO @claude_source_lock FROM channels WHERE id = {source_id} FOR UPDATE;",
             "INSERT INTO claude_activation_guard SELECT 1 WHERE "
             f"(SELECT COUNT(*) FROM channels WHERE tag = {source_tag}) <> 1 OR NOT EXISTS("
             f"SELECT 1 FROM channels WHERE id = {source_id} AND tag = {source_tag} "
-            f"AND {SOURCE_FINGERPRINT_SQL} = {sync.sql_quote(fingerprint)});",
+            f"AND {SOURCE_FINGERPRINT_SQL} = {sync.sql_quote(fingerprint)}{source_conditions});",
         ])
 
     group = sync.sql_quote(sync.CLAUDE_COMPLETION_GROUP)
     base_url = f"REGEXP_REPLACE(source.base_url, {sync.sql_quote(ROUTE_BASE_URL_SUFFIX)}, '', 1, 1, 'c')"
+    if legacy_tags:
+        statements.append("SELECT `value` INTO @claude_model_ratio FROM options WHERE `key` = 'ModelRatio' FOR UPDATE;")
     for tag in tags:
-        source, model, priority = sync.CLAUDE_COMPLETION_CHANNELS[tag]
+        source, model, priority = sync.CLAUDE_DEDICATED_CHANNELS[tag]
         source_id, _ = sources[source]
         target_tag = sync.sql_quote(tag)
         model_literal = sync.sql_quote(model)
         mapping = sync.sql_quote(json.dumps(sync.CLAUDE_COMPLETION_CHANNEL_MODELS[tag], separators=(",", ":")))
+        if tag in sync.CODEX_LEGACY_CLAUDE_CHANNELS:
+            model_price_path = sync.sql_quote(f'$."{model}"')
+            public_model = f"model_name = {model_literal} AND status = 1 AND deleted_at IS NULL"
+            statements.extend([
+                f"SELECT id INTO @claude_public_model_lock FROM models WHERE {public_model} FOR UPDATE;",
+                "INSERT INTO claude_activation_guard SELECT 1 WHERE "
+                f"(SELECT COUNT(*) FROM models WHERE {public_model}) <> 1 OR NOT(CASE "
+                f"WHEN JSON_VALID(@claude_model_ratio) THEN COALESCE("
+                f"CAST(JSON_UNQUOTE(JSON_EXTRACT(@claude_model_ratio, {model_price_path})) AS DECIMAL(30,12)), 0) > 0 "
+                "ELSE 0 END);",
+            ])
         statements.extend([
             f"SELECT id INTO @claude_target_lock FROM channels WHERE tag = {target_tag} FOR UPDATE;",
             "INSERT INTO claude_activation_guard SELECT 1 WHERE EXISTS("
@@ -120,7 +142,9 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
             "INSERT INTO abilities (`group`, model, channel_id, enabled, priority, weight, tag) "
             f"VALUES ({group}, {model_literal}, @claude_channel_id, 1, {priority}, 100, {target_tag});",
         ])
-    statements.extend(sync.claude_model_publish_statements(selected_prices(tags)))
+    prices = selected_prices(tags)
+    if prices:
+        statements.extend(sync.claude_model_publish_statements(prices))
     statements.append("COMMIT;")
     return "\n".join(statements) + "\n"
 
@@ -128,6 +152,8 @@ def build_activation_sql(tags: tuple[str, ...], sources: dict[str, tuple[int, st
 def run(tags: tuple[str, ...], apply: bool, pricing_only: bool = False) -> dict:
     states = inspect_routes(tags)
     pending = tuple(tag for tag in tags if states[tag] == "pending")
+    if pricing_only and any(tag in sync.CODEX_LEGACY_CLAUDE_CHANNELS for tag in tags):
+        raise RuntimeError("legacy Codex Claude routes retain their existing pricing")
     if pricing_only and pending:
         raise RuntimeError("Claude price updates require existing dedicated channels")
     if pending or pricing_only:
@@ -149,7 +175,7 @@ def run(tags: tuple[str, ...], apply: bool, pricing_only: bool = False) -> dict:
     report = {
         "mode": "apply" if apply else "dry-run",
         "routes": [
-            {"model": sync.CLAUDE_COMPLETION_CHANNELS[tag][1], "state": states[tag]}
+            {"model": sync.CLAUDE_DEDICATED_CHANNELS[tag][1], "state": states[tag]}
             for tag in tags
         ],
     }
@@ -167,9 +193,16 @@ def main() -> int:
     mode.add_argument("--dry-run", action="store_true", help="preview without writing configuration (default)")
     mode.add_argument("--apply", action="store_true", help="publish the verified configuration")
     parser.add_argument("--pricing-only", action="store_true", help="update prices for existing routes")
-    parser.add_argument("--model", action="append", choices=tuple(sync.CLAUDE_COMPLETION_PRICES))
+    parser.add_argument("--codex-legacy", action="store_true", help="add verified older Codex models using their existing prices")
+    parser.add_argument("--model", action="append")
     args = parser.parse_args()
-    tags = selected_routes(args.model or [])
+    if args.codex_legacy and args.pricing_only:
+        parser.error("--codex-legacy cannot be used with --pricing-only")
+    supported_tags = selected_routes([], codex_legacy=args.codex_legacy)
+    supported_models = {sync.CLAUDE_DEDICATED_CHANNELS[tag][1] for tag in supported_tags}
+    if args.model and not set(args.model) <= supported_models:
+        parser.error("choose a verified model for this mode: " + ", ".join(sorted(supported_models)))
+    tags = selected_routes(args.model or [], codex_legacy=args.codex_legacy)
     try:
         if args.apply:
             with MODEL_SYNC_LOCK.open("a") as lock:

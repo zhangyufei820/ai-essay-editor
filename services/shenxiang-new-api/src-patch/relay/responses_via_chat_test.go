@@ -48,7 +48,7 @@ func TestResponsesChatCompatIsScopedToDiscountChannel42(t *testing.T) {
 			ApiType:   appconstant.APITypeOpenAI,
 		},
 	}
-	require.True(t, shouldResponsesUseChatCompletionsCompat(&base, ""))
+	require.Equal(t, responsesBridgeChat, responsesBridgeForChannel(&base, ""))
 
 	tests := []struct {
 		name   string
@@ -65,7 +65,7 @@ func TestResponsesChatCompatIsScopedToDiscountChannel42(t *testing.T) {
 			meta := *base.ChannelMeta
 			info.ChannelMeta = &meta
 			test.mutate(&info)
-			require.False(t, shouldResponsesUseChatCompletionsCompat(&info, ""))
+			require.Equal(t, responsesBridgeNone, responsesBridgeForChannel(&info, ""))
 		})
 	}
 }
@@ -100,7 +100,7 @@ func TestResponsesChatStreamHandlerEmitsFunctionCallEvents(t *testing.T) {
 		},
 	}
 
-	usage, apiErr := responsesChatStreamHandler(ctx, info, response, &dto.OpenAIResponsesRequest{Model: "gpt-5.6-sol"})
+	usage, apiErr := responsesChatStreamHandler(ctx, info, response, &dto.OpenAIResponsesRequest{Model: "gpt-5.6-sol"}, responsesBridgeChat)
 	require.Nil(t, apiErr)
 	require.Equal(t, 8, usage.TotalTokens)
 	output := recorder.Body.String()
@@ -115,38 +115,45 @@ func TestResponsesChatStreamHandlerEmitsFunctionCallEvents(t *testing.T) {
 }
 
 func TestCodexAutoSonnetChatRoute(t *testing.T) {
+	route, ok := model.CodexClaudeRouteForModel(model.CodexAutoSonnetModelName)
+	require.True(t, ok)
 	info := &relaycommon.RelayInfo{
 		OriginModelName: model.CodexAutoSonnetModelName, RelayMode: relayconstant.RelayModeResponses,
 		UsingGroup:  service.ClaudeKiroStablePricingGroupName,
 		ChannelMeta: &relaycommon.ChannelMeta{ApiType: appconstant.APITypeOpenAI, UpstreamModelName: model.CodexAutoSonnetModelName},
 	}
-	require.True(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
-	require.False(t, shouldResponsesUseChatCompletionsCompat(info, "some-other-tag"))
+	require.Equal(t, responsesBridgeClaudeChat, responsesBridgeForChannel(info, route.ChannelTag))
+	require.Equal(t, responsesBridgeNone, responsesBridgeForChannel(info, "some-other-tag"))
 	info.UpstreamModelName = "other"
-	require.False(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
+	require.Equal(t, responsesBridgeNone, responsesBridgeForChannel(info, route.ChannelTag))
 	info.UpstreamModelName = info.OriginModelName
 	info.UsingGroup = service.DiscountPricingGroupName
-	require.False(t, shouldResponsesUseChatCompletionsCompat(info, model.CodexAutoSonnetChannelTag))
+	require.Equal(t, responsesBridgeNone, responsesBridgeForChannel(info, route.ChannelTag))
 }
 
-func TestCodexAutoSonnetChatTools(t *testing.T) {
+func TestCodexClaudeChatTools(t *testing.T) {
 	req := &dto.OpenAIResponsesRequest{Model: model.CodexAutoSonnetModelName, Input: json.RawMessage(`[{"type":"message","role":"developer","content":[{"type":"input_text","text":"fixture"}]},{"type":"function_call","name":"exec_command","call_id":"abc","arguments":"{}"},{"type":"function_call_output","call_id":"abc","output":"result"}]`), Tools: json.RawMessage(`[{"type":"function","name":"exec_command","parameters":{"type":"object"}},{"type":"namespace","name":"multi_agent_v1","tools":[]}]`), ToolChoice: json.RawMessage(`"auto"`)}
 	chat, err := service.ResponsesRequestToChatCompletionsRequest(req)
 	require.NoError(t, err)
-	require.NoError(t, prepareSonnetChatRequest(chat))
+	require.NoError(t, prepareClaudeChatRequest(chat))
 	require.Len(t, chat.Tools, 1)
 	require.Equal(t, "exec_command", chat.Tools[0].Function.Name)
 	require.Equal(t, "system", chat.Messages[0].Role)
 	require.Equal(t, "abc", chat.Messages[2].ToolCallId)
 	require.Equal(t, "result", chat.Messages[2].Content)
+	req.ToolChoice = json.RawMessage(`{"type":"function","name":"exec_command"}`)
+	chat, err = service.ResponsesRequestToChatCompletionsRequest(req)
+	require.NoError(t, err)
+	require.NoError(t, prepareClaudeChatRequest(chat))
+	require.Equal(t, map[string]any{"type": "function", "function": map[string]any{"name": "exec_command"}}, chat.ToolChoice)
 	req.Tools = json.RawMessage(`[{"type":"web_search"}]`)
 	req.ToolChoice = json.RawMessage(`"required"`)
 	chat, err = service.ResponsesRequestToChatCompletionsRequest(req)
 	require.NoError(t, err)
-	require.Error(t, prepareSonnetChatRequest(chat))
+	require.Error(t, prepareClaudeChatRequest(chat))
 }
 
-func TestCodexAutoSonnetRejectsTruncatedToolCall(t *testing.T) {
+func TestCodexClaudeRejectsTruncatedToolCall(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	old := appconstant.StreamingTimeout
 	appconstant.StreamingTimeout = 30
@@ -157,7 +164,7 @@ func TestCodexAutoSonnetRejectsTruncatedToolCall(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		body := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"exec_command","arguments":"{"}}]}}]}` + "\n\n" + last
 		info := &relaycommon.RelayInfo{OriginModelName: model.CodexAutoSonnetModelName, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: model.CodexAutoSonnetModelName}}
-		_, e := responsesChatStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &dto.OpenAIResponsesRequest{})
+		_, e := responsesChatStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, &dto.OpenAIResponsesRequest{}, responsesBridgeClaudeChat)
 		require.NotNil(t, e)
 		require.NotContains(t, recorder.Body.String(), "event: response.completed")
 		require.NotContains(t, recorder.Body.String(), "event: response.output_item.done")

@@ -13,15 +13,18 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import NamedTuple
 
+from codex_claude_routes import (
+    CODEX_AUTO_TOKEN_NAME,
+    CODEX_CLAUDE_MODELS,
+    active_codex_claude_models,
+    codex_claude_route_filter,
+)
+
 
 ROOT = Path("/opt/shenxiang-new-api")
 TOKEN_CACHE_PENDING_PATH = ROOT / "data" / "model-permission-token-cache-pending.json"
 CODEX_ROOT = Path("/opt/shenxiang-codex-workspace")
 ADMIN_SYSTEM_TOKEN_USER_ID = 1
-
-CODEX_AUTO_TOKEN_NAME = "星人 Codex 自动令牌"
-CODEX_AUTO_SONNET_MODEL = "claude-sonnet-5-5"
-CODEX_AUTO_SONNET_CHANNEL = "xingren-claude-expanded-geek2api-sonnet-5-5"
 
 TOKEN_PROFILES = {
     "codex": ("星人 Codex 文本令牌",),
@@ -328,15 +331,39 @@ CLAUDE_COMPLETION_CHANNELS = {
     "xingren-claude-expanded-geek2api-opus-5-5": (
         "xingren-claude-geek2api-primary", "claude-opus-5-5", 10,
     ),
-    CODEX_AUTO_SONNET_CHANNEL: (
-        "xingren-claude-geek2api-primary", CODEX_AUTO_SONNET_MODEL, 10,
+    "xingren-claude-expanded-geek2api-sonnet-5-5": (
+        "xingren-claude-geek2api-primary", "claude-sonnet-5-5", 10,
     ),
 }
+CODEX_LEGACY_CLAUDE_CHANNELS = {
+    "xingren-claude-codex-pdhlzy-fable-5": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-fable-5", -10,
+    ),
+    "xingren-claude-codex-pdhlzy-opus-4-6": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-opus-4-6", -10,
+    ),
+    "xingren-claude-codex-pdhlzy-opus-4-7": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-opus-4-7", -10,
+    ),
+    "xingren-claude-codex-pdhlzy-opus-4-8": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-opus-4-8", -10,
+    ),
+    "xingren-claude-codex-pdhlzy-sonnet-4-6": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-sonnet-4-6", -10,
+    ),
+    "xingren-claude-codex-pdhlzy-sonnet-5": (
+        "xingren-claude-expanded-pdhlzy-fable-5-1", "claude-sonnet-5", -10,
+    ),
+    "xingren-claude-codex-geek2api-haiku-4-5": (
+        "xingren-claude-expanded-geek2api-opus-5-5", "claude-haiku-4-5-20251001", -10,
+    ),
+}
+CLAUDE_DEDICATED_CHANNELS = {**CLAUDE_COMPLETION_CHANNELS, **CODEX_LEGACY_CLAUDE_CHANNELS}
 CLAUDE_COMPLETION_CHANNEL_MODELS = {
-    tag: {model: model} for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items()
+    tag: {model: model} for tag, (_, model, _) in CLAUDE_DEDICATED_CHANNELS.items()
 }
 MANAGED_CLAUDE_CHANNEL_GROUPS = {
-    **dict.fromkeys(CLAUDE_COMPLETION_CHANNELS, CLAUDE_COMPLETION_GROUP),
+    **dict.fromkeys(CLAUDE_DEDICATED_CHANNELS, CLAUDE_COMPLETION_GROUP),
     "xingren-claude-pdhlzy-kiro": "kiro",
     "xingren-claude-pdhlzy-kiro-stable": "kiro-stable",
     "xingren-claude-moonapix-fallback": "kiro-stable",
@@ -1066,11 +1093,9 @@ def load_routable_codex_models_by_group() -> dict[str, set[str]]:
         "JOIN models AS public_model ON public_model.model_name = ability.model "
         "AND public_model.deleted_at IS NULL AND public_model.status = 1 "
         "WHERE ability.enabled = 1 AND channel.status = 1 "
-        "AND (ability.model <> " + sql_quote(CODEX_AUTO_SONNET_MODEL)
-        + " OR (ability.`group` = " + sql_quote(CLAUDE_COMPLETION_GROUP)
-        + " AND channel.type = 1 AND channel.tag = " + sql_quote(CODEX_AUTO_SONNET_CHANNEL) + "));"
+        + codex_claude_route_filter() + ";"
     )
-    allowed = {*CODEX_ALLOWED_MODELS, CODEX_AUTO_SONNET_MODEL}
+    allowed = {*CODEX_ALLOWED_MODELS, *CODEX_CLAUDE_MODELS}
     result: dict[str, set[str]] = {}
     for group, model in rows:
         normalized_group = group.strip()
@@ -2923,6 +2948,10 @@ def sync_tokens(
         + ", ".join(sql_quote(name) for name in managed_names)
         + ");"
     )
+    codex_claude_models = [
+        model for model in active_codex_claude_models(routable_by_group or {})
+        if model in profiles["claude"]
+    ]
     token_updates: list[tuple[str, str, str, str | None, str, str]] = []
     for token_id, token_key, name, raw_limits, raw_enabled, raw_group in token_rows:
         expected_models = expected_models_by_name.get(name)
@@ -2941,13 +2970,8 @@ def sync_tokens(
             )
             if routable_by_group is not None and not scoped_models:
                 raise RuntimeError(f"no routable Codex models for managed system token group {raw_group or 'default'}")
-            if (
-                name == CODEX_AUTO_TOKEN_NAME
-                and routable_by_group is not None
-                and CODEX_AUTO_SONNET_MODEL in routable_by_group.get(CLAUDE_COMPLETION_GROUP, set())
-                and CODEX_AUTO_SONNET_MODEL in profiles["claude"]
-            ):
-                scoped_models.append(CODEX_AUTO_SONNET_MODEL)
+            if name == CODEX_AUTO_TOKEN_NAME:
+                scoped_models.extend(codex_claude_models)
             expected_models = ",".join(scoped_models)
         expected_group = expected_groups_by_name.get(name)
         if raw_limits != expected_models or raw_enabled != "1" or (expected_group is not None and raw_group != expected_group):
@@ -3739,7 +3763,7 @@ def sync_abilities() -> None:
                 sync_groups = []
         elif tag in DEFAULT_CODEX_CHANNEL_TAGS:
             sync_groups = ["default"] if channel_groups == ["default"] else []
-        elif tag in CLAUDE_COMPLETION_CHANNELS:
+        elif tag in CLAUDE_DEDICATED_CHANNELS:
             # The activation transaction creates these abilities. The generic sync
             # must preserve an operator's or a circuit breaker's disabled state.
             sync_groups = []
@@ -4206,7 +4230,7 @@ def sync_abilities() -> None:
         + completion_tags_sql
         + "));"
     )
-    for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items():
+    for tag, (_, model, _) in CLAUDE_DEDICATED_CHANNELS.items():
         statements.append(
             "UPDATE abilities AS a JOIN channels AS c ON c.id = a.channel_id SET a.enabled = 0 "
             f"WHERE c.tag = {sql_quote(tag)} AND NOT ({claude_completion_route_conditions(tag)} "

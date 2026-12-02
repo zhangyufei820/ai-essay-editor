@@ -36,7 +36,7 @@ func SpecialPricingModels() []string {
 func SpecialCodexTokenModels(tokenName string) []string {
 	models := SpecialPricingModels()
 	if tokenName == model.CodexAutoTokenName {
-		models = append(models, model.CodexAutoSonnetModelName)
+		models = append(models, model.CodexClaudeModels()...)
 	}
 	return models
 }

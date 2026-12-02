@@ -280,16 +280,20 @@ func GetUserGroupRatio(userGroup, group string) float64 {
 	return ratio_setting.GetGroupRatio(group)
 }
 
-// CodexAutoSonnetAllowed checks the authenticated token's explicit grant and
+func IsCodexAutoClaudeRequest(c *gin.Context, modelName string) bool {
+	return c.GetString("token_name") == model.CodexAutoTokenName && strings.HasPrefix(modelName, "claude-")
+}
+
+// CodexAutoClaudeAllowed checks the authenticated token's explicit grant and
 // the same user-group and pricing settings TokenAuth requires for a Claude key.
-func CodexAutoSonnetAllowed(c *gin.Context) bool {
+func CodexAutoClaudeAllowed(c *gin.Context, route model.CodexClaudeRoute) bool {
 	if c.GetString("token_name") != model.CodexAutoTokenName ||
 		!common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		return false
 	}
 	raw, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 	limits, _ := raw.(map[string]bool)
-	return limits[model.CodexAutoSonnetModelName] &&
-		GroupInUserUsableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup), ClaudeKiroStablePricingGroupName) &&
-		ratio_setting.ContainsGroupRatio(ClaudeKiroStablePricingGroupName)
+	return limits[route.Model] &&
+		GroupInUserUsableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup), route.Group) &&
+		ratio_setting.ContainsGroupRatio(route.Group)
 }

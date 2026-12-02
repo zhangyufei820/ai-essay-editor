@@ -10,6 +10,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from codex_claude_routes import CODEX_CLAUDE_ROUTES
+
 
 SCRIPT_PATH = Path(__file__).with_name("sync_app_model_permissions.py")
 
@@ -1431,25 +1433,40 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertNotIn("codex-auto-review", special_update)
         self.assertIn("CACHE:admin-codex-key,user-claude-key,user-image-key,user-special-codex-key", sql)
 
-    def test_only_codex_auto_adds_sonnet_when_the_stable_route_is_active(self) -> None:
+    def test_only_codex_auto_adds_active_registered_claude_models(self) -> None:
         mod = self.module
-        sonnet = mod.CODEX_AUTO_SONNET_MODEL
-        profiles = {"codex": ["gpt-6.1-sol", "gpt-5.4-mini"], "claude": [sonnet], "image": [], "video": []}
+        sonnet = "claude-sonnet-5-5"
+        unregistered = "claude-unverified-test-model"
+        profiles = {
+            "codex": ["gpt-6.1-sol", "gpt-5.4-mini"],
+            "claude": [*mod.CODEX_CLAUDE_MODELS, unregistered],
+            "image": [],
+            "video": [],
+        }
         tokens = [
             ["101", "auto", mod.CODEX_AUTO_TOKEN_NAME, "", "1", "discount,plus"],
             ["102", "text", mod.TOKEN_PROFILES["codex"][0], "", "1", "discount,plus"],
         ]
-        for active in (True, False):
-            routes = {"discount": {"gpt-6.1-sol"}, "plus": {"gpt-5.4-mini"},
-                      mod.CLAUDE_COMPLETION_GROUP: {sonnet} if active else set()}
-            with self.subTest(active=active), mock.patch.object(mod, "mysql", return_value=tokens), mock.patch.object(
+        for active_models in (set(mod.CODEX_CLAUDE_MODELS), {sonnet}, set()):
+            routes = {
+                "discount": {"gpt-6.1-sol"},
+                "plus": {"gpt-5.4-mini"},
+                mod.CLAUDE_COMPLETION_GROUP: {unregistered},
+            }
+            for route in CODEX_CLAUDE_ROUTES:
+                if route.model in active_models:
+                    routes.setdefault(route.group, set()).add(route.model)
+            with self.subTest(active_models=active_models), mock.patch.object(mod, "mysql", return_value=tokens), mock.patch.object(
                 mod, "commit_token_updates", return_value=2
             ) as commit:
                 mod.sync_tokens(profiles, routes)
                 statements, keys = commit.call_args.args
                 auto, text = [sql for sql in statements if sql.startswith("UPDATE tokens")]
-                self.assertEqual(sonnet in auto, active)
-                self.assertNotIn(sonnet, text)
+                auto_models = auto.split("model_limits = '", 1)[1].split("'", 1)[0].split(",")
+                text_models = text.split("model_limits = '", 1)[1].split("'", 1)[0].split(",")
+                self.assertEqual(set(auto_models) & mod.CODEX_CLAUDE_MODELS, active_models)
+                self.assertFalse(set(text_models) & mod.CODEX_CLAUDE_MODELS)
+                self.assertNotIn(unregistered, auto_models)
                 self.assertIn("gpt-6.1-sol,gpt-5.4-mini", auto)
                 self.assertNotIn("`group` =", auto.split("WHERE", 1)[0])
                 self.assertEqual(keys, ["auto", "text"])

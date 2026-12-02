@@ -2,6 +2,7 @@ import re
 import unittest
 from unittest.mock import patch
 
+from codex_claude_routes import CODEX_CLAUDE_ROUTES
 import configure_claude_completion as completion
 
 
@@ -36,6 +37,69 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         pricing.assert_called_once_with(
             {"claude-sonnet-5-5": completion.sync.CLAUDE_COMPLETION_PRICES["claude-sonnet-5-5"]},
         )
+
+    def test_legacy_staging_matches_codex_route_registry(self) -> None:
+        routes = {route.channel_tag: route for route in CODEX_CLAUDE_ROUTES}
+        for tag, (_, model, _) in completion.sync.CODEX_LEGACY_CLAUDE_CHANNELS.items():
+            with self.subTest(model=model):
+                route = routes[tag]
+                self.assertEqual(route.model, model)
+                self.assertEqual(route.group, completion.sync.CLAUDE_COMPLETION_GROUP)
+                self.assertEqual(route.channel_type, 1)
+
+    def test_legacy_activation_adds_only_a_low_priority_route_with_existing_pricing(self) -> None:
+        model = "claude-opus-4-6"
+        tag, = completion.selected_routes([model], codex_legacy=True)
+        source = "xingren-claude-expanded-pdhlzy-fable-5-1"
+        with patch.object(completion.sync, "claude_model_publish_statements") as pricing:
+            sql = completion.build_activation_sql((tag,), {source: (42, "f" * 64)})
+
+        self.assertIn("FROM channels WHERE id = 42 FOR UPDATE;", sql)
+        self.assertIn("AND status = 1 AND COALESCE(channels.type, 0) = 1", sql)
+        self.assertIn("SHA2(CONCAT(base_url, 0x00, `key`), 256)", sql)
+        self.assertIn("WHERE `key` = 'ModelRatio' FOR UPDATE", sql)
+        self.assertIn("FROM models WHERE model_name = 'claude-opus-4-6' AND status = 1", sql)
+        self.assertIn(f"VALUES ('kiro-stable', '{model}', @claude_channel_id, 1, -10, 100, '{tag}')", sql)
+        self.assertNotIn("UPDATE channels", sql)
+        self.assertNotIn("UPDATE options", sql)
+        self.assertNotIn("INSERT INTO models", sql)
+        self.assertNotIn("UPDATE models", sql)
+        self.assertTrue(sql.endswith("COMMIT;\n"))
+        pricing.assert_not_called()
+
+    def test_legacy_source_requires_active_verified_channel(self) -> None:
+        tags = completion.selected_routes(["claude-fable-5"], codex_legacy=True)
+        source = "xingren-claude-expanded-pdhlzy-fable-5-1"
+        with patch.object(completion.sync, "mysql", return_value=[["42", "f" * 64]]) as read:
+            self.assertEqual(completion.source_identities(tags), {source: (42, "f" * 64)})
+        sql = read.call_args.args[0]
+        self.assertIn(f"FROM channels WHERE tag = '{source}'", sql)
+        self.assertIn(f"AND status = 1 AND COALESCE(channels.type, 0) = 1 AND channels.tag = '{source}'", sql)
+
+        with patch.object(completion.sync, "mysql", return_value=[["42", ""]]):
+            with self.assertRaisesRegex(RuntimeError, "existing Claude source"):
+                completion.source_identities(tags)
+
+    def test_legacy_abilities_are_isolated_without_pruning_original_model(self) -> None:
+        model = "claude-opus-4-6"
+        tag, = completion.selected_routes([model], codex_legacy=True)
+        channels = [
+            ["611", model, "-10", "100", tag, "kiro-stable"],
+            ["9", model, "30", "50", "xingren-claude-moonapix-fallback", "kiro-stable"],
+        ]
+        with (
+            patch.object(completion.sync, "active_groups", return_value=["default", "kiro-stable"]),
+            patch.object(completion.sync, "monitor_disabled_ability_pairs", return_value=set()),
+            patch.object(completion.sync, "mysql", side_effect=[channels, [[model]]]),
+            patch.object(completion.sync, "mysql_exec") as write,
+        ):
+            completion.sync.sync_abilities()
+
+        sql = write.call_args.args[0]
+        self.assertTrue(any(f"SELECT 'kiro-stable', '{model}', 9, 1," in line for line in sql.splitlines()))
+        self.assertFalse(any(f"SELECT 'kiro-stable', '{model}', 611," in line for line in sql.splitlines()))
+        self.assertIn(f"WHERE c.tag = '{tag}' AND NOT (", sql)
+        self.assertIn(f"AND a.model = '{model}' AND a.`group` = 'kiro-stable'", sql)
 
     def test_route_base_url_keeps_origin_and_non_version_path(self) -> None:
         for source, expected in (

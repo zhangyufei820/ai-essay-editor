@@ -717,10 +717,15 @@ class ProviderMonitorModelCircuitTest(unittest.TestCase):
                 "discount": {"gpt-6.1-sol"}, "kiro-stable": {"claude-sonnet-5-5"},
             }),
             mock.patch.object(self.module, "load_managed_codex_tokens", return_value=[token]),
+            mock.patch.object(self.module, "load_active_codex_claude_models", return_value={"claude-sonnet-5-5"}) as active,
             mock.patch.object(self.module, "write_event"),
         ):
             result = self.module.reconcile_managed_codex_token_routes({}, {}, True)
             self.assertEqual(result["models_suppressed"], 0)
+            active.return_value = set()
+            result = self.module.reconcile_managed_codex_token_routes({}, {}, True)
+            self.assertEqual(result["models_suppressed"], 1)
+            active.return_value = {"claude-sonnet-5-5"}
             token["token_name"] = "星人 Codex 文本令牌"
             result = self.module.reconcile_managed_codex_token_routes({}, {}, True)
             self.assertEqual(result["models_suppressed"], 1)

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from codex_claude_routes import CODEX_AUTO_TOKEN_NAME, codex_claude_route_condition
 from sync_app_model_permissions import CLAUDE_COMPLETION_CHANNELS
 
 
@@ -59,9 +60,7 @@ GATEWAY_RESPONSES_BASE_URL = os.environ.get(
 REDACTED = "***redacted***"
 ADMIN_SYSTEM_TOKEN_USER_ID = 1
 ADMIN_CODEX_TOKEN_NAME = "星人 Codex 文本令牌"
-AUTO_CODEX_TOKEN_NAME = "星人 Codex 自动令牌"
-AUTO_CODEX_SONNET_MODEL = "claude-sonnet-5-5"
-MANAGED_CODEX_TOKEN_NAMES = (ADMIN_CODEX_TOKEN_NAME, AUTO_CODEX_TOKEN_NAME)
+MANAGED_CODEX_TOKEN_NAMES = (ADMIN_CODEX_TOKEN_NAME, CODEX_AUTO_TOKEN_NAME)
 USER_CODEX_TOKEN_NAME_PREFIX = "星人Codex "
 SENSITIVE_TEXT_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9][A-Za-z0-9_\-]{8,}"),
@@ -373,6 +372,19 @@ def load_routable_models_by_group(env: dict[str, str]) -> dict[str, set[str]]:
     return routable
 
 
+def load_active_codex_claude_models(env: dict[str, str]) -> set[str]:
+    rows = mysql_json(
+        "SELECT DISTINCT JSON_OBJECT('model', ability.model) FROM abilities AS ability "
+        "JOIN channels AS channel ON channel.id = ability.channel_id "
+        "JOIN models AS public_model ON public_model.model_name = ability.model "
+        "AND public_model.deleted_at IS NULL AND public_model.status = 1 "
+        "WHERE ability.enabled = 1 AND channel.status = 1 AND "
+        + codex_claude_route_condition(),
+        env,
+    )
+    return {row["model"] for row in rows}
+
+
 def load_managed_codex_tokens(env: dict[str, str]) -> list[dict[str, Any]]:
     names = ",".join(shell_quote(name) for name in MANAGED_CODEX_TOKEN_NAMES)
     return mysql_json(
@@ -426,6 +438,11 @@ def reconcile_managed_codex_token_routes(
 ) -> dict[str, Any]:
     routable_by_group = load_routable_models_by_group(env)
     tokens = load_managed_codex_tokens(env)
+    codex_claude_models = (
+        load_active_codex_claude_models(env)
+        if any(token.get("token_name") == CODEX_AUTO_TOKEN_NAME for token in tokens)
+        else set()
+    )
     token_state = state.setdefault("managed_token_routes", {})
     pending_cache_ids = {
         int(token_id)
@@ -449,8 +466,9 @@ def reconcile_managed_codex_token_routes(
         group_names = split_csv(str(token.get("group_name") or "")) or ["default"]
         routable = set().union(*(routable_by_group.get(group, set()) for group in group_names))
 
-        if token.get("token_name") == AUTO_CODEX_TOKEN_NAME and AUTO_CODEX_SONNET_MODEL in routable_by_group.get("kiro-stable", set()):
-            routable.add(AUTO_CODEX_SONNET_MODEL)
+        if token.get("token_name") == CODEX_AUTO_TOKEN_NAME:
+            routable = {model for model in routable if not model.startswith("claude-")}
+            routable.update(codex_claude_models)
 
         previous = token_state.get(str(token_id))
         previous_suppressed: list[str] = []

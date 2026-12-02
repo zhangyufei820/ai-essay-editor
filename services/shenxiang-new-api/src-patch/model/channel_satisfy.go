@@ -10,8 +10,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const CodexAutoSonnetChannelTag = "xingren-claude-expanded-geek2api-sonnet-5-5"
-
 // SelectLiveChannelForGroupModel chooses among enabled, untried channels in the
 // highest remaining priority. It reads abilities directly because the upstream
 // channel cache is built from channel configuration, not ability.enabled.
@@ -33,8 +31,8 @@ func SelectLiveChannelForGroupModel(group, modelName, requestPath string, tried 
 			Joins("JOIN channels ON channels.id = abilities.channel_id").
 			Where(clause.Eq{Column: clause.Column{Table: "abilities", Name: "group"}, Value: group}).
 			Where("abilities.model = ? AND abilities.enabled = ? AND channels.status = ?", name, true, common.ChannelStatusEnabled)
-		if group == "kiro-stable" && modelName == CodexAutoSonnetModelName && requestPath == "/v1/responses" {
-			query = query.Where("channels.tag = ? AND channels.type = ?", CodexAutoSonnetChannelTag, constant.ChannelTypeOpenAI)
+		if route, ok := CodexClaudeRouteForModel(modelName); ok && route.Group == group && requestPath == "/v1/responses" {
+			query = query.Where("channels.tag = ? AND channels.type = ?", route.ChannelTag, route.ChannelType)
 		}
 		if len(tried) > 0 {
 			query = query.Where("abilities.channel_id NOT IN ?", tried)

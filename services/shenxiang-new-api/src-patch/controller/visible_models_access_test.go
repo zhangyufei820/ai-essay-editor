@@ -237,7 +237,9 @@ func TestCodexAutoSonnetDiscoveryRequiresPermissionAndVerifiedRoute(t *testing.T
 	})
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT","kiro-stable":"Claude"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"kiro-stable":0.22}`))
-	tag := model.CodexAutoSonnetChannelTag
+	route, ok := model.CodexClaudeRouteForModel("claude-sonnet-5-5")
+	require.True(t, ok)
+	tag := route.ChannelTag
 	group, sonnet := service.ClaudeKiroStablePricingGroupName, model.CodexAutoSonnetModelName
 	require.NoError(t, db.Create(&model.Channel{Id: 301, Type: constant.ChannelTypeOpenAI, Name: "verified", Status: common.ChannelStatusEnabled, Tag: &tag, Group: group, Models: sonnet}).Error)
 	require.NoError(t, db.Create(&model.Ability{Group: group, Model: sonnet, ChannelId: 301, Tag: &tag, Enabled: true}).Error)

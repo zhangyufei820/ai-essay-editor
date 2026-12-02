@@ -34,4 +34,5 @@ Implementation guardrails:
 - `service.StartSystemTokenReconcileTask` reconciles `user_id=1` separately for audit visibility, then backfills the five public system tokens for every enabled non-admin user.
 - Go reconciliation owns token existence, safe bootstrap limits, group selection, and retry policy. It must not overwrite an enabled token's exact non-Grok model list.
 - `scripts/sync_app_model_permissions.py` is the single writer for the exact Codex text, Codex auto, Claude, image, and video model lists on all managed system tokens. This prevents the two reconcilers from oscillating between different catalogs.
+- The Codex auto token adds Claude models from `src-patch/model/codex_claude_routes.json` while preserving its GPT pricing group chain. The permission sync and provider monitor use the same registered channel type, tag, group, and enabled model ability as the Responses route. Model discovery applies the account’s group permission and billing checks.
 - `scripts/smoke_test.sh` refuses raw API key arguments and resolves admin tokens from MySQL.

@@ -154,12 +154,13 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if modelRequest.Model == model.CodexAutoSonnetModelName && c.GetString("token_name") == model.CodexAutoTokenName {
-					if !service.CodexAutoSonnetAllowed(c) {
+				if service.IsCodexAutoClaudeRequest(c, modelRequest.Model) {
+					route, ok := model.CodexClaudeRouteForModel(modelRequest.Model)
+					if !ok || !service.CodexAutoClaudeAllowed(c, route) {
 						abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
 						return
 					}
-					usingGroup = service.ClaudeKiroStablePricingGroupName
+					usingGroup = route.Group
 					service.SetTokenGroupChain(c, []string{usingGroup})
 				}
 

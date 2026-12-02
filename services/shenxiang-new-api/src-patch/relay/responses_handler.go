@@ -66,8 +66,8 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		return types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
 	}
 	adaptor.Init(info)
-	if shouldResponsesUseChatCompletionsCompat(info, c.GetString("selected_channel_tag")) {
-		usage, compatErr := responsesViaChatCompletions(c, info, adaptor, request)
+	if protocol := responsesBridgeForChannel(info, c.GetString("selected_channel_tag")); protocol != responsesBridgeNone {
+		usage, compatErr := responsesViaChatCompletions(c, info, adaptor, request, protocol)
 		if compatErr != nil {
 			return compatErr
 		}

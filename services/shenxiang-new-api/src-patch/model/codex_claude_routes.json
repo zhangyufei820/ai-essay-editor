@@ -1,0 +1,79 @@
+[
+  {
+    "model": "claude-sonnet-5-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-expanded-geek2api-sonnet-5-5",
+    "channel_type": 1,
+    "protocol": "chat"
+  },
+  {
+    "model": "claude-fable-5-1",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-expanded-pdhlzy-fable-5-1",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-opus-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-expanded-pdhlzy-opus-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-opus-5-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-expanded-geek2api-opus-5-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-fable-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-fable-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-opus-4-6",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-opus-4-6",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-opus-4-7",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-opus-4-7",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-opus-4-8",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-opus-4-8",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-sonnet-4-6",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-sonnet-4-6",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-sonnet-5",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-pdhlzy-sonnet-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  },
+  {
+    "model": "claude-haiku-4-5-20251001",
+    "group": "kiro-stable",
+    "channel_tag": "xingren-claude-codex-geek2api-haiku-4-5",
+    "channel_type": 1,
+    "protocol": "messages"
+  }
+]

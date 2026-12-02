@@ -186,7 +186,7 @@ func TestEnsureSystemTokensForCommonUserCreatesPublicProfilesOnly(t *testing.T) 
 		require.True(t, token.ModelLimitsEnabled)
 		switch token.Name {
 		case model.CodexAutoTokenName:
-			require.Contains(t, strings.Split(token.ModelLimits, ","), model.CodexAutoSonnetModelName)
+			require.Subset(t, strings.Split(token.ModelLimits, ","), model.CodexClaudeModels())
 			require.Contains(t, strings.Split(token.ModelLimits, ","), "gpt-6.2-sol")
 			require.False(t, token.CrossGroupRetry)
 		case "星人 Codex 文本令牌":
@@ -221,7 +221,7 @@ func TestEnsureSystemTokensForSpecialUserCreatesExactCodexModels(t *testing.T) {
 	var auto model.Token
 	require.NoError(t, model.DB.Where("user_id = ? AND name = ?", userID, model.CodexAutoTokenName).First(&auto).Error)
 	require.Equal(t, SpecialPricingGroupName, auto.Group)
-	require.Equal(t, append(SpecialPricingModels(), model.CodexAutoSonnetModelName), strings.Split(auto.ModelLimits, ","))
+	require.Equal(t, append(SpecialPricingModels(), model.CodexClaudeModels()...), strings.Split(auto.ModelLimits, ","))
 	require.False(t, auto.CrossGroupRetry)
 }
 

@@ -81,7 +81,7 @@
   },
   {
     "package": "./relay",
-    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexAutoSonnetChatTools|TestCodexAutoSonnetRejectsTruncatedToolCall)$"
+    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexClaudeChatTools|TestCodexClaudeRejectsTruncatedToolCall|TestCodexClaudeMessagesScopedToRegisteredChannel|TestCodexClaudeMessagesStreamPreservesToolAndCacheUsage)$"
   },
   {
     "package": "./service/relayconvert",

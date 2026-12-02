@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relay/channel/claude"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -23,34 +24,63 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func shouldResponsesUseChatCompletionsCompat(info *relaycommon.RelayInfo, channelTag string) bool {
-	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
-		return false
+type responsesBridgeProtocol int
+
+const (
+	responsesBridgeNone responsesBridgeProtocol = iota
+	responsesBridgeChat
+	responsesBridgeClaudeChat
+	responsesBridgeClaudeMessages
+)
+
+func responsesBridgeForChannel(info *relaycommon.RelayInfo, channelTag string) responsesBridgeProtocol {
+	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses {
+		return responsesBridgeNone
 	}
-	if info.ChannelId == 42 && strings.TrimSpace(info.UsingGroup) == service.DiscountPricingGroupName {
-		return true
+	if info.ApiType == appconstant.APITypeOpenAI && info.ChannelId == 42 && strings.TrimSpace(info.UsingGroup) == service.DiscountPricingGroupName {
+		return responsesBridgeChat
 	}
-	return channelTag == model.CodexAutoSonnetChannelTag &&
-		info.OriginModelName == model.CodexAutoSonnetModelName && info.UpstreamModelName == model.CodexAutoSonnetModelName &&
-		info.UsingGroup == service.ClaudeKiroStablePricingGroupName
+	if info.OriginModelName != info.UpstreamModelName {
+		return responsesBridgeNone
+	}
+	if info.ApiType == appconstant.APITypeOpenAI && model.IsCodexClaudeChatChannel(info.UsingGroup, info.OriginModelName, channelTag) {
+		return responsesBridgeClaudeChat
+	}
+	if (info.ApiType == appconstant.APITypeOpenAI || info.ApiType == appconstant.APITypeAnthropic) &&
+		model.IsCodexClaudeMessagesChannel(info.UsingGroup, info.OriginModelName, channelTag) {
+		return responsesBridgeClaudeMessages
+	}
+	return responsesBridgeNone
 }
 
-func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request *dto.OpenAIResponsesRequest) (*dto.Usage, *types.NewAPIError) {
+func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request *dto.OpenAIResponsesRequest, protocol responsesBridgeProtocol) (*dto.Usage, *types.NewAPIError) {
 	chatReq, err := service.ResponsesRequestToChatCompletionsRequest(request)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
-	if info.OriginModelName == model.CodexAutoSonnetModelName {
-		if err := prepareSonnetChatRequest(chatReq); err != nil {
+	if protocol != responsesBridgeChat {
+		if err := prepareClaudeChatRequest(chatReq); err != nil {
 			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 	}
-	if chatReq.Stream != nil && *chatReq.Stream && chatReq.StreamOptions == nil {
-		chatReq.StreamOptions = &dto.StreamOptions{IncludeUsage: true}
-	}
 	applySystemPromptIfNeeded(c, info, chatReq)
 
-	convertedRequest, err := adaptor.ConvertOpenAIRequest(c, info, chatReq)
+	var convertedRequest any
+	if protocol == responsesBridgeClaudeMessages {
+		// The verified type-1 routes also expose a native Anthropic endpoint.
+		adaptor = &claude.Adaptor{}
+		if len(request.ParallelToolCalls) != 0 {
+			if err := json.Unmarshal(request.ParallelToolCalls, &chatReq.ParallelTooCalls); err != nil {
+				return nil, types.NewErrorWithStatusCode(fmt.Errorf("invalid parallel_tool_calls"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+		}
+		convertedRequest, err = adaptor.ConvertOpenAIRequest(c, info, chatReq)
+	} else {
+		if chatReq.Stream != nil && *chatReq.Stream && chatReq.StreamOptions == nil {
+			chatReq.StreamOptions = &dto.StreamOptions{IncludeUsage: true}
+		}
+		convertedRequest, err = adaptor.ConvertOpenAIRequest(c, info, chatReq)
+	}
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
@@ -89,6 +119,9 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 
 	info.RelayMode = relayconstant.RelayModeChatCompletions
 	info.RequestURLPath = "/v1/chat/completions"
+	if protocol == responsesBridgeClaudeMessages {
+		info.RequestURLPath = "/v1/messages"
+	}
 	info.IsStream = chatReq.IsStream(c)
 
 	resp, err := adaptor.DoRequest(c, info, body)
@@ -102,32 +135,42 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	httpResp := resp.(*http.Response)
 	statusCodeMappingStr := c.GetString("status_code_mapping")
 	if httpResp.StatusCode != http.StatusOK {
+		if protocol == responsesBridgeClaudeMessages {
+			service.CloseResponseBodyGracefully(httpResp)
+			return nil, codexClaudeBadResponse("upstream Claude request failed")
+		}
 		newAPIError := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return nil, newAPIError
 	}
 
 	if info.IsStream {
-		return responsesChatStreamHandler(c, info, httpResp, request)
+		return responsesChatStreamHandler(c, info, httpResp, request, protocol)
 	}
-	return responsesChatHandler(c, info, httpResp, request)
+	return responsesChatHandler(c, info, httpResp, request, protocol)
 }
 
-// Codex offers optional Responses-native tools along with its JSON functions.
-func prepareSonnetChatRequest(req *dto.GeneralOpenAIRequest) error {
-	originalCount := len(req.Tools)
+// The shared converter retains JSON function definitions. Normalize their
+// selection to Chat format and reject requests that require an omitted tool.
+func prepareClaudeChatRequest(req *dto.GeneralOpenAIRequest) error {
 	req.Tools = slices.DeleteFunc(req.Tools, func(tool dto.ToolCallRequest) bool { return tool.Type != "function" })
-	if originalCount != len(req.Tools) {
-		switch choice := req.ToolChoice.(type) {
-		case string:
-			if choice == "required" && len(req.Tools) == 0 {
-				return fmt.Errorf("this model requires a JSON function tool for required tool choice")
-			}
-		case map[string]any:
-			if choice["type"] != "function" {
-				return fmt.Errorf("this model supports selection of JSON function tools only")
-			}
+	switch choice := req.ToolChoice.(type) {
+	case string:
+		if choice == "required" && len(req.Tools) == 0 {
+			return fmt.Errorf("this model requires a JSON function tool for required tool choice")
 		}
+	case map[string]any:
+		if choice["type"] != "function" {
+			return fmt.Errorf("this model supports selection of JSON function tools only")
+		}
+		name, _ := choice["name"].(string)
+		if nested, ok := choice["function"].(map[string]any); ok {
+			name, _ = nested["name"].(string)
+		}
+		if !slices.ContainsFunc(req.Tools, func(tool dto.ToolCallRequest) bool { return tool.Function.Name == name }) {
+			return fmt.Errorf("selected function tool is missing")
+		}
+		req.ToolChoice = map[string]any{"type": "function", "function": map[string]any{"name": name}}
 	}
 	for i := range req.Messages {
 		if req.Messages[i].Role == "developer" {
@@ -137,7 +180,7 @@ func prepareSonnetChatRequest(req *dto.GeneralOpenAIRequest) error {
 	return nil
 }
 
-func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, request *dto.OpenAIResponsesRequest) (*dto.Usage, *types.NewAPIError) {
+func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, request *dto.OpenAIResponsesRequest, protocol responsesBridgeProtocol) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
 
 	responseBody, err := common.ReadAllCapped(resp.Body)
@@ -145,7 +188,23 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
 	var chatResp dto.OpenAITextResponse
-	if err := common.Unmarshal(responseBody, &chatResp); err != nil {
+	var nativeUsage *dto.Usage
+	if protocol == responsesBridgeClaudeMessages {
+		var message dto.ClaudeResponse
+		if err := common.Unmarshal(responseBody, &message); err != nil {
+			return nil, codexClaudeBadResponse("invalid Claude response")
+		}
+		if message.Type != "message" || message.Error != nil {
+			return nil, codexClaudeBadResponse("upstream Claude response failed")
+		}
+		chatResp = *claude.ResponseClaude2OpenAI(&message)
+		chatResp.Model = info.OriginModelName
+		nativeUsage = usageFromClaudeMessage(message.Usage)
+		if nativeUsage != nil {
+			chatResp.Usage = *publicResponsesBridgeUsage(nativeUsage)
+		}
+		info.FinalRequestRelayFormat = types.RelayFormatClaude
+	} else if err := common.Unmarshal(responseBody, &chatResp); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	if oaiError := chatResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
@@ -162,9 +221,16 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 		text := service.ExtractOutputTextFromResponses(responsesResp)
 		usage = service.ResponseText2Usage(c, text, info.UpstreamModelName, info.GetEstimatePromptTokens())
 		service.CopyResponseHeaderCostFields(usage, resp.Header)
-		responsesResp.Usage = usage
+		if protocol == responsesBridgeClaudeMessages {
+			usage.UsageSemantic = dto.BillingUsageSemanticAnthropic
+		}
+		responsesResp.Usage = publicResponsesBridgeUsage(usage)
 	}
 
+	if dto.HasOpenAIUsageTokens(nativeUsage) {
+		service.CopyResponseHeaderCostFields(nativeUsage, resp.Header)
+		usage = nativeUsage
+	}
 	out, err := common.Marshal(responsesResp)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
@@ -173,7 +239,7 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 	return usage, nil
 }
 
-func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, request *dto.OpenAIResponsesRequest) (*dto.Usage, *types.NewAPIError) {
+func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, request *dto.OpenAIResponsesRequest, protocol responsesBridgeProtocol) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		return nil, types.NewOpenAIError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
@@ -268,28 +334,45 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 
 	finished := false
 	var chunkErr error
+	var claudeStream *claudeMessagesStream
+	if protocol == responsesBridgeClaudeMessages {
+		claudeStream = &claudeMessagesStream{}
+		info.FinalRequestRelayFormat = types.RelayFormatClaude
+	}
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-		if strings.TrimSpace(data) == "[DONE]" {
-			sr.Done()
-			return
-		}
-		var chunk dto.ChatCompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
-			chunkErr = fmt.Errorf("invalid chat stream event")
-			logger.LogError(c, "failed to unmarshal chat stream response")
-			sr.Stop(chunkErr)
-			return
-		}
-
-		if len(chunk.Choices) == 0 && chunk.Usage == nil {
-			var event struct {
-				Error json.RawMessage `json:"error"`
-			}
-			if json.Unmarshal([]byte(data), &event) == nil && len(event.Error) > 0 && string(event.Error) != "null" {
-				chunkErr = fmt.Errorf("upstream chat stream error")
+		var chunk *dto.ChatCompletionsStreamResponse
+		if claudeStream != nil {
+			chunk, chunkErr = claudeStream.decode(data)
+			if chunkErr != nil {
 				sr.Stop(chunkErr)
 				return
 			}
+			if claudeStream.Stopped {
+				sr.Done()
+				return
+			}
+			if chunk == nil {
+				return
+			}
+		} else {
+			var chatChunk dto.ChatCompletionsStreamResponse
+			if err := common.UnmarshalJsonStr(data, &chatChunk); err != nil {
+				chunkErr = fmt.Errorf("invalid chat stream event")
+				logger.LogError(c, "failed to unmarshal chat stream response")
+				sr.Stop(chunkErr)
+				return
+			}
+			if len(chatChunk.Choices) == 0 && chatChunk.Usage == nil {
+				var event struct {
+					Error json.RawMessage `json:"error"`
+				}
+				if json.Unmarshal([]byte(data), &event) == nil && len(event.Error) > 0 && string(event.Error) != "null" {
+					chunkErr = fmt.Errorf("upstream chat stream error")
+					sr.Stop(chunkErr)
+					return
+				}
+			}
+			chunk = &chatChunk
 		}
 		if chunk.IsFinished() {
 			finished = true
@@ -391,18 +474,22 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 
 	// A disconnected or errored chat stream must never become a successful tool execution.
 	if chunkErr != nil || !info.StreamStatus.IsNormalEnd() ||
+		(claudeStream != nil && (!claudeStream.Stopped || !claudeStream.Done)) ||
 		(!finished && info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone) ||
 		(!messageStarted && len(toolCallOrder) == 0) {
 		return nil, types.NewOpenAIError(fmt.Errorf("incomplete upstream chat response"), types.ErrorCodeBadResponse, http.StatusBadGateway)
 	}
 	for _, call := range toolCallOrder {
-		if info.OriginModelName == model.CodexAutoSonnetModelName && (call.name == "" || !json.Valid([]byte(call.arguments.String()))) {
+		if protocol != responsesBridgeChat && (call.name == "" || !json.Valid([]byte(call.arguments.String()))) {
 			return nil, types.NewOpenAIError(fmt.Errorf("invalid upstream tool call"), types.ErrorCodeBadResponse, http.StatusBadGateway)
 		}
 	}
 	text := responseText.String()
 	reasoning := reasoningText.String()
-	if !service.ValidUsage(usage) {
+	if claudeStream != nil {
+		usage = claudeStream.Usage
+	}
+	if !service.ValidUsage(usage) && (claudeStream == nil || !dto.HasOpenAIUsageTokens(usage)) {
 		// 计费回退需把推理内容计入补全 token：推理流即使无可见正文也消耗了输出，
 		// 仅按可见 text 估算会漏计 reasoning，造成欠计费。
 		var toolText strings.Builder
@@ -411,6 +498,9 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 			toolText.WriteString(call.arguments.String())
 		}
 		usage = service.ResponseText2Usage(c, text+reasoning+toolText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		if claudeStream != nil {
+			usage.UsageSemantic = dto.BillingUsageSemanticAnthropic
+		}
 	}
 	service.CopyResponseHeaderCostFields(usage, resp.Header)
 
@@ -502,7 +592,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 	}
 
 	_ = writeResponsesCompatEvent(c, "response.completed", map[string]any{
-		"response": responseEnvelope(responseID, createdAt, responseModel, "completed", ordered, usage),
+		"response": responseEnvelope(responseID, createdAt, responseModel, "completed", ordered, publicResponsesBridgeUsage(usage)),
 	})
 	c.Set("response_completed_seen", true)
 

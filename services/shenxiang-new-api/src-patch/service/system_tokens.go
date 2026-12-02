@@ -135,7 +135,7 @@ func SystemTokenProfiles() []SystemTokenProfile {
 		{
 			Mode:   "codex-auto",
 			Name:   model.CodexAutoTokenName,
-			Models: append(codexModels, model.CodexAutoSonnetModelName),
+			Models: append(codexModels, model.CodexClaudeModels()...),
 		},
 		{
 			Mode:   "claude",
