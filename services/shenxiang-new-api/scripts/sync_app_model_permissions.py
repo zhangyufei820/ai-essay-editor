@@ -4283,6 +4283,74 @@ def sync_abilities() -> None:
         )
 
 
+def prefer_aihub_routes(*, apply: bool) -> list[list[str]]:
+    """Promote enabled AIHub routes without changing the order of other providers."""
+    # The GPT channel reconciler handles these separately using fresh upstream probes.
+    managed_gpt_models = ", ".join(
+        sql_quote(model) for model in (GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT62_MODELS)
+    )
+    aihub_origin = "LOWER(TRIM(COALESCE(c.base_url, ''))) REGEXP '^https://aihub[.]top(:443)?([/?#]|$)'"
+    sql = f"""
+START TRANSACTION;
+CREATE TEMPORARY TABLE aihub_route_priorities AS
+WITH eligible_routes AS (
+    SELECT c.id, a.`group`, a.model,
+           COALESCE(c.priority, 0) AS channel_priority,
+           COALESCE(a.priority, 0) AS ability_priority,
+           {aihub_origin} AS is_aihub
+    FROM abilities AS a
+    JOIN channels AS c ON c.id = a.channel_id
+    WHERE a.enabled = 1 AND c.status = 1
+      AND a.model NOT IN ({managed_gpt_models})
+      AND COALESCE(a.tag, '') = COALESCE(c.tag, '')
+      AND FIND_IN_SET(a.`group`, REPLACE(c.`group`, ' ', '')) > 0
+      AND FIND_IN_SET(a.model, c.models) > 0
+),
+fallback_priorities AS (
+    SELECT `group`, model, MAX(GREATEST(channel_priority, ability_priority)) AS priority
+    FROM eligible_routes
+    WHERE NOT is_aihub
+    GROUP BY `group`, model
+)
+SELECT hub.id, GREATEST(MAX(hub.channel_priority), MAX(hub.ability_priority), MAX(fallback.priority) + 1) AS priority
+FROM eligible_routes AS hub
+JOIN fallback_priorities AS fallback ON fallback.`group` = hub.`group` AND fallback.model = hub.model
+WHERE hub.is_aihub
+GROUP BY hub.id;
+SELECT c.id, COALESCE(c.priority, 0), preferred.priority
+FROM channels AS c
+JOIN aihub_route_priorities AS preferred ON preferred.id = c.id
+WHERE COALESCE(c.priority, 0) < preferred.priority
+   OR EXISTS (
+       SELECT 1 FROM abilities AS a
+       WHERE a.channel_id = c.id AND a.enabled = 1
+         AND a.model NOT IN ({managed_gpt_models})
+         AND COALESCE(a.tag, '') = COALESCE(c.tag, '')
+         AND FIND_IN_SET(a.`group`, REPLACE(c.`group`, ' ', '')) > 0
+         AND FIND_IN_SET(a.model, c.models) > 0
+         AND COALESCE(a.priority, 0) < preferred.priority
+   )
+ORDER BY c.id;
+"""
+    if not apply:
+        return mysql(sql + "ROLLBACK;")
+    return mysql(sql + f"""
+UPDATE channels AS c
+JOIN aihub_route_priorities AS preferred ON preferred.id = c.id
+JOIN abilities AS a ON a.channel_id = c.id
+SET c.priority = GREATEST(COALESCE(c.priority, 0), preferred.priority),
+    a.priority = GREATEST(COALESCE(a.priority, 0), preferred.priority)
+WHERE c.status = 1 AND a.enabled = 1
+  AND a.model NOT IN ({managed_gpt_models})
+  AND COALESCE(a.tag, '') = COALESCE(c.tag, '')
+  AND FIND_IN_SET(a.`group`, REPLACE(c.`group`, ' ', '')) > 0
+  AND FIND_IN_SET(a.model, c.models) > 0
+  AND {aihub_origin}
+  AND (COALESCE(c.priority, 0) < preferred.priority OR COALESCE(a.priority, 0) < preferred.priority);
+COMMIT;
+""")
+
+
 def enforce_gpt_image2_db_guard() -> dict[str, int]:
     disabled_ability_counts: dict[str, int] = {}
     for channel_id, model in DISABLED_ABILITY_PAIRS:
@@ -4466,6 +4534,7 @@ def main() -> int:
         print(f"refuse to sync empty model profiles: {', '.join(missing)}", file=sys.stderr)
         return 2
     sync_abilities()
+    aihub_priority_updates = prefer_aihub_routes(apply=True)
     routable_codex_models = load_routable_codex_models_by_group()
     if not routable_codex_models:
         raise RuntimeError("no routable Codex models found after ability sync")
@@ -4487,6 +4556,7 @@ def main() -> int:
         + f", supplier_safe_metadata={metadata_result}, codex_text_channel={codex_text_channel_result}"
         + f", retired_codex_text={retired_codex_text_result}"
         + f", retired_claude={retired_claude_result}"
+        + f", aihub_priority_updates={len(aihub_priority_updates)}"
         + f", optional_failures={optional_failures}"
     )
     return 0

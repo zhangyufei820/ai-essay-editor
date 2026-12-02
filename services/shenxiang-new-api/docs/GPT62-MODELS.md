@@ -23,7 +23,7 @@
 
 `configure_gpt6_astra_channel.py` 的 `GPT6_MODEL_PROFILE=sol62/astra62` 分别维护两款模型，每款8个既有文本路由分组、每组3条独立供应商线路。只启用经过 Models、Responses、Chat、Codex工具往返检查的来源。来源标签是内部凭证身份，不以历史标签名称猜测实际供应商。
 
-2026-11-19 三轮短文本流式测速后，Sol 优先 AIHub，其次 wangwang.sbs、PDHLZY；Astra 优先 wangwang.sbs，其次 AIHub、PDHLZY。优先级是测量当时的配置，不代表长期性能保证。用户界面不得暴露供应商、内部标签、地址或频道号。
+Sol 和 Astra 均优先选择通过探测的 AIHub。周期同步按实际来源地址识别 AIHub，保留渠道身份，其他供应商继续按既有顺序备用。用户界面不得暴露供应商、内部标签、地址或频道号。
 
 周期同步脚本从线上 release manifest 固定的 checkout 运行，保留模型价格、分组能力和令牌授权。新用户由系统令牌对账创建入口，再由权限同步补齐精确模型列表。
 

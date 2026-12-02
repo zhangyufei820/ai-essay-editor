@@ -29,6 +29,7 @@ if PROFILE_NAME not in {"astra", "sol", "sol61", "sol62", "astra62"}:
 
 ASTRA_SOURCE_TAG = "xingren-gpt6-astra"
 AIHUB_SOURCE_TAG = "xingren-discount-text-aihub"
+AIHUB_HOST = "aihub.top"
 WANGWANG_SOURCE_TAG = "xingren-plus-text-wangwang"
 PDHLZY_SOURCE_TAG = "xingren-plus-text-pdhlzy"
 
@@ -36,9 +37,8 @@ if PROFILE_NAME in {"sol62", "astra62"}:
     _variant = "sol" if PROFILE_NAME == "sol62" else "astra"
     MODEL_NAME = "gpt-6.2-" + _variant
     DISPLAY_NAME = "GPT-6.2 " + _variant.title()
-    # Measured 2026-11-19: Sol AIHub -> Wangwang -> PDHLZY;
-    # Astra Wangwang -> AIHub -> PDHLZY. Never confuse the historical
-    # AIHUB_SOURCE_TAG (now ZWACA) with the actual AIHub origin.
+    # Keep the original source positions so managed tag identities stay stable.
+    # AIHub priority is applied below without moving sources between channels.
     SOURCE_CHANNEL_TAGS = ((ASTRA_SOURCE_TAG, WANGWANG_SOURCE_TAG, PDHLZY_SOURCE_TAG)
                            if _variant == "sol" else (WANGWANG_SOURCE_TAG, ASTRA_SOURCE_TAG, PDHLZY_SOURCE_TAG))
     MANAGED_TAG_PREFIX = "xingren-gpt62-" + _variant + "-"
@@ -391,6 +391,22 @@ def source_priorities_for_group(group: str, sources: tuple[SourceChannel, ...]) 
     return priorities
 
 
+def prioritize_verified_aihub(
+    priorities: dict[str, int], sources: tuple[SourceChannel, ...], verified: set[str],
+) -> dict[str, int]:
+    # load_sources validates credential-free HTTPS origins before probing.
+    aihub = max(
+        (source for source in sources if source.tag in verified
+         and urllib.parse.urlsplit(source.base_url).hostname == AIHUB_HOST),
+        key=lambda source: priorities[source.tag],
+        default=None,
+    )
+    if aihub is not None:
+        next_priority = max((value for tag, value in priorities.items() if tag != aihub.tag), default=0) + 1
+        priorities[aihub.tag] = max(priorities[aihub.tag], next_priority)
+    return priorities
+
+
 def validate_group_options() -> None:
     rows = sync.mysql("SELECT `key`, COALESCE(`value`,'') FROM options WHERE `key` IN ('GroupRatio','UserUsableGroups')")
     options = {row[0]: row[1] for row in rows if len(row) == 2}
@@ -440,12 +456,17 @@ def build_apply_sql(
     ]
     if groups == MANAGED_GROUPS and DEPRECATED_CHANNEL_TAG:
         statements.append("UPDATE channels SET status=2 WHERE tag=" + sql_quote(DEPRECATED_CHANNEL_TAG) + f" AND @{SQL_VAR_PREFIX}_apply_allowed=1;")
-    discount_priorities, discount_verified = discount_route_policy(sources, probe_results, enabled_source_tags)
+    group_routes = {}
     for group in groups:
         group_sources = sources_for_group(group, sources)
-        priorities = discount_priorities if group == "discount" and probe_results is not None else source_priorities_for_group(group, group_sources)
+        if group == "discount" and probe_results is not None:
+            priorities, verified = discount_route_policy(sources, probe_results, enabled_source_tags)
+        else:
+            verified = enabled_source_tags
+            priorities = prioritize_verified_aihub(source_priorities_for_group(group, group_sources), group_sources, verified)
         ranking = sorted(group_sources, key=lambda source: -priorities[source.tag])
-        group_enabled = independent_enabled_sources(ranking, discount_verified if group == "discount" and probe_results is not None else enabled_source_tags)
+        group_enabled = independent_enabled_sources(ranking, verified)
+        group_routes[group] = group_sources, priorities, group_enabled
         for index, source in enumerate(group_sources):
             priority = priorities[source.tag]
             tag = managed_tag(group, index)
@@ -469,11 +490,7 @@ def build_apply_sql(
             "UPDATE abilities AS ability JOIN channels AS channel ON channel.id=ability.channel_id SET ability.enabled=0 WHERE channel.tag IN (" + ",".join(sql_quote(tag) for tag in tags) + ") AND (ability.model<>" + sql_quote(MODEL_NAME) + f" OR ability.`group`<>channel.`group` OR ability.tag<>channel.tag) AND @{SQL_VAR_PREFIX}_apply_allowed=1;",
         ]
     )
-    for group in groups:
-        group_sources = sources_for_group(group, sources)
-        priorities = discount_priorities if group == "discount" and probe_results is not None else source_priorities_for_group(group, group_sources)
-        ranking = sorted(group_sources, key=lambda source: -priorities[source.tag])
-        group_enabled = independent_enabled_sources(ranking, discount_verified if group == "discount" and probe_results is not None else enabled_source_tags)
+    for group, (group_sources, priorities, group_enabled) in group_routes.items():
         for index, source in enumerate(group_sources):
             priority = priorities[source.tag]
             tag = managed_tag(group, index)
@@ -488,7 +505,8 @@ def build_apply_sql(
 
 def discount_route_policy(sources, probe_results, enabled_source_tags):
     if PROFILE_NAME in {"sol62", "astra62"}:
-        return {source.tag: CHAIN_PRIORITIES[i] for i, source in enumerate(sources)}, set(enabled_source_tags)
+        priorities = source_priorities_for_group("discount", sources)
+        return prioritize_verified_aihub(priorities, sources, enabled_source_tags), set(enabled_source_tags)
     reports = {r["tag"]: r for r in (probe_results or [])}
     healthy = {tag for tag, report in reports.items() if tag in enabled_source_tags
                and report.get("discount_healthy") is True and isinstance(report.get("discount_ttft_ms"), (int, float))
@@ -503,7 +521,8 @@ def discount_route_policy(sources, probe_results, enabled_source_tags):
     routable = set(healthy)
     if PROFILE_NAME == "astra" and any(source.tag == DISCOUNT_PRIMARY_SOURCE_TAG for source in sources):
         routable.add(DISCOUNT_PRIMARY_SOURCE_TAG)
-    return {source.tag: CHAIN_PRIORITIES[i] for i, source in enumerate(ranked)}, routable
+    priorities = {source.tag: CHAIN_PRIORITIES[i] for i, source in enumerate(ranked)}
+    return prioritize_verified_aihub(priorities, sources, healthy), routable
 
 
 def apply_sources(sources: tuple[SourceChannel, ...], enabled_source_tags: set[str] | None = None,

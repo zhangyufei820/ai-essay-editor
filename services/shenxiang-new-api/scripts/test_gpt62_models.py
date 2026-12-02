@@ -34,7 +34,7 @@ class Gpt62Tests(unittest.TestCase):
    self.assertEqual(expr.count('cc12h *'),2)
    self.assertNotIn('p - 272000',expr)
    self.assertIn(model,s.CODEX_ALLOWED_MODELS)
- def test_profile_routes_three_suppliers_in_measured_order(self):
+ def test_profile_retains_three_supplier_channel_identities(self):
   for profile,variant in [('sol62','sol'),('astra62','astra')]:
    m=load('gpt62_'+profile,'configure_gpt6_astra_channel.py',profile)
    self.assertEqual(m.MODEL_NAME,'gpt-6.2-'+variant)
@@ -48,6 +48,36 @@ class Gpt62Tests(unittest.TestCase):
    priorities,enabled=m.discount_route_policy(sources,[],{sources[0].tag})
    self.assertEqual(enabled,{sources[0].tag})
    self.assertGreater(priorities[sources[0].tag],priorities[sources[-1].tag])
+ def test_both_profiles_prefer_verified_aihub_without_remapping_any_group(self):
+  for profile, aihub_index, aihub_priority, wangwang_priority in (
+   ("sol62", 1, 40, 30), ("astra62", 2, 41, 40)
+  ):
+   with self.subTest(profile=profile):
+    module = load("gpt62_priority_" + profile, "configure_gpt6_astra_channel.py", profile)
+    hosts = {
+     module.ASTRA_SOURCE_TAG: "aihub.top",
+     module.WANGWANG_SOURCE_TAG: "wangwang.sbs",
+     module.PDHLZY_SOURCE_TAG: "pdhlzy.example",
+    }
+    sources = tuple(
+     module.SourceChannel(tag, "test-key-123456789", "https://" + hosts[tag], index)
+     for index, tag in enumerate(module.SOURCE_CHANNEL_TAGS, 1)
+    )
+    verified = set(hosts)
+    sql = module.build_apply_sql(sources, verified, probe_results=[])
+    for group in module.MANAGED_GROUPS:
+     prefix = f"@{module.SQL_VAR_PREFIX}_{group}"
+     aihub_tag = module.managed_tag(group, aihub_index - 1)
+     self.assertIn(f"priority={aihub_priority}, auto_ban=1, tag='{aihub_tag}'", sql)
+     self.assertIn(f"{prefix}_{aihub_index},1,{aihub_priority},100,'{aihub_tag}'", sql)
+     self.assertIn(f"{prefix}_{3 - aihub_index},1,{wangwang_priority}", sql)
+     self.assertIn(f"{prefix}_3,1,20", sql)
+    without_aihub = module.build_apply_sql(
+     sources, verified - {module.ASTRA_SOURCE_TAG}, groups=("discount",), probe_results=[]
+    )
+    prefix = f"@{module.SQL_VAR_PREFIX}_discount"
+    self.assertIn(f"{prefix}_{aihub_index},0,", without_aihub)
+    self.assertIn(f"{prefix}_{3 - aihub_index},1,{wangwang_priority}", without_aihub)
  def test_tool_probe_stops_after_result_without_altering_other_profiles(self):
   m=load('gpt62_astra_tool_probe','configure_gpt6_astra_channel.py','astra62')
   source=m.SourceChannel(m.WANGWANG_SOURCE_TAG,'test-key-123456789','https://test.example',1)

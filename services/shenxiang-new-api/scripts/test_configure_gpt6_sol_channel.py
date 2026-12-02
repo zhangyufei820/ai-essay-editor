@@ -69,6 +69,36 @@ class ConfigureGpt6SolChannelTests(unittest.TestCase):
         self.assertEqual(priorities[primary], 40)
         self.assertNotIn(primary, routable)
 
+    def test_discount_prefers_verified_aihub_by_host_over_the_legacy_tag(self) -> None:
+        sources = tuple(
+            self.module.SourceChannel(
+                source.tag,
+                source.api_key,
+                "https://aihub.top" if source.tag == self.module.ASTRA_SOURCE_TAG else source.base_url,
+                source.channel_id,
+            )
+            for source in self.sources()
+        )
+        reports = [
+            {"tag": source.tag, "discount_healthy": True, "discount_ttft_ms": index}
+            for index, source in enumerate(sources, start=1)
+        ]
+        verified = {source.tag for source in sources}
+        priorities, routable = self.module.discount_route_policy(sources, reports, verified)
+        self.assertEqual(routable, verified)
+        self.assertEqual(priorities, {
+            self.module.AIHUB_SOURCE_TAG: 40,
+            self.module.WANGWANG_SOURCE_TAG: 30,
+            self.module.PDHLZY_SOURCE_TAG: 20,
+            self.module.ASTRA_SOURCE_TAG: 41,
+        })
+
+        reports[-1]["discount_healthy"] = False
+        priorities, routable = self.module.discount_route_policy(sources, reports, verified)
+        self.assertNotIn(self.module.ASTRA_SOURCE_TAG, routable)
+        self.assertEqual(priorities[self.module.AIHUB_SOURCE_TAG], 40)
+        self.assertEqual(priorities[self.module.ASTRA_SOURCE_TAG], 10)
+
     def test_sol_apply_sql_only_enables_verified_sources(self) -> None:
         sources = self.sources()
         verified = {"xingren-discount-text-aihub"}

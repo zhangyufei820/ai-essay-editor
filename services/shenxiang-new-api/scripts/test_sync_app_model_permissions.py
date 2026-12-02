@@ -2360,6 +2360,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             "video": ["grok-video-1.5"],
         }
         sync_abilities = mock.Mock()
+        prefer_aihub_routes = mock.Mock(return_value=[])
         routable_models = {"default": {"gpt-5.6"}}
         sync_user_codex_tokens = mock.Mock(return_value={"tokens_rewritten": 1, "token_caches_deleted": 1})
         sync_astra_access_for_target_user_tokens = mock.Mock(return_value={"tokens_rewritten": 1, "token_caches_deleted": 1})
@@ -2395,6 +2396,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             sync_supplier_safe_public_metadata=empty_result,
             model_lists=mock.Mock(return_value=profiles),
             sync_abilities=sync_abilities,
+            prefer_aihub_routes=prefer_aihub_routes,
             load_routable_codex_models_by_group=mock.Mock(return_value=routable_models),
             system_token_profiles=mock.Mock(return_value=profiles),
             sync_tokens=empty_result,
@@ -2411,6 +2413,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
 
         self.assertEqual(0, result)
         sync_abilities.assert_called_once_with()
+        prefer_aihub_routes.assert_called_once_with(apply=True)
         sync_user_codex_tokens.assert_called_once_with(profiles, routable_models)
         sync_astra_access_for_target_user_tokens.assert_called_once_with(routable_models)
         self.assertIn("optional model reconcile failed step=claude_opus5_stable_model", errors.getvalue())
