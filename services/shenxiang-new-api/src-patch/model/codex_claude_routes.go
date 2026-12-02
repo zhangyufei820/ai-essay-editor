@@ -26,14 +26,17 @@ func loadCodexClaudeRoutes() []CodexClaudeRoute {
 	if err := json.Unmarshal(codexClaudeRoutesJSON, &routes); err != nil {
 		panic("invalid Codex Claude routes: " + err.Error())
 	}
-	seen := make(map[string]bool, len(routes))
+	groups := make(map[string]string)
+	seen := make(map[[2]string]bool)
 	for _, route := range routes {
+		key := [2]string{route.Model, route.ChannelTag}
 		if route.Model == "" || route.Group == "" || route.ChannelTag == "" ||
 			!validCodexClaudeTransport(route) ||
-			seen[route.Model] {
+			seen[key] || (groups[route.Model] != "" && groups[route.Model] != route.Group) {
 			panic("invalid or duplicate Codex Claude route: " + route.Model)
 		}
-		seen[route.Model] = true
+		seen[key] = true
+		groups[route.Model] = route.Group
 	}
 	return routes
 }
@@ -56,7 +59,9 @@ func CodexClaudeRoutes() []CodexClaudeRoute {
 func CodexClaudeModels() []string {
 	models := make([]string, 0, len(codexClaudeRoutes))
 	for _, route := range codexClaudeRoutes {
-		models = append(models, route.Model)
+		if !slices.Contains(models, route.Model) {
+			models = append(models, route.Model)
+		}
 	}
 	return models
 }
@@ -70,12 +75,21 @@ func CodexClaudeRouteForModel(modelName string) (CodexClaudeRoute, bool) {
 	return CodexClaudeRoute{}, false
 }
 
+func codexClaudeRouteForChannel(group, modelName, channelTag string) (CodexClaudeRoute, bool) {
+	for _, route := range codexClaudeRoutes {
+		if route.Model == modelName && route.Group == group && route.ChannelTag == channelTag {
+			return route, true
+		}
+	}
+	return CodexClaudeRoute{}, false
+}
+
 func IsCodexClaudeChatChannel(group, modelName, channelTag string) bool {
-	route, ok := CodexClaudeRouteForModel(modelName)
-	return ok && route.Group == group && route.ChannelTag == channelTag && route.Protocol == "chat"
+	route, ok := codexClaudeRouteForChannel(group, modelName, channelTag)
+	return ok && route.Protocol == "chat"
 }
 
 func IsCodexClaudeMessagesChannel(group, modelName, channelTag string) bool {
-	route, ok := CodexClaudeRouteForModel(modelName)
-	return ok && route.Group == group && route.ChannelTag == channelTag && route.Protocol == "messages"
+	route, ok := codexClaudeRouteForChannel(group, modelName, channelTag)
+	return ok && route.Protocol == "messages"
 }

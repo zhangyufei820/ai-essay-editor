@@ -13,7 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -267,20 +269,105 @@ func TestShouldRetryStopsWhenResponsesClientDisconnected(t *testing.T) {
 
 func TestWriteResponsesStreamErrorWritesOneExplicitSSEError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	for _, stage := range []string{"before heartbeat", "heartbeat sent", "response started"} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Writer.Header().Set("Content-Type", "text/event-stream")
+		switch stage {
+		case "before heartbeat":
+			ctx.Set("responses_stream_output_tracking", true)
+			ctx.Set("response_completed_seen", true) // an empty upstream terminal was withheld
+		case "response started":
+			ctx.Set("responses_stream_output_tracking", true)
+			created := dto.ResponsesStreamResponse{Type: "response.created", Response: &dto.OpenAIResponsesResponse{ID: "resp_mock"}}
+			require.NoError(t, helper.ResponseChunkData(ctx, created, `{"type":"response.created","response":{"id":"resp_mock"}}`))
+		case "heartbeat sent":
+			// A heartbeat can commit the stream before model output begins.
+			require.NoError(t, helper.PingData(ctx))
+		}
+		apiErr := types.NewOpenAIError(errors.New("upstream supplier private diagnostic"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		require.NoError(t, writeResponsesError(ctx, apiErr, "req_test"))
+		require.NoError(t, writeResponsesError(ctx, apiErr, "req_test"))
+		body := recorder.Body.String()
+		require.Equal(t, 1, strings.Count(body, "event: response.failed\n"))
+		_, data, found := strings.Cut(body, "event: response.failed\ndata: ")
+		require.True(t, found)
+		var event dto.ResponsesStreamResponse
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(data)), &event))
+		require.Equal(t, "response.failed", event.Type)
+		require.NotNil(t, event.Response)
+		if stage == "response started" {
+			require.Equal(t, "resp_mock", event.Response.ID)
+		}
+		require.JSONEq(t, `"failed"`, string(event.Response.Status))
+		publicError, ok := event.Response.Error.(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "service_unavailable", publicError["code"])
+		require.Equal(t, "当前模型暂时不可用，请切换模型或稍后重试。", publicError["message"])
+		require.NotContains(t, body, "private diagnostic")
+		require.NotContains(t, body, "response.completed")
+	}
+
+	t.Run("forwarded terminal stays final", func(t *testing.T) {
+		for _, kind := range []string{"response.completed", "response.done", "response.incomplete", "response.failed"} {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			helper.SetEventStreamHeaders(ctx)
+			require.NoError(t, helper.ResponseChunkData(ctx, dto.ResponsesStreamResponse{Type: kind}, `{"type":"`+kind+`"}`))
+			before := recorder.Body.String()
+			require.NoError(t, writeResponsesError(ctx, service.TextEmptyOutputRetryError(), "req_test"))
+			require.Equal(t, before, recorder.Body.String())
+		}
+	})
+
+	t.Run("committed JSON remains complete", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.JSON(http.StatusOK, gin.H{"id": "response"})
+		require.NoError(t, writeResponsesError(ctx, service.TextEmptyOutputRetryError(), "req_test"))
+		require.JSONEq(t, `{"id":"response"}`, recorder.Body.String())
+	})
+
+	t.Run("untracked failure before first heartbeat", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		helper.SetEventStreamHeaders(ctx)
+		apiErr := types.NewOpenAIError(errors.New("private diagnostic"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		require.NoError(t, writeResponsesError(ctx, apiErr, "req_test"))
+		require.Equal(t, http.StatusBadGateway, recorder.Code)
+		require.Contains(t, recorder.Result().Header.Get("Content-Type"), "application/json")
+		require.Contains(t, recorder.Body.String(), `"code":"service_unavailable"`)
+		require.NotContains(t, recorder.Body.String(), "private diagnostic")
+	})
+}
+
+func TestCodexClaudeExhaustedSelectionKeepsProviderError(t *testing.T) {
+	setupSystemTokenControllerTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Ability{}, &model.Channel{}))
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	apiErr := service.TextEmptyOutputRetryError()
+	ctx.Set("token_name", model.CodexAutoTokenName)
+	const modelName = "claude-opus-5-5"
+	const group = "kiro-stable"
+	previous := types.NewOpenAIError(errors.New("upstream HTTP 503"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, OriginModelName: modelName, UsingGroup: group, LastError: previous}
+	retry := 1
+	param := &service.RetryParam{Ctx: ctx, TokenGroup: group, ModelName: modelName, RequestPath: "/v1/responses", Retry: &retry}
+	_, exhausted := getChannel(ctx, info, param)
+	require.Same(t, previous, exhausted)
 
-	require.NoError(t, writeResponsesStreamError(ctx, apiErr, "req_test"))
-	require.NoError(t, writeResponsesStreamError(ctx, apiErr, "req_test"))
-
-	body := recorder.Body.String()
-	require.Equal(t, 1, strings.Count(body, "event: error\n"))
-	require.Contains(t, body, `"type":"error"`)
-	require.Contains(t, body, `"code":"empty_response"`)
-	require.NotContains(t, body, "req_test")
-	require.NotContains(t, strings.ToLower(body), "upstream")
+	retry = 0
+	_, missing := getChannel(ctx, info, param)
+	require.Equal(t, types.ErrorCodeGetChannelFailed, missing.GetErrorCode())
+	retry = 1
+	require.NoError(t, model.DB.Migrator().DropTable(&model.Ability{}))
+	_, lookupFailure := getChannel(ctx, info, param)
+	require.Equal(t, types.ErrorCodeGetChannelFailed, lookupFailure.GetErrorCode())
 }
 
 func TestShouldFallbackPlaygroundDiscountRequiresUnwrittenFirstAttempt(t *testing.T) {

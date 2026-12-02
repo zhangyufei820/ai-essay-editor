@@ -36,37 +36,47 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const responsesStreamErrorSentContextKey = "responses_stream_error_sent"
-
-type responsesStreamErrorEvent struct {
-	Type    string `json:"type"`
-	Code    any    `json:"code,omitempty"`
-	Message string `json:"message"`
-	Param   string `json:"param,omitempty"`
-}
-
-func writeResponsesStreamError(c *gin.Context, apiErr *types.NewAPIError, requestID string) error {
-	if c == nil || apiErr == nil {
-		return errors.New("responses stream error context is incomplete")
+func writeResponsesError(c *gin.Context, apiErr *types.NewAPIError, requestID string) error {
+	if c == nil || c.Request == nil || c.Writer == nil || apiErr == nil {
+		return errors.New("responses error context is incomplete")
 	}
-	if c.GetBool(responsesStreamErrorSentContextKey) {
+	if c.Request.Context().Err() != nil || c.GetBool(helper.ResponsesStreamTerminalSentContextKey) {
 		return nil
 	}
 	publicErr := apiErr.ToPublicOpenAIError(requestID)
-	payload, err := common.Marshal(responsesStreamErrorEvent{
-		Type:    "error",
-		Code:    publicErr.Code,
-		Message: publicErr.Message,
-		Param:   publicErr.Param,
+	// Keep upstream failures in the requested streaming protocol, including
+	// when every attempt failed before the first keepalive. An HTTP 5xx here
+	// triggers both transport and stream retries in Codex.
+	isStream := strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")
+	if !c.Writer.Written() && !(isStream && c.GetBool("responses_stream_output_tracking") && apiErr.IsUpstreamRelayError()) {
+		c.Writer.Header().Del("Content-Type")
+		c.Writer.Header().Del("Transfer-Encoding")
+		c.JSON(apiErr.StatusCode, gin.H{"error": publicErr})
+		return nil
+	}
+	if !isStream {
+		return nil
+	}
+	// Codex consumes the error nested in a terminal response.failed event.
+	if publicErr.Code == "service_unavailable" && apiErr.IsUpstreamRelayError() {
+		publicErr.Message = "当前模型暂时不可用，请切换模型或稍后重试。"
+	}
+	const failed = "response.failed"
+	responseID := c.GetString(helper.ResponsesStreamIDContextKey)
+	if responseID == "" {
+		responseID = helper.GetResponseID(c)
+	}
+	payload, err := common.Marshal(gin.H{
+		"type": failed,
+		"response": gin.H{
+			"id": responseID, "object": "response", "status": "failed",
+			"error": gin.H{"code": publicErr.Code, "message": publicErr.Message},
+		},
 	})
 	if err != nil {
-		return fmt.Errorf("marshal responses stream error: %w", err)
+		return fmt.Errorf("marshal responses stream failure: %w", err)
 	}
-	if err := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error"}, string(payload)); err != nil {
-		return err
-	}
-	c.Set(responsesStreamErrorSentContextKey, true)
-	return nil
+	return helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: failed}, string(payload))
 }
 
 func writeClaudeStreamError(c *gin.Context, apiErr *types.NewAPIError, requestID string) error {
@@ -336,15 +346,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					"error": newAPIError.ToPublicClaudeError(requestId),
 				})
 			case types.RelayFormatOpenAIResponses:
-				if c.GetBool("responses_stream_output_tracking") {
-					if err := writeResponsesStreamError(c, newAPIError, requestId); err != nil {
-						logger.LogError(c, "write responses stream error failed: "+err.Error())
-					}
-					return
+				if err := writeResponsesError(c, newAPIError, requestId); err != nil {
+					logger.LogError(c, "write responses error failed: "+err.Error())
 				}
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToPublicOpenAIError(requestId),
-				})
 			default:
 				if c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 					if c.Request.Context().Err() == nil {
@@ -1280,6 +1284,14 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(fmt.Errorf("获取分组 %s 下模型 %s 的可用渠道失败（retry）: %s", selectGroup, info.OriginModelName, err.Error()), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
+		// Selection succeeded but no untried route remains. Keep the actual
+		// provider failure for the final response; lookup and setup errors
+		// have their own paths.
+		if retryParam.GetRetry() > 0 && retryParam.RequestPath == "/v1/responses" &&
+			c.Request.Context().Err() == nil && info.LastError.IsUpstreamRelayError() &&
+			service.IsCodexAutoClaudeRequest(c, info.OriginModelName) {
+			return nil, info.LastError
+		}
 		if service.HasExplicitTokenGroupChain(c) {
 			return nil, types.NewError(errors.New("当前分组链路暂时没有可用渠道，请稍后重试"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 		}
@@ -1507,6 +1519,9 @@ func shouldBypassChannelAffinityRetryLock(openaiErr *types.NewAPIError, retryTim
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError) {
+	if err.GetErrorCode() == relay.ErrorCodeCodexClaudeRouteCooling {
+		return
+	}
 	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
 	recordPlaygroundImage2TempCircuitFailure(c, channelError.ChannelId, err)
 	recordPlaygroundImageTaskChannelError(c, channelError.ChannelId, err)

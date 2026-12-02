@@ -37,6 +37,14 @@ func codexClaudeBadResponse(reason string) *types.NewAPIError {
 	return types.NewOpenAIError(fmt.Errorf("%s", reason), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 }
 
+func codexClaudeHTTPError(resp *http.Response) *types.NewAPIError {
+	service.CloseResponseBodyGracefully(resp)
+	// Preserve the provider HTTP status in local diagnostics. Its body and
+	// headers may contain credentials or private model and endpoint details.
+	return types.NewOpenAIError(fmt.Errorf("upstream Claude returned HTTP %d", resp.StatusCode),
+		types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+}
+
 func usageFromClaudeMessage(source *dto.ClaudeUsage) *dto.Usage {
 	if source == nil {
 		return nil

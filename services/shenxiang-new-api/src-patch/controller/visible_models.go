@@ -190,7 +190,8 @@ func visibleModelsForToken(c *gin.Context) (visibleModelSet, error) {
 	}
 
 	if c.GetString("token_name") == model.CodexAutoTokenName {
-		for _, route := range model.CodexClaudeRoutes() {
+		for _, modelName := range model.CodexClaudeModels() {
+			route, _ := model.CodexClaudeRouteForModel(modelName)
 			if !service.CodexAutoClaudeAllowed(c, route) {
 				continue
 			}

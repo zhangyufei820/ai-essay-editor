@@ -81,7 +81,7 @@
   },
   {
     "package": "./relay",
-    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexClaudeChatTools|TestCodexClaudeRejectsTruncatedToolCall|TestCodexClaudeMessagesScopedToRegisteredChannel|TestCodexClaudeMessagesStreamPreservesToolAndCacheUsage)$"
+    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexClaudeChatTools|TestCodexClaudeRejectsTruncatedToolCall|TestCodexClaudeMessagesScopedToRegisteredChannel|TestCodexClaudeMessagesStreamPreservesToolAndCacheUsage|TestCodexClaudeMessagesHTTPFailure|TestCodexClaudeRouteCooldown.*)$"
   },
   {
     "package": "./service/relayconvert",
@@ -108,8 +108,12 @@
     "run": "^(TestOaiResponsesStreamHandlerSuppressesEmptyTerminalUntilFallbackSucceeds|TestOaiResponsesStreamHandlerKeepsOneEffectiveTerminalWhenAliasesRepeat|TestOaiResponsesStreamHandlerReadsUsageFromResponseDone|TestOaiResponsesStreamHandlerCopiesCacheWriteTokens|TestOaiResponsesStreamHandlerCopiesUpstreamCostWithoutTokenUsage)$"
   },
   {
+    "package": "./model",
+    "run": "^TestCodexClaudeSelectsOnlyVerifiedSameModelFallback$"
+  },
+  {
     "package": "./controller",
-    "run": "^TestWriteResponsesStreamErrorWritesOneExplicitSSEError$"
+    "run": "^(TestWriteResponsesStreamErrorWritesOneExplicitSSEError|TestCodexClaudeExhaustedSelectionKeepsProviderError)$"
   },
   {
     "package": "./relay/helper",

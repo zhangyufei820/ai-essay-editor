@@ -124,6 +124,12 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	}
 	info.IsStream = chatReq.IsStream(c)
 
+	verifiedClaude := protocol == responsesBridgeClaudeChat || protocol == responsesBridgeClaudeMessages
+	routeKey := claudeRouteKey{channelID: info.ChannelId, model: info.OriginModelName}
+	if verifiedClaude && routeKey.cooling(time.Now()) {
+		return nil, claudeRouteCoolingError(c, info.IsStream)
+	}
+
 	resp, err := adaptor.DoRequest(c, info, body)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
@@ -135,9 +141,11 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	httpResp := resp.(*http.Response)
 	statusCodeMappingStr := c.GetString("status_code_mapping")
 	if httpResp.StatusCode != http.StatusOK {
+		if verifiedClaude {
+			routeKey.recordFailure(httpResp.StatusCode, time.Now())
+		}
 		if protocol == responsesBridgeClaudeMessages {
-			service.CloseResponseBodyGracefully(httpResp)
-			return nil, codexClaudeBadResponse("upstream Claude request failed")
+			return nil, codexClaudeHTTPError(httpResp)
 		}
 		newAPIError := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
@@ -385,6 +393,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		}
 		for _, choice := range chunk.Choices {
 			if content := choice.Delta.GetContentString(); content != "" {
+				c.Set("response_stream_output_sent", true)
 				if !messageStarted {
 					startMessageItem()
 				}
@@ -398,9 +407,9 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 					sr.Error(err)
 					return
 				}
-				c.Set("response_stream_output_sent", true)
 			}
 			if reasoningDelta := choice.Delta.GetReasoningContent(); reasoningDelta != "" {
+				c.Set("response_stream_output_sent", true)
 				if !reasoningStarted {
 					startReasoningItem()
 				}
@@ -416,6 +425,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 				}
 			}
 			for position, delta := range choice.Delta.ToolCalls {
+				c.Set("response_stream_output_sent", true)
 				toolIndex := position
 				if delta.Index != nil {
 					toolIndex = *delta.Index
@@ -467,7 +477,6 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 						return
 					}
 				}
-				c.Set("response_stream_output_sent", true)
 			}
 		}
 	})
@@ -591,9 +600,11 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		ordered[messageOutputIndex] = messageItem
 	}
 
-	_ = writeResponsesCompatEvent(c, "response.completed", map[string]any{
+	if err := writeResponsesCompatEvent(c, "response.completed", map[string]any{
 		"response": responseEnvelope(responseID, createdAt, responseModel, "completed", ordered, publicResponsesBridgeUsage(usage)),
-	})
+	}); err != nil {
+		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway)
+	}
 	c.Set("response_completed_seen", true)
 
 	return usage, nil
@@ -648,7 +659,5 @@ func writeResponsesCompatEvent(c *gin.Context, eventType string, payload map[str
 	if err != nil {
 		return err
 	}
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", eventType)})
-	c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonData)})
-	return helper.FlushWriter(c)
+	return helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventType}, string(jsonData))
 }

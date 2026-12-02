@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,17 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCodexClaudeMessagesHTTPFailure(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		resp := &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("private supplier rejection"))}
+		apiErr := codexClaudeHTTPError(resp)
+		require.Contains(t, apiErr.Error(), fmt.Sprintf("HTTP %d", status))
+		require.NotContains(t, apiErr.Error(), "private supplier rejection")
+		require.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+		require.Equal(t, "service_unavailable", apiErr.ToPublicOpenAIError("").Code)
+	}
+}
 
 func TestCodexClaudeMessagesScopedToRegisteredChannel(t *testing.T) {
 	for _, route := range model.CodexClaudeRoutes() {

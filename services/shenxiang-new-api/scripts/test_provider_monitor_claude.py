@@ -106,6 +106,8 @@ class ProviderMonitorClaudeTest(unittest.TestCase):
         with mock.patch.object(self.module, "mysql_json", return_value=[{"id": 611, "tag": tag}]):
             resolved, = self.module.resolve_dynamic_text_families({}, (family,))
 
+        self.assertEqual(resolved.request_formats_by_tag[tag], "messages")
+        self.assertEqual(resolved.request_formats_by_tag["xingren-claude-expanded-geek2api-sonnet-5-5"], "chat")
         self.assertEqual(resolved.channel_ids, (611,))
         self.assertEqual(self.module.probe_models_for_channel(resolved, 611), ("claude-fable-5-1",))
         self.assertFalse(resolved.manage_channel_status)

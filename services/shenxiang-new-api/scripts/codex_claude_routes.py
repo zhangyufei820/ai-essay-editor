@@ -26,6 +26,7 @@ def load_codex_claude_routes() -> tuple[CodexClaudeRoute, ...]:
         raise ValueError("Codex Claude routes must be a JSON array")
     routes = tuple(CodexClaudeRoute(**row) for row in rows)
     seen = set()
+    groups = {}
     for route in routes:
         if (
             not re.fullmatch(r"claude-[a-z0-9-]+", route.model)
@@ -33,10 +34,12 @@ def load_codex_claude_routes() -> tuple[CodexClaudeRoute, ...]:
             or not re.fullmatch(r"[a-z0-9-]+", route.channel_tag)
             or type(route.channel_type) is not int
             or (route.protocol, route.channel_type) not in {("chat", 1), ("messages", 1), ("messages", 14)}
-            or route.model in seen
+            or (route.model, route.channel_tag) in seen
+            or groups.get(route.model, route.group) != route.group
         ):
             raise ValueError(f"Invalid or duplicate Codex Claude route for {route.model!r}")
-        seen.add(route.model)
+        seen.add((route.model, route.channel_tag))
+        groups[route.model] = route.group
     return routes
 
 
@@ -67,4 +70,6 @@ def codex_claude_route_filter() -> str:
 
 
 def active_codex_claude_models(routable_by_group: dict[str, set[str]]) -> list[str]:
-    return [route.model for route in CODEX_CLAUDE_ROUTES if route.model in routable_by_group.get(route.group, ())]
+    return list(dict.fromkeys(
+        route.model for route in CODEX_CLAUDE_ROUTES if route.model in routable_by_group.get(route.group, ())
+    ))

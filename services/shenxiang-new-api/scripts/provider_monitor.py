@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from codex_claude_routes import CODEX_AUTO_TOKEN_NAME, codex_claude_route_condition
+from codex_claude_routes import CODEX_AUTO_TOKEN_NAME, CODEX_CLAUDE_ROUTES, codex_claude_route_condition
 from sync_app_model_permissions import CLAUDE_COMPLETION_CHANNELS
 
 
@@ -224,6 +224,8 @@ TEXT_FAMILIES = (
             (tag, priority) for tag, (_, _, priority) in CLAUDE_COMPLETION_CHANNELS.items()
         ),
         optional_managed_tags=tuple(CLAUDE_COMPLETION_CHANNELS),
+        request_formats_by_tag={route.channel_tag: route.protocol for route in CODEX_CLAUDE_ROUTES
+                                if route.channel_tag in CLAUDE_COMPLETION_CHANNELS},
         probe_models_by_tag={tag: (model,) for tag, (_, model, _) in CLAUDE_COMPLETION_CHANNELS.items()},
     ),
     TextFamily(
@@ -1947,7 +1949,6 @@ def evaluate_text_family(
         )
     route_results: dict[str, Any] = {}
     futures: dict[concurrent.futures.Future[dict[str, Any]], tuple[int, str]] = {}
-    requester = request_messages if family.request_format == "messages" else request_chat
     with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         for channel_id in family.channel_ids:
             channel = channels.get(channel_id)
@@ -1956,6 +1957,8 @@ def evaluate_text_family(
             expected_tag = (family.expected_tags or {}).get(channel_id)
             if expected_tag and str(channel.get("tag") or "") != expected_tag:
                 continue
+            protocol = (family.request_formats_by_tag or {}).get(expected_tag, family.request_format)
+            requester = {"messages": request_messages, "chat": request_chat, "responses": request_responses}[protocol]
             channel_models = split_models(channel)
             api_key = first_key(str(channel.get("key") or ""))
             base_url = str(channel.get("base_url") or "").strip()

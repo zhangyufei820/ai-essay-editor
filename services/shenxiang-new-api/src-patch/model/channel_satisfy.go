@@ -31,9 +31,6 @@ func SelectLiveChannelForGroupModel(group, modelName, requestPath string, tried 
 			Joins("JOIN channels ON channels.id = abilities.channel_id").
 			Where(clause.Eq{Column: clause.Column{Table: "abilities", Name: "group"}, Value: group}).
 			Where("abilities.model = ? AND abilities.enabled = ? AND channels.status = ?", name, true, common.ChannelStatusEnabled)
-		if route, ok := CodexClaudeRouteForModel(modelName); ok && route.Group == group && requestPath == "/v1/responses" {
-			query = query.Where("channels.tag = ? AND channels.type = ?", route.ChannelTag, route.ChannelType)
-		}
 		if len(tried) > 0 {
 			query = query.Where("abilities.channel_id NOT IN ?", tried)
 		}
@@ -43,7 +40,15 @@ func SelectLiveChannelForGroupModel(group, modelName, requestPath string, tried 
 		var candidates []Ability
 		var maxPriority int64
 		weight := 0
+		registered, isCodexClaude := CodexClaudeRouteForModel(modelName)
+		restrictRoutes := requestPath == "/v1/responses" && isCodexClaude && group == registered.Group
 		for _, route := range routes {
+			if restrictRoutes {
+				allowed, ok := codexClaudeRouteForChannel(group, modelName, route.ChannelTag)
+				if !ok || allowed.ChannelType != route.ChannelType {
+					continue
+				}
+			}
 			if !containsChannelGroup(route.ChannelGroup, group) {
 				continue
 			}

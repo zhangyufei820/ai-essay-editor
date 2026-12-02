@@ -86,6 +86,13 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 	_ = FlushWriter(c)
 }
 
+// ResponsesStreamIDContextKey holds the response ID already seen by the client.
+const ResponsesStreamIDContextKey = "responses_stream_id"
+
+// A received terminal frame may be withheld for fallback. This flag records
+// only terminal frames actually flushed to the client.
+const ResponsesStreamTerminalSentContextKey = "responses_stream_terminal_sent"
+
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
 	if c == nil || c.Writer == nil {
 		return errors.New("context or writer is nil")
@@ -107,7 +114,18 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 	} else if written != len(responseData) {
 		return fmt.Errorf("write responses stream data failed: %w", io.ErrShortWrite)
 	}
-	return FlushWriter(c)
+	if err := FlushWriter(c); err != nil {
+		return err
+	}
+	switch resp.Type {
+	case "response.created":
+		if resp.Response != nil && resp.Response.ID != "" {
+			c.Set(ResponsesStreamIDContextKey, resp.Response.ID)
+		}
+	case "response.completed", "response.done", "response.failed", "response.incomplete":
+		c.Set(ResponsesStreamTerminalSentContextKey, true)
+	}
+	return nil
 }
 
 func StringData(c *gin.Context, str string) error {
