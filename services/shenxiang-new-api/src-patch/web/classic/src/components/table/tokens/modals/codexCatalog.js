@@ -2,6 +2,19 @@
 // authenticated model list so account permissions also govern the picker.
 const CLAUDE_MODEL = /^claude-(opus|sonnet|haiku|fable)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/;
 const PREFERRED_MODEL = 'gpt-6.1-sol';
+const STANDARD_EFFORTS = ['low', 'medium', 'high'];
+const ADAPTIVE_EFFORTS = [...STANDARD_EFFORTS, 'xhigh', 'max'];
+const CLAUDE_EFFORTS = {
+  'claude-opus-4-6': ADAPTIVE_EFFORTS,
+  'claude-opus-4-7': ADAPTIVE_EFFORTS,
+  'claude-opus-4-8': ADAPTIVE_EFFORTS,
+  'claude-opus-5': ADAPTIVE_EFFORTS,
+  'claude-opus-5-5': ADAPTIVE_EFFORTS,
+  'claude-sonnet-4-6': ADAPTIVE_EFFORTS,
+  'claude-sonnet-5': ADAPTIVE_EFFORTS,
+  'claude-sonnet-5-5': ADAPTIVE_EFFORTS,
+  'claude-haiku-4-5-20251001': STANDARD_EFFORTS,
+};
 export const CODEX_CATALOG_FILENAME = 'xingren-models.json';
 
 export function buildCodexCatalog(rows) {
@@ -21,6 +34,7 @@ export function buildCodexCatalog(rows) {
       const family = claude && claude[1];
       const version = claude && claude[2].replaceAll('-', '.');
       const displayName = claude ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}` : id;
+      const efforts = claude ? (CLAUDE_EFFORTS[id] ?? []) : STANDARD_EFFORTS;
       return {
         slug: id,
         display_name: displayName,
@@ -30,9 +44,10 @@ export function buildCodexCatalog(rows) {
         priority,
         shell_type: 'shell_command',
         base_instructions: 'You are Codex, a coding assistant. Use the available tools to carry out the user’s request and verify your work.',
-        supported_reasoning_levels: claude ? [] : ['low', 'medium', 'high'].map((effort) => ({ effort, description: effort })),
-        ...(claude ? {} : { default_reasoning_level: 'medium', apply_patch_tool_type: 'freeform' }),
-        supports_reasoning_summaries: false,
+        supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })),
+        ...(efforts.length ? { default_reasoning_level: 'medium' } : {}),
+        ...(claude ? {} : { apply_patch_tool_type: 'freeform' }),
+        supports_reasoning_summaries: Boolean(claude && efforts.length),
         support_verbosity: false,
         supports_parallel_tool_calls: !claude,
         supports_search_tool: false,

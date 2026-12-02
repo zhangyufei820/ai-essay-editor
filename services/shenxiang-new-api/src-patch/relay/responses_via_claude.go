@@ -13,6 +13,7 @@ import (
 
 type claudeMessagesStream struct {
 	claude.ClaudeResponseInfo
+	thinking claudeThinkingCapture
 }
 
 func (s *claudeMessagesStream) decode(data string) (*dto.ChatCompletionsStreamResponse, error) {
@@ -23,6 +24,7 @@ func (s *claudeMessagesStream) decode(data string) (*dto.ChatCompletionsStreamRe
 	if event.Type == "error" || event.Error != nil {
 		return nil, fmt.Errorf("upstream Claude stream failed")
 	}
+	s.thinking.capture(&event)
 	if event.Delta != nil && event.Delta.Type == "input_json_delta" && event.Delta.PartialJson == nil {
 		return nil, fmt.Errorf("invalid Claude tool argument delta")
 	}

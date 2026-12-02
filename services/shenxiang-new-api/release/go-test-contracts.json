@@ -225,7 +225,11 @@
   },
   {
     "package": "./relay/channel/claude",
-    "run": "^TestClaudeStreamRequiresMessageStop$"
+    "run": "^Test(ClaudeStreamRequiresMessageStop|CodexClaudeAdaptiveReasoningEffort|CodexClaudeForcedToolChoicePreservesChoice|CodexClaudeReasoningOff|CodexClaudeManualReasoningEffort)$"
+  },
+  {
+    "package": "./relay",
+    "run": "^TestCodexClaudeSignedThinkingContinuation$"
   },
   {
     "package": "./controller",

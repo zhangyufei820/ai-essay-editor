@@ -54,6 +54,14 @@ func responsesBridgeForChannel(info *relaycommon.RelayInfo, channelTag string) r
 }
 
 func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request *dto.OpenAIResponsesRequest, protocol responsesBridgeProtocol) (*dto.Usage, *types.NewAPIError) {
+	var states map[string]string
+	if protocol == responsesBridgeClaudeMessages {
+		var err error
+		request, states, err = claudeReasoningInput(request)
+		if err != nil {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("invalid Responses reasoning history"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	}
 	chatReq, err := service.ResponsesRequestToChatCompletionsRequest(request)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -75,6 +83,14 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 			}
 		}
 		convertedRequest, err = adaptor.ConvertOpenAIRequest(c, info, chatReq)
+		if err == nil {
+			native, ok := convertedRequest.(*dto.ClaudeRequest)
+			if !ok {
+				return nil, codexClaudeBadResponse("unexpected Claude request format")
+			}
+			claude.ApplyCodexReasoningEffort(native, chatReq.ReasoningEffort)
+			restoreClaudeThinking(native, info, states)
+		}
 	} else {
 		if chatReq.Stream != nil && *chatReq.Stream && chatReq.StreamOptions == nil {
 			chatReq.StreamOptions = &dto.StreamOptions{IncludeUsage: true}
@@ -197,6 +213,7 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 	}
 	var chatResp dto.OpenAITextResponse
 	var nativeUsage *dto.Usage
+	var thinking claudeThinkingCapture
 	if protocol == responsesBridgeClaudeMessages {
 		var message dto.ClaudeResponse
 		if err := common.Unmarshal(responseBody, &message); err != nil {
@@ -206,6 +223,10 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 			return nil, codexClaudeBadResponse("upstream Claude response failed")
 		}
 		chatResp = *claude.ResponseClaude2OpenAI(&message)
+		for index := range message.Content {
+			thinking.capture(&dto.ClaudeResponse{Type: "content_block_start", Index: &index, ContentBlock: &message.Content[index]})
+			thinking.capture(&dto.ClaudeResponse{Type: "content_block_stop", Index: &index})
+		}
 		chatResp.Model = info.OriginModelName
 		nativeUsage = usageFromClaudeMessage(message.Usage)
 		if nativeUsage != nil {
@@ -223,6 +244,13 @@ func responsesChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *htt
 	responsesResp, usage, err := service.ChatCompletionsResponseToResponsesResponse(&chatResp, request, responseID)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	opaque, err := thinking.seal(info)
+	if err != nil {
+		return nil, codexClaudeBadResponse("could not preserve Claude tool continuation")
+	}
+	if opaque != "" {
+		responsesResp.Output = append([]dto.ResponsesOutput{{Type: "reasoning", ID: "rs_" + responseID, Status: "completed", EncryptedContent: opaque}}, responsesResp.Output...)
 	}
 	service.CopyResponseHeaderCostFields(usage, resp.Header)
 	if !service.ValidUsage(usage) {
@@ -354,6 +382,9 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 			if chunkErr != nil {
 				sr.Stop(chunkErr)
 				return
+			}
+			if !reasoningStarted && (claudeStream.thinking.active || len(claudeStream.thinking.state.Blocks) > 0) {
+				startReasoningItem()
 			}
 			if claudeStream.Stopped {
 				sr.Done()
@@ -539,10 +570,15 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 			"status":  "completed",
 			"summary": []any{summaryPart},
 		}
-		_ = writeResponsesCompatEvent(c, "response.output_item.done", map[string]any{
-			"output_index": reasoningOutputIndex,
-			"item":         reasoningItem,
-		})
+		if claudeStream != nil {
+			opaque, err := claudeStream.thinking.seal(info)
+			if err != nil {
+				return nil, codexClaudeBadResponse("could not preserve Claude tool continuation")
+			}
+			if opaque != "" {
+				reasoningItem["encrypted_content"] = opaque
+			}
+		}
 		ordered[reasoningOutputIndex] = reasoningItem
 	}
 
@@ -561,10 +597,6 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 			"call_id":   toolCall.callID,
 			"name":      toolCall.name,
 		}
-		_ = writeResponsesCompatEvent(c, "response.output_item.done", map[string]any{
-			"output_index": toolCall.outputIndex,
-			"item":         item,
-		})
 		ordered[toolCall.outputIndex] = item
 	}
 
@@ -593,13 +625,18 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 			"content_index": 0,
 			"part":          content,
 		})
-		_ = writeResponsesCompatEvent(c, "response.output_item.done", map[string]any{
-			"output_index": messageOutputIndex,
-			"item":         messageItem,
-		})
 		ordered[messageOutputIndex] = messageItem
 	}
 
+	// Codex records output_item.done in arrival order for the next tool turn.
+	for index, item := range ordered {
+		if err := writeResponsesCompatEvent(c, "response.output_item.done", map[string]any{
+			"output_index": index,
+			"item":         item,
+		}); err != nil {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway)
+		}
+	}
 	if err := writeResponsesCompatEvent(c, "response.completed", map[string]any{
 		"response": responseEnvelope(responseID, createdAt, responseModel, "completed", ordered, publicResponsesBridgeUsage(usage)),
 	}); err != nil {

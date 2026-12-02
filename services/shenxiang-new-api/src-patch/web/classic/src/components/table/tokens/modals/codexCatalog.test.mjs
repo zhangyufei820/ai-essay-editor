@@ -21,3 +21,40 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
   assert.match(buildCodexConfig(catalog), /^model = "gpt-6\.2-astra"\n/);
   assert.throws(() => buildCodexConfig(buildCodexCatalog([])));
 });
+
+test('offers five effort choices and defaults to medium on supported Claude models', () => {
+  const ids = [
+    'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5',
+    'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5',
+  ];
+  const catalog = buildCodexCatalog(ids.map((id) => ({ id })));
+  for (const model of catalog.models) {
+    assert.deepEqual(model.supported_reasoning_levels.map(({ effort }) => effort), ['low', 'medium', 'high', 'xhigh', 'max']);
+    assert.equal(model.default_reasoning_level, 'medium');
+    assert.equal(model.supports_reasoning_summaries, true);
+  }
+  assert.doesNotMatch(buildCodexConfig(catalog), /model_reasoning_effort/);
+});
+
+test('keeps unsupported Claude entries and the GPT effort menu intact', () => {
+  const catalog = buildCodexCatalog([
+    { id: 'claude-opus-9' }, { id: 'claude-fable-5-1' }, { id: 'gpt-6.1-sol' },
+  ]);
+  const [gpt, ...claude] = catalog.models;
+  assert.equal(gpt.slug, 'gpt-6.1-sol');
+  assert.deepEqual(gpt.supported_reasoning_levels.map(({ effort }) => effort), ['low', 'medium', 'high']);
+  assert.equal(gpt.default_reasoning_level, 'medium');
+  assert.equal(gpt.supports_reasoning_summaries, false);
+  for (const model of claude) {
+    assert.deepEqual(model.supported_reasoning_levels, []);
+    assert.equal(model.default_reasoning_level, undefined);
+    assert.equal(model.supports_reasoning_summaries, false);
+  }
+});
+
+test('exports the legacy three-level token budget for Haiku', () => {
+  const [haiku] = buildCodexCatalog([{ id: 'claude-haiku-4-5-20251001' }]).models;
+  assert.deepEqual(haiku.supported_reasoning_levels.map(({ effort }) => effort), ['low', 'medium', 'high']);
+  assert.equal(haiku.default_reasoning_level, 'medium');
+  assert.equal(haiku.supports_reasoning_summaries, true);
+});
