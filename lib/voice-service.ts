@@ -7,7 +7,7 @@
  */
 
 import { getApiUrl } from "./api-config"
-import { getVerifiedAuthHeaders } from "./client-auth"
+import { getRequiredAuthHeaders, getVerifiedAuthHeaders } from "./client-auth"
 
 /**
  * 🎤 录音并通过语音网关识别
@@ -40,6 +40,73 @@ export async function transcribeAudio(
 }
 
 export const uploadAudioToDify = transcribeAudio
+
+const TEACHING_TRANSCRIPTION_FAILED = "课堂音频转写失败，请稍后重试。"
+const TEACHING_TRANSCRIPTION_INTERRUPTED = "课堂音频转写连接中断，请重新上传。"
+
+async function readTeachingTranscriptionStream(response: Response): Promise<{ text?: unknown }> {
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error(TEACHING_TRANSCRIPTION_INTERRUPTED)
+
+  const decoder = new TextDecoder()
+  let buffer = ""
+  try {
+    while (true) {
+      const { done, value } = await reader.read().catch(() => {
+        throw new Error(TEACHING_TRANSCRIPTION_INTERRUPTED)
+      })
+      if (done) throw new Error(TEACHING_TRANSCRIPTION_INTERRUPTED)
+
+      buffer += decoder.decode(value, { stream: true })
+      const frames = buffer.split(/\r?\n\r?\n/)
+      buffer = frames.pop() || ""
+      for (const frame of frames) {
+        const data = frame.split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /, ""))
+          .join("\n")
+        if (!data) continue
+
+        let event: { type?: string; text?: unknown; error?: unknown } | null
+        try {
+          event = JSON.parse(data)
+        } catch {
+          throw new Error(TEACHING_TRANSCRIPTION_INTERRUPTED)
+        }
+        if (event?.type === "error") {
+          throw new Error(typeof event.error === "string" && event.error ? event.error : TEACHING_TRANSCRIPTION_FAILED)
+        }
+        if (event?.type === "result") return event
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+export async function transcribeTeachingAudio(file: File): Promise<string> {
+  const formData = new FormData()
+  formData.set("file", file)
+  formData.set("mode", "teaching")
+
+  const response = await fetch("/api/voice/stt", {
+    method: "POST",
+    headers: { ...(await getRequiredAuthHeaders()), Accept: "text/event-stream" },
+    body: formData,
+  })
+  const isStream = response.ok && response.headers.get("content-type")?.startsWith("text/event-stream")
+  const payload = isStream
+    ? await readTeachingTranscriptionStream(response)
+    : await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(typeof payload?.error === "string" && payload.error ? payload.error : TEACHING_TRANSCRIPTION_FAILED)
+  }
+
+  const transcript = typeof payload?.text === "string" ? payload.text.trim() : ""
+  if (!transcript) throw new Error("没有识别到语音，请检查录音后重新上传。")
+  return transcript
+}
 
 /**
  * 🔊 调用 TTS API 获取音频 URL

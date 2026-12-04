@@ -388,7 +388,7 @@ describe("POST /api/dify-upload essay OCR", () => {
       path.join(process.cwd(), "components/chat/enhanced-chat-interface.tsx"),
       "utf8",
     )
-    const persistenceStart = source.indexOf("files: activeFiles.map(({")
+    const persistenceStart = source.indexOf("files: activeFiles.filter((file) => !file.teachingAudioTranscript).map(({")
     const persistenceBlock = source.slice(persistenceStart, persistenceStart + 320)
 
     expect(source).toContain("extractedTextToken?: string")

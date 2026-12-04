@@ -62,7 +62,8 @@ import { collapseSidebar, navigateHomeWithSidebar, refreshCredits, refreshSessio
 import { useSelectedModelStore } from "@/hooks/useSelectedModelStore"
 import { getRequiredAuthHeaders, getStoredClientIdentity, getVerifiedAuthHeaders, hasStoredVerifiedAuthToken } from "@/lib/client-auth"
 import { validateFileForUpload, MAX_FILE_SIZE } from "@/lib/upload-service"
-import { VoiceRecorder, getDifyTTS, transcribeAudio } from "@/lib/voice-service"
+import { getTeachingAudioUploadMime } from "@/lib/teaching-audio-upload"
+import { VoiceRecorder, getDifyTTS, transcribeAudio, transcribeTeachingAudio } from "@/lib/voice-service"
 import { getApiUrl } from "@/lib/api-config"
 import { logger } from "@/lib/logger"
 import { ModelLogo } from "@/components/ModelLogo"
@@ -320,6 +321,7 @@ type UploadedFile = {
   storageUrl?: string
   extractedText?: string
   extractedTextToken?: string
+  teachingAudioTranscript?: string
 }
 const MAX_CHAT_UPLOAD_FILES = 4
 // 🔥 消息类型 - 支持 metadata 存储音乐等附加数据，支持 files 显示上传的文件
@@ -2196,6 +2198,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
   const selectedAgentName = workflowSkillDisplay?.name || getModelUiConfig(selectedModel).name
 
   const handleModelChange = (model: string, item?: Model) => {
+    if (isUploading && selectedModel === "teaching-pro") return
     if (item?.external) {
       window.open(item.href || item.routeId || "/agents", "_blank", "noopener,noreferrer")
       return
@@ -2271,6 +2274,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
   // ============================================
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (isUploading) return
     console.log("📎 [handleFileUpload] 触发文件上传事件")
     const files = event.target.files;
     console.log("📎 [handleFileUpload] 选择的文件:", files?.length, files)
@@ -2309,10 +2313,27 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             // ============================================
             // 🔥 前端安全校验
             // ============================================
-            const validation = validateFileForUpload(fileToUpload)
+            const validation = validateFileForUpload(fileToUpload, selectedModel)
             if (!validation.valid) {
               throw new Error(validation.error)
             }
+
+            const teachingAudioType = selectedModel === "teaching-pro" ? getTeachingAudioUploadMime(fileToUpload) : null
+            if (teachingAudioType) {
+              setFileProcessing({ status: "recognizing", progress: 0, message: "正在转写课堂音频…" })
+              const transcript = await transcribeTeachingAudio(fileToUpload)
+              results.push({
+                name: fileToUpload.name,
+                type: teachingAudioType,
+                size: fileToUpload.size,
+                data: "",
+                teachingAudioTranscript: transcript,
+              })
+              setUploadProgress(Math.round(((index + 1) / totalFiles) * 100))
+              continue
+            }
+
+            setFileProcessing({ status: "uploading", progress: 0, message: "正在处理..." })
 
             // ============================================
             // 上传统一走 /api/dify-upload → Dify，消息只保存 Dify/网关文件引用
@@ -2389,12 +2410,12 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
         }
 
         setUploadedFiles(p => [...p, ...results]);
-        toast.success("文件上传成功")
-        setFileProcessing({ status: "idle", progress: 100, message: "完成" })
+        toast.success(results.some((file) => file.teachingAudioTranscript) ? "课堂音频已转写，可以发送分析。" : "文件上传成功")
+        setFileProcessing({ status: "idle", progress: 0, message: "" })
         setDynamicStatusMessage("")
-        setTimeout(() => setFileProcessing({ status: "idle", progress: 0, message: "" }), 1000)
     } catch(e: any) {
         console.error("上传错误:", e);
+        setDynamicStatusMessage("")
         toast.error(e.message || "上传失败")
         setFileProcessing({ status: "error", progress: 0, message: e.message || "上传失败" })
     } finally {
@@ -2519,9 +2540,15 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
   ) => {
     const clickStartedAt = Date.now()
     e.preventDefault(); if (!userId) { toast.error("请登录"); return }
+    if (isUploading) return
     const authHeadersPromise = getVerifiedAuthHeaders()
     const activeFiles = overrides?.files ?? uploadedFiles
     const txt = ((overrides?.content ?? input) || "").trim()
+    const teachingAudio = activeFiles.filter((file) => file.teachingAudioTranscript)
+    if (teachingAudio.length > 0 && (selectedModel !== "teaching-pro" || teacherAgentShareCode)) {
+      toast.error("请切换到教学评助手后发送课堂音频，或先移除音频附件。")
+      return
+    }
     const isWordCardSubmit = selectedModel === "vocab-card"
     const vocabUserMessage = isWordCardSubmit ? txt : ""
     const vocabWord = isWordCardSubmit ? vocabCardInputs.word.trim() : ""
@@ -2652,7 +2679,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             sessionId: sid,
             role: "user",
             content: userMsg.content,
-            files: activeFiles.map(({
+            files: activeFiles.filter((file) => !file.teachingAudioTranscript).map(({
               extractedText: _extractedText,
               extractedTextToken: _extractedTextToken,
               ...file
@@ -2735,6 +2762,13 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
       )
     }
     try {
+        const chatQuery = teachingAudio.length
+          ? [
+              userMsg.content,
+              "以下是课堂音频转写，请将其作为教学评估与反馈的材料。",
+              ...teachingAudio.map((file) => `【${file.name}】\n${file.teachingAudioTranscript}`),
+            ].join("\n\n")
+          : userMsg.content
         const fileAttachments = activeFiles.flatMap((file) => file.difyFileId
           ? [{
               id: file.difyFileId,
@@ -2767,7 +2801,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
           const hasAuthorization = Boolean(authHeaders.Authorization)
           recordChatPerf(requestId, "click_to_request_start", requestStartedAt - clickStartedAt, { model: selectedModel })
 
-          const chatUrl = selectedModel === "standard" && !isTeacherAgentSubmit
+          const chatUrl = (selectedModel === "standard" || teachingAudio.length > 0) && !isTeacherAgentSubmit
             ? "/api/dify-chat"
             : getApiUrl(isTeacherAgentSubmit ? "/api/agent-chat" : "/api/dify-chat")
 	        const res = await fetch(chatUrl, {
@@ -2785,7 +2819,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                 sessionId: sid,
                 messageId: botId,
               } : {
-	              query: isWordCardRequest ? vocabUserMessage : userMsg.content,
+	              query: isWordCardRequest ? vocabUserMessage : chatQuery,
               fileIds,
               fileAttachments,
               fileUrls,
@@ -3758,7 +3792,9 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             {isUploading && (
               <div className="mb-2 sm:mb-3 rounded-[var(--radius-soft)] sm:rounded-[var(--radius-sharp)] bg-[var(--paper-50)] p-2 sm:p-3 border border-[var(--paper-200)] animate-in slide-in-from-bottom-2">
                 <div className="flex items-center justify-between mb-1.5 sm:mb-2">
-                  <span className="text-[10px] sm:text-xs font-medium text-[var(--ink-600)]">上传中...</span>
+                  <span role="status" className="text-[10px] sm:text-xs font-medium text-[var(--ink-600)]">
+                    {fileProcessing.status === "recognizing" ? fileProcessing.message : "上传中..."}
+                  </span>
                   <span className="text-[10px] sm:text-xs font-medium" style={{ color: BRAND_GREEN }}>{uploadProgress}%</span>
                 </div>
                 <div className="w-full h-1.5 sm:h-2 bg-[var(--paper-200)] rounded-[var(--radius-pill)] overflow-hidden">
@@ -3800,7 +3836,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                 onSubmit={onSubmit}
                 uploadedFiles={uploadedFiles}
                 onRemoveFile={(i) => setUploadedFiles((p) => p.filter((_, idx) => idx !== i))}
-                isLoading={isLoading}
+                isLoading={isLoading || (isUploading && selectedModel === "teaching-pro")}
                 disabled={isLoading || isAuthPending || !isAuthenticated}
                 disabledReason={
                   isLoading

@@ -26,6 +26,7 @@ import { IconEssay, IconMic, IconUpload } from "@/components/icons/v2"
 import { cn } from "@/lib/utils"
 import { ModelSelector, type Model } from "./ModelSelector"
 import { getDifyTTS } from "@/lib/voice-service"
+import { TEACHING_AUDIO_FILE_ACCEPT } from "@/lib/teaching-audio-upload"
 import { toast } from "sonner"
 
 // ============================================
@@ -1015,7 +1016,7 @@ export function ChatInput({
         type="file"
         className="sx-file-input"
         multiple
-        accept={CHAT_FILE_ACCEPT}
+        accept={selectedModel === "teaching-pro" ? `${CHAT_FILE_ACCEPT},${TEACHING_AUDIO_FILE_ACCEPT}` : CHAT_FILE_ACCEPT}
         onChange={handleFileChange}
         aria-label="文件上传"
       />
