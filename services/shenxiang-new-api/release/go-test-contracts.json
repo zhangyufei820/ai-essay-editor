@@ -149,7 +149,7 @@
   },
   {
     "package": "./relay/channel/openai",
-    "run": "^TestOaiResponsesStreamHandler(RejectsWhitespacePrelude|PreservesWhitespaceBeforeEffectiveOutput|BoundsWhitespacePrelude|AllowsDelayedOutputAfterWhitespacePrelude)$"
+    "run": "^TestOaiResponsesStreamHandler(RejectsWhitespacePrelude|PreservesWhitespaceBeforeEffectiveOutput|CompactsLargeLifecycleEchoes|BoundsWhitespacePrelude|AllowsDelayedOutputAfterWhitespacePrelude)$"
   },
   {
     "package": "./middleware",

@@ -937,6 +937,44 @@ func TestOaiResponsesStreamHandlerPreservesWhitespaceBeforeEffectiveOutput(t *te
 	}
 }
 
+func TestOaiResponsesStreamHandlerCompactsLargeLifecycleEchoes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	toolSchema := strings.Repeat("codex tool description ", 8000)
+	lifecycle := `{"type":"%s","sequence_number":%d,"response":{"id":"resp_vision","status":"in_progress","model":"gpt-6.2-sol","output":[],"metadata":{"request_type":"vision"},"tools":[{"type":"function","description":%q}]}}`
+	events := []string{
+		fmt.Sprintf(lifecycle, "response.created", 0, toolSchema),
+		fmt.Sprintf(lifecycle, "response.in_progress", 1, toolSchema),
+		`{"type":"response.output_text.delta","delta":"Observed image colors"}`,
+		`{"type":"response.completed","response":{"id":"resp_vision","usage":{"input_tokens":30,"output_tokens":5,"total_tokens":35}}}`,
+	}
+	info := &relaycommon.RelayInfo{OriginModelName: "gpt-6.2-sol", ChannelMeta: &relaycommon.ChannelMeta{}}
+	upstream := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: " + strings.Join(events, "\ndata: ") + "\n")),
+	}
+	usage, apiErr := OaiResponsesStreamHandler(ctx, info, upstream)
+
+	require.Nil(t, apiErr)
+	assert.Equal(t, 35, usage.TotalTokens)
+	assert.Equal(t, "resp_vision", ctx.GetString(helper.ResponsesStreamIDContextKey))
+	body := recorder.Body.String()
+	assert.Contains(t, body, "event: response.created")
+	assert.Contains(t, body, "event: response.in_progress")
+	assert.Contains(t, body, `"sequence_number":1`)
+	assert.Contains(t, body, `"request_type":"vision"`)
+	assert.Contains(t, body, "Observed image colors")
+	assert.Contains(t, body, "event: response.completed")
+	assert.NotContains(t, body, "codex tool description")
+}
+
 func TestOaiResponsesStreamHandlerBoundsWhitespacePrelude(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldTimeout := constant.StreamingTimeout

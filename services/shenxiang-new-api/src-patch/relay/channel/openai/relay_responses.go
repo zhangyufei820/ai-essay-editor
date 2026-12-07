@@ -14,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 type responsesStreamFallbackPart struct {
@@ -44,6 +46,27 @@ const responsesStreamEmptyTerminalSuppressedContextKey = "responses_stream_empty
 // attempt must not commit a response ID or placeholder output to the client.
 const responsesStreamPreludeMaxBytes = 256 << 10
 const responsesStreamPreludeMaxEvents = 128
+
+// Codex sends a large tool catalog and image history. Some providers echo these
+// request fields in every lifecycle event. Keep the response ID and other event
+// metadata, and drop large echoes before charging them against the prelude limit.
+func compactResponsesLifecycleEcho(data string) string {
+	const maxEchoBytes = 32 << 10
+	if len(data) <= maxEchoBytes {
+		return data
+	}
+	switch gjson.Get(data, "type").String() {
+	case "response.created", "response.queued", "response.in_progress":
+		for _, field := range []string{"response.tools", "response.instructions", "response.input"} {
+			if len(gjson.Get(data, field).Raw) > maxEchoBytes {
+				if compacted, err := sjson.Delete(data, field); err == nil {
+					data = compacted
+				}
+			}
+		}
+	}
+	return data
+}
 
 func newResponsesStreamFallbackCollector() *responsesStreamFallbackCollector {
 	return &responsesStreamFallbackCollector{
@@ -358,6 +381,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
+		if bufferingPrelude {
+			data = compactResponsesLifecycleEcho(data)
+		}
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
