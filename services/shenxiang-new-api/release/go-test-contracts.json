@@ -88,6 +88,10 @@
     "run": ""
   },
   {
+    "package": "./relay",
+    "run": "^TestCodexClaudeMessagesForwardsImageAndCompletesStream$"
+  },
+  {
     "package": "./service/relayconvert/internal/oai_chat",
     "run": "^TestStreamResponseOpenAI2Claude(ClosesTextThinkingAndToolBlocks|NormalizesAbsoluteToolIndex)$"
   },
@@ -105,7 +109,7 @@
   },
   {
     "package": "./relay/channel/openai",
-    "run": "^(TestOaiResponsesStreamHandlerSuppressesEmptyTerminalUntilFallbackSucceeds|TestOaiResponsesStreamHandlerKeepsOneEffectiveTerminalWhenAliasesRepeat|TestOaiResponsesStreamHandlerReadsUsageFromResponseDone|TestOaiResponsesStreamHandlerCopiesCacheWriteTokens|TestOaiResponsesStreamHandlerCopiesUpstreamCostWithoutTokenUsage)$"
+    "run": "^(TestOaiResponsesStreamHandlerSuppressesEmptyTerminalUntilFallbackSucceeds|TestOaiResponsesStreamHandlerWithholdsUpstreamFailuresAndPreservesDeliveredUsage|TestOaiResponsesStreamHandlerKeepsOneEffectiveTerminalWhenAliasesRepeat|TestOaiResponsesStreamHandlerReadsUsageFromResponseDone|TestOaiResponsesStreamHandlerCopiesCacheWriteTokens|TestOaiResponsesStreamHandlerCopiesUpstreamCostWithoutTokenUsage)$"
   },
   {
     "package": "./model",

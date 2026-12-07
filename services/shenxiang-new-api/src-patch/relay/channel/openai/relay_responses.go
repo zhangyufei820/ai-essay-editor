@@ -332,6 +332,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	var usage = &dto.Usage{}
+	var streamErr *types.NewAPIError
 	fallbackCollector := newResponsesStreamFallbackCollector()
 	var pendingTerminal *responsesStreamPendingEvent
 	var prelude []responsesStreamPendingEvent
@@ -362,6 +363,17 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
 			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
 			sr.Error(err)
+			return
+		}
+		switch streamResponse.Type {
+		case "error", "response.error", "response.failed":
+			// Upstreams can include their own URLs, credentials, or request
+			// bodies in error frames. Leave the public terminal to the controller.
+			if pendingTerminal != nil || c.GetBool(helper.ResponsesStreamTerminalSentContextKey) {
+				return
+			}
+			streamErr = types.NewOpenAIError(fmt.Errorf("upstream Responses returned %s", streamResponse.Type), types.ErrorCodeBadResponse, http.StatusBadGateway)
+			sr.Stop(streamErr)
 			return
 		}
 		if isResponsesStreamCompletionEvent(streamResponse.Type) {
@@ -435,6 +447,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 	service.CopyResponseHeaderCostFields(usage, resp.Header)
 	if bufferingPrelude && pendingTerminal == nil {
+		if streamErr != nil {
+			return usage, streamErr
+		}
 		// EOF/timeouts after a whitespace heartbeat are not a successful answer.
 		// Return before token estimation so placeholder spaces cannot be billed.
 		if info.StreamStatus != nil {
@@ -465,6 +480,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	if c.GetBool(responsesStreamEmptyTerminalSuppressedContextKey) {
 		return usage, service.TextEmptyOutputRetryError()
 	}
+	if streamErr == nil && c.GetBool("response_stream_output_sent") &&
+		!c.GetBool(helper.ResponsesStreamTerminalSentContextKey) &&
+		pendingTerminal == nil && c.Request.Context().Err() == nil && info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone {
+		streamErr = types.NewOpenAIError(fmt.Errorf("upstream Responses closed before a terminal event"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+	}
 
-	return usage, nil
+	return usage, streamErr
 }

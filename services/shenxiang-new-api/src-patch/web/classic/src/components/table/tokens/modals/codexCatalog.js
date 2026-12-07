@@ -1,6 +1,7 @@
 // A custom provider needs a Codex-native catalog. Derive its entries from the
 // authenticated model list so account permissions also govern the picker.
 const CLAUDE_MODEL = /^claude-(opus|sonnet|haiku|fable)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/;
+const CLAUDE_VISION_MODELS = new Set(['claude-opus-5-5']);
 const PREFERRED_MODEL = 'gpt-6.1-sol';
 const STANDARD_EFFORTS = ['low', 'medium', 'high'];
 const ADAPTIVE_EFFORTS = [...STANDARD_EFFORTS, 'xhigh', 'max'];
@@ -53,7 +54,7 @@ export function buildCodexCatalog(rows) {
         supports_search_tool: false,
         truncation_policy: { mode: 'tokens', limit: 10000 },
         experimental_supported_tools: [],
-        input_modalities: claude ? ['text'] : ['text', 'image'],
+        input_modalities: !claude || CLAUDE_VISION_MODELS.has(id) ? ['text', 'image'] : ['text'],
         context_window: claude ? 128000 : 272000,
       };
     }),

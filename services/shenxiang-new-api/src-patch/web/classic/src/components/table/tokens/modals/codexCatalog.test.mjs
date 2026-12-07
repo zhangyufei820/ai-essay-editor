@@ -22,6 +22,19 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
   assert.throws(() => buildCodexConfig(buildCodexCatalog([])));
 });
 
+test('enables image attachments for Opus 5.5 and existing GPT vision models', () => {
+  const { models } = buildCodexCatalog([
+    { id: 'claude-opus-5-5' }, { id: 'claude-opus-9' },
+    { id: 'gpt-6.1-sol' }, { id: 'gpt-6.2-sol' },
+  ]);
+  assert.deepEqual(Object.fromEntries(models.map(({ slug, input_modalities }) => [slug, input_modalities])), {
+    'gpt-6.1-sol': ['text', 'image'],
+    'claude-opus-5-5': ['text', 'image'],
+    'claude-opus-9': ['text'],
+    'gpt-6.2-sol': ['text', 'image'],
+  });
+});
+
 test('offers five effort choices and defaults to medium on supported Claude models', () => {
   const ids = [
     'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5',

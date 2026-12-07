@@ -140,13 +140,18 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	}
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
+	usageDto, ok := usage.(*dto.Usage)
 	if newAPIError != nil {
+		// The Responses stream can report a failed terminal after it has
+		// already delivered output. Keep the usage for that delivered output.
+		if info.RelayMode == relayconstant.RelayModeResponses && info.IsStream && ok && usageDto != nil && service.HasTextOutputSent(c) {
+			_ = finalizeResponsesUsage(c, info, usageDto)
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
 	}
 
-	usageDto, ok := usage.(*dto.Usage)
 	if !ok || usageDto == nil {
 		common.SysError(fmt.Sprintf("ResponsesHelper: unexpected usage type %T for model %s, skip billing", usage, info.OriginModelName))
 		return nil

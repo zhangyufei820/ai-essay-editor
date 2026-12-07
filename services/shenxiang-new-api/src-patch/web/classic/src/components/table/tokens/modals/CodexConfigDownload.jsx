@@ -61,6 +61,9 @@ export default function CodexConfigDownload({ tokenId }) {
             <Typography.Text type='secondary'>
               将两个文件放入 Codex 配置目录（macOS 或 Linux 为 ~/.codex，Windows 为 %USERPROFILE%\.codex）。已有 config.toml 时，合并下载文件中的同名配置项。将 AIPHUI_API_KEY 环境变量设为这枚自动令牌，再重启 Codex。在模型菜单或 CLI 的 /model 中切换。
             </Typography.Text>
+            <Typography.Text type='secondary'>
+              已经导入过配置时，重新下载模型目录，替换 model_catalog_json 指向的文件，再重启 Codex。这样可以更新模型列表和图像输入支持。
+            </Typography.Text>
           </>
         ) : (
           <Button htmlType='button' loading={loading} onClick={loadCatalog}>读取模型并生成配置</Button>

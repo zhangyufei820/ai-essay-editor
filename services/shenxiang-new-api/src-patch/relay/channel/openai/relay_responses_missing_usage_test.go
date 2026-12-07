@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -625,6 +626,52 @@ func TestOaiResponsesStreamHandlerSuppressesEmptyTerminalUntilFallbackSucceeds(t
 	assert.False(t, context.GetBool(responsesStreamEmptyTerminalSuppressedContextKey))
 	assert.Contains(t, recorder.Body.String(), "fallback output")
 	assert.Equal(t, 1, strings.Count(recorder.Body.String(), "event: response.completed\n"))
+}
+
+func TestOaiResponsesStreamHandlerWithholdsUpstreamFailuresAndPreservesDeliveredUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const created = `data: {"type":"response.created","response":{"id":"resp_test"}}` + "\n"
+	const delta = `data: {"type":"response.output_text.delta","delta":"delivered answer"}` + "\n"
+	const failed = `data: {"type":"response.failed","response":{"error":{"message":"private upstream diagnostic"}}}` + "\n"
+	const errorEvent = `data: {"type":"error","message":"private upstream diagnostic"}` + "\n"
+	for _, tc := range []struct {
+		name      string
+		body      string
+		delivered bool
+	}{
+		{name: "before output", body: created + errorEvent},
+		{name: "after output", body: created + delta + failed, delivered: true},
+		{name: "premature EOF", body: created + delta, delivered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{OriginModelName: "gpt-4o", ChannelMeta: &relaycommon.ChannelMeta{}}
+			resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body))}
+
+			usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
+
+			require.NotNil(t, apiErr)
+			assert.Equal(t, types.ErrorCodeBadResponse, apiErr.GetErrorCode())
+			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+			assert.NotContains(t, apiErr.Error(), "private upstream diagnostic")
+			assert.NotContains(t, recorder.Body.String(), "private upstream diagnostic")
+			assert.False(t, c.GetBool(helper.ResponsesStreamTerminalSentContextKey))
+			assert.Equal(t, tc.delivered, c.GetBool("response_stream_output_sent"))
+			if tc.delivered {
+				assert.Contains(t, recorder.Body.String(), "delivered answer")
+				assert.Positive(t, usage.CompletionTokens)
+			} else {
+				assert.Empty(t, recorder.Body.String())
+				assert.Zero(t, usage.TotalTokens)
+			}
+		})
+	}
 }
 
 func TestOaiResponsesStreamHandlerKeepsOneEffectiveTerminalWhenAliasesRepeat(t *testing.T) {
