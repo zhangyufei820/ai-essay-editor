@@ -576,6 +576,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if apiErr := checkSubscriptionModelAllowed(); apiErr != nil {
 			return nil, apiErr
 		}
+		hasMonthlyCard, _ := getUserMonthlyCard()
 		subConsume := int64(preConsumedQuota)
 		quotaType := model.SubscriptionQuotaTypeDefault
 		targetPlanId := 0
@@ -593,12 +594,14 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				quotaType = model.SubscriptionQuotaTypeMonthlyCardText
 				targetPlanId = monthlyCardPlan.PlanId
 			}
+		} else if hasMonthlyCard && MonthlyCardClaudeSupportsModel(relayInfo.OriginModelName) {
+			// Claude uses the existing marketplace quota against a monthly card.
+			quotaType = model.SubscriptionQuotaTypeMonthlyCardText
 		}
 		if subConsume <= 0 {
 			subConsume = 1
 		}
 		skipTokenQuota := false
-		hasMonthlyCard, _ := getUserMonthlyCard()
 		if isMonthlyCardToken {
 			skipTokenQuota = true
 		} else if hasMonthlyCard && canUseSubscriptionFundingForModel(hasMonthlyCard, relayInfo.OriginModelName) {

@@ -154,9 +154,9 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if service.IsCodexAutoClaudeRequest(c, modelRequest.Model) {
+				if service.IsManagedClaudeRequest(c, modelRequest.Model) {
 					route, ok := model.CodexClaudeRouteForModel(modelRequest.Model)
-					if !ok || !service.CodexAutoClaudeAllowed(c, route) {
+					if !ok || !service.ManagedClaudeRouteAllowed(c, route) {
 						abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
 						return
 					}

@@ -147,3 +147,44 @@ func EnsureMonthlyCardTokenForUser(ctx context.Context, userID int) (*model.Toke
 	}
 	return &token, created, nil
 }
+
+// ReconcileMonthlyCardTokenModels updates issued keys for eligible accounts.
+// Users still request their first dedicated key through the existing API.
+func ReconcileMonthlyCardTokenModels(ctx context.Context) (int, error) {
+	expected := strings.Join(MonthlyCardAllowedModels(), ",")
+	var tokens []model.Token
+	db := model.DB.WithContext(ctx)
+	if err := db.Model(&model.Token{}).
+		Select("tokens.id, tokens.user_id").
+		Joins("JOIN users ON users.id = tokens.user_id AND users.deleted_at IS NULL AND users.status = ?", common.UserStatusEnabled).
+		Where("tokens.name = ? AND tokens.status = ?", MonthlyCardTokenName, common.TokenStatusEnabled).
+		Where("EXISTS (SELECT 1 FROM user_subscriptions WHERE user_id = tokens.user_id AND status = ? AND end_time > ?)", "active", common.GetTimestamp()).
+		Where("(tokens.model_limits IS NULL OR tokens.model_limits <> ? OR tokens.model_limits_enabled IS NULL OR tokens.model_limits_enabled = ?)", expected, false).
+		Find(&tokens).Error; err != nil {
+		return 0, err
+	}
+	var updated int
+	var updateErrors []error
+	for _, token := range tokens {
+		eligible, err := userHasMonthlyCard(ctx, db, token.UserId)
+		if err != nil {
+			updateErrors = append(updateErrors, err)
+			continue
+		}
+		if !eligible {
+			continue
+		}
+		result := db.Model(&model.Token{}).
+			Where("id = ? AND user_id = ? AND name = ? AND status = ?", token.Id, token.UserId, MonthlyCardTokenName, common.TokenStatusEnabled).
+			Updates(map[string]interface{}{"model_limits": expected, "model_limits_enabled": true})
+		if result.Error != nil {
+			updateErrors = append(updateErrors, result.Error)
+			continue
+		}
+		updated += int(result.RowsAffected)
+		if err := model.InvalidateUserTokensCache(token.UserId); err != nil {
+			updateErrors = append(updateErrors, err)
+		}
+	}
+	return updated, errors.Join(updateErrors...)
+}

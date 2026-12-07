@@ -119,6 +119,7 @@ const TopUp = () => {
     useState('subscription_first');
   const [activeSubscriptions, setActiveSubscriptions] = useState([]);
   const [allSubscriptions, setAllSubscriptions] = useState([]);
+  const [activeMonthlyCardModels, setActiveMonthlyCardModels] = useState([]);
   const [imageBenefit, setImageBenefit] = useState(null);
   const [imageBenefitLoading, setImageBenefitLoading] = useState(false);
 
@@ -591,6 +592,7 @@ const TopUp = () => {
         // Active subscriptions
         const activeSubs = res.data.data?.subscriptions || [];
         setActiveSubscriptions(activeSubs);
+        setActiveMonthlyCardModels(res.data.data?.monthly_card_models || []);
         // All subscriptions (including expired)
         const allSubs = res.data.data?.all_subscriptions || [];
         setAllSubscriptions(allSubs);
@@ -1064,6 +1066,7 @@ const TopUp = () => {
           billingPreference={billingPreference}
           onChangeBillingPreference={updateBillingPreference}
           activeSubscriptions={activeSubscriptions}
+          activeMonthlyCardModels={activeMonthlyCardModels}
           allSubscriptions={allSubscriptions}
           reloadSubscriptionSelf={getSubscriptionSelf}
           enableRedemption={topupInfo.enable_redemption !== false}

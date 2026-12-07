@@ -50,7 +50,7 @@ func TestMonthlyCardAndWalletBillingPreferenceSplitsFunding(t *testing.T) {
 			subscriptionID:       1_302,
 			userQuota:            500,
 			monthlyCard:          true,
-			modelName:            "claude-opus-4-6",
+			modelName:            "seedance-2.0-cl-mini",
 			subscriptionTotal:    1_000,
 			wantBillingSource:    BillingSourceWallet,
 			wantSubscriptionUsed: 0,
@@ -141,6 +141,72 @@ func TestMonthlyCardAndWalletBillingPreferenceSplitsFunding(t *testing.T) {
 			quota, err := model.GetUserQuota(testCase.userID, false)
 			require.NoError(t, err)
 			assert.Equal(t, testCase.wantUserQuota, quota)
+		})
+	}
+}
+
+func TestMonthlyCardClaudeSettlesMarketplaceQuotaOnTheMonthlyCard(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, testCase := range []struct {
+		name       string
+		preference string
+		group      string
+		tokenName  string
+		modelName  string
+	}{
+		{"codex_auto", "subscription_first", ClaudeKiroStablePricingGroupName, model.CodexAutoTokenName, "claude-opus-5-5"},
+		{"native_claude", "monthly_card_and_wallet", ClaudeExternalPricingGroupName, SystemClaudeTokenName, "claude-sonnet-4-6"},
+		{"monthly_card_key", "wallet_only", ClaudeKiroStablePricingGroupName, MonthlyCardTokenName, "claude-fable-5-1"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			truncate(t)
+			const userID = 11_205
+			const monthlyPlanID = 12_205
+			const ordinaryPlanID = 12_206
+			const monthlySubscriptionID = 13_205
+			const ordinarySubscriptionID = 13_206
+			seedUser(t, userID, 500)
+			now := time.Now()
+			plans := []model.SubscriptionPlan{
+				{Id: monthlyPlanID, Title: "¥300 月卡", Currency: "CNY", Enabled: true, TotalAmount: 1_000, MonthlyAmountTotal: 1_000},
+				{Id: ordinaryPlanID, Title: "普通订阅", Currency: "CNY", Enabled: true, TotalAmount: 1_000},
+			}
+			subscriptions := []model.UserSubscription{
+				{Id: monthlySubscriptionID, UserId: userID, PlanId: monthlyPlanID, AmountTotal: 1_000, MonthlyAmountTotal: 1_000,
+					Status: "active", StartTime: now.Unix(), EndTime: now.Add(30 * 24 * time.Hour).Unix()},
+				{Id: ordinarySubscriptionID, UserId: userID, PlanId: ordinaryPlanID, AmountTotal: 1_000,
+					Status: "active", StartTime: now.Unix(), EndTime: now.Add(24 * time.Hour).Unix()},
+			}
+			require.NoError(t, model.DB.Create(&plans).Error)
+			require.NoError(t, model.DB.Create(&subscriptions).Error)
+
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Set("token_name", testCase.tokenName)
+			info := &relaycommon.RelayInfo{
+				UserId: userID, RequestId: t.Name(), OriginModelName: testCase.modelName, UsingGroup: testCase.group,
+			}
+			info.UserSetting.BillingPreference = testCase.preference
+			session, apiErr := NewBillingSession(ctx, info, 100)
+			require.Nil(t, apiErr)
+			require.NotNil(t, session)
+			require.Equal(t, BillingSourceSubscription, info.BillingSource)
+			require.Equal(t, monthlySubscriptionID, info.SubscriptionId)
+			require.Equal(t, 100, session.GetPreConsumedQuota())
+
+			settledQuota := EffectiveMonthlyCardTextBillingQuota(info, 125)
+			require.Equal(t, 125, settledQuota)
+			require.NoError(t, session.Settle(settledQuota))
+			require.NoError(t, session.Settle(settledQuota))
+
+			var monthly, ordinary model.UserSubscription
+			require.NoError(t, model.DB.First(&monthly, monthlySubscriptionID).Error)
+			require.NoError(t, model.DB.First(&ordinary, ordinarySubscriptionID).Error)
+			require.Equal(t, int64(125), monthly.AmountUsed)
+			require.Equal(t, int64(125), monthly.MonthlyAmountUsed)
+			require.Zero(t, ordinary.AmountUsed)
+			walletQuota, err := model.GetUserQuota(userID, false)
+			require.NoError(t, err)
+			require.Equal(t, 500, walletQuota)
 		})
 	}
 }

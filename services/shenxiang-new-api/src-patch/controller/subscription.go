@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -15,7 +16,8 @@ import (
 // ---- Shared types ----
 
 type SubscriptionPlanDTO struct {
-	Plan model.SubscriptionPlan `json:"plan"`
+	Plan              model.SubscriptionPlan `json:"plan"`
+	MonthlyCardModels []string               `json:"monthly_card_models,omitempty"`
 }
 
 type BillingPreferenceRequest struct {
@@ -42,9 +44,12 @@ func GetSubscriptionPlans(c *gin.Context) {
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
 		p.NormalizeDefaults()
-		result = append(result, SubscriptionPlanDTO{
-			Plan: p,
-		})
+		item := SubscriptionPlanDTO{Plan: p}
+		if model.IsCurrentMonthlyCardTextDiscountPlanInfo(p.Id, p.Title) &&
+			strings.EqualFold(strings.TrimSpace(p.Currency), "CNY") {
+			item.MonthlyCardModels = service.MonthlyCardAllowedModels()
+		}
+		result = append(result, item)
 	}
 	common.ApiSuccess(c, result)
 }
@@ -66,10 +71,23 @@ func GetSubscriptionSelf(c *gin.Context) {
 		activeSubscriptions = []model.SubscriptionSummary{}
 	}
 
+	monthlyCardModels := []string{}
+	if len(activeSubscriptions) > 0 {
+		hasMonthlyCard, err := service.UserHasMonthlyCard(userId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if hasMonthlyCard {
+			monthlyCardModels = service.MonthlyCardAllowedModels()
+		}
+	}
+
 	common.ApiSuccess(c, gin.H{
-		"billing_preference": pref,
-		"subscriptions":      activeSubscriptions, // all active subscriptions
-		"all_subscriptions":  allSubscriptions,    // all subscriptions including expired
+		"billing_preference":  pref,
+		"subscriptions":       activeSubscriptions, // all active subscriptions
+		"all_subscriptions":   allSubscriptions,    // all subscriptions including expired
+		"monthly_card_models": monthlyCardModels,
 	})
 }
 

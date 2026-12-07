@@ -280,15 +280,19 @@ func GetUserGroupRatio(userGroup, group string) float64 {
 	return ratio_setting.GetGroupRatio(group)
 }
 
-func IsCodexAutoClaudeRequest(c *gin.Context, modelName string) bool {
-	return c.GetString("token_name") == model.CodexAutoTokenName && strings.HasPrefix(modelName, "claude-")
+func IsManagedClaudeRequest(c *gin.Context, modelName string) bool {
+	return UsesManagedClaudeRoutes(c) && strings.HasPrefix(modelName, "claude-")
 }
 
-// CodexAutoClaudeAllowed checks the authenticated token's explicit grant and
-// the same user-group and pricing settings TokenAuth requires for a Claude key.
-func CodexAutoClaudeAllowed(c *gin.Context, route model.CodexClaudeRoute) bool {
-	if c.GetString("token_name") != model.CodexAutoTokenName ||
-		!common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+func UsesManagedClaudeRoutes(c *gin.Context) bool {
+	name := c.GetString("token_name")
+	return name == model.CodexAutoTokenName || name == MonthlyCardTokenName
+}
+
+// ManagedClaudeRouteAllowed checks the token's explicit grant and the same
+// user-group and pricing settings TokenAuth requires for a Claude key.
+func ManagedClaudeRouteAllowed(c *gin.Context, route model.CodexClaudeRoute) bool {
+	if !UsesManagedClaudeRoutes(c) || !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		return false
 	}
 	raw, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)

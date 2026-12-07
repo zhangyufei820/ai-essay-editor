@@ -257,11 +257,15 @@ func TestCodexAutoSonnetDiscoveryRequiresPermissionAndVerifiedRoute(t *testing.T
 	}
 	require.Contains(t, visible(model.CodexAutoTokenName, true), sonnet)
 	require.NotContains(t, visible(model.CodexAutoTokenName, false), sonnet)
+	require.Contains(t, visible(service.MonthlyCardTokenName, true), sonnet)
+	require.NotContains(t, visible(service.MonthlyCardTokenName, false), sonnet)
 	require.NotContains(t, visible("星人 Codex 文本令牌", true), sonnet)
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT"}`))
 	require.NotContains(t, visible(model.CodexAutoTokenName, true), sonnet)
+	require.NotContains(t, visible(service.MonthlyCardTokenName, true), sonnet)
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"GPT","kiro-stable":"Claude"}`))
 	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 301).Update("tag", "unverified").Error)
 	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 301).Update("tag", "unverified").Error)
 	require.NotContains(t, visible(model.CodexAutoTokenName, true), sonnet)
+	require.NotContains(t, visible(service.MonthlyCardTokenName, true), sonnet)
 }

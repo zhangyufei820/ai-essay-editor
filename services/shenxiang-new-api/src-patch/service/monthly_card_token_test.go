@@ -104,6 +104,41 @@ func TestMonthlyCardTokenForUserNeverReusesAnotherUsersToken(t *testing.T) {
 	require.Equal(t, 503, second.UserId)
 }
 
+func TestMonthlyCardTokenModelsReconcileOnlyUpdatesEligibleIssuedKeys(t *testing.T) {
+	setupMonthlyCardTokenTestDB(t)
+	for userID := 511; userID <= 514; userID++ {
+		createMonthlyCardTokenTestUser(t, userID, userID+100, userID+200)
+	}
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ?", 512).
+		Update("end_time", time.Now().Add(-time.Hour).Unix()).Error)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", 513).
+		Update("status", common.UserStatusDisabled).Error)
+	for userID := 511; userID <= 513; userID++ {
+		token := BuildMonthlyCardToken(userID, fmt.Sprintf("legacy-monthly-test-key-%d", userID))
+		token.ModelLimits = "gpt-6.1-sol"
+		require.NoError(t, model.DB.Create(&token).Error)
+	}
+	disabled := BuildMonthlyCardToken(511, "disabled-monthly-test-key")
+	disabled.Status = common.TokenStatusDisabled
+	disabled.ModelLimits = "gpt-6.1-sol"
+	require.NoError(t, model.DB.Create(&disabled).Error)
+
+	updated, err := ReconcileMonthlyCardTokenModels(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, updated)
+	var tokens []model.Token
+	require.NoError(t, model.DB.Order("id").Find(&tokens).Error)
+	require.Len(t, tokens, 4)
+	require.Contains(t, tokens[0].GetModelLimits(), "claude-opus-5-5")
+	require.Equal(t, "legacy-monthly-test-key-511", tokens[0].Key)
+	for _, token := range tokens[1:] {
+		require.Equal(t, "gpt-6.1-sol", token.ModelLimits)
+	}
+	updated, err = ReconcileMonthlyCardTokenModels(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, updated)
+}
+
 func TestMonthlyCardTokenForUserRejectsAccountWithoutActiveCard(t *testing.T) {
 	setupMonthlyCardTokenTestDB(t)
 	require.NoError(t, model.DB.Create(&model.User{

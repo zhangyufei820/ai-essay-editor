@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -48,6 +49,8 @@ var monthlyCardAllowedModels = []string{
 	"gpt-5.5-openai-compact",
 	"codex-auto-review",
 }
+
+var monthlyCardClaudeModels = model.CodexClaudeModels()
 
 var monthlyCardTextDiscountModels = []string{
 	// Astra is subscription-eligible but always billed at its marketplace price.
@@ -124,13 +127,8 @@ func userHasMonthlyCard(ctx context.Context, db *gorm.DB, userId int) (bool, err
 func MonthlyCardAllowedModels() []string {
 	// Keep historical billing classification below, but never grant retired
 	// products when creating or repairing a monthly-card token.
-	models := make([]string, 0, len(monthlyCardAllowedModels))
-	for _, modelName := range monthlyCardAllowedModels {
-		if !IsRetiredTextModelName(modelName) {
-			models = append(models, modelName)
-		}
-	}
-	return models
+	models := slices.Concat(monthlyCardAllowedModels, monthlyCardClaudeModels)
+	return slices.DeleteFunc(models, IsRetiredTextModelName)
 }
 
 func normalizeMonthlyCardModelName(modelName string) string {
@@ -155,7 +153,11 @@ func MonthlyCardChannelSupportsModel(modelName string) bool {
 			return true
 		}
 	}
-	return false
+	return MonthlyCardClaudeSupportsModel(name)
+}
+
+func MonthlyCardClaudeSupportsModel(modelName string) bool {
+	return slices.Contains(monthlyCardClaudeModels, normalizeMonthlyCardModelName(modelName))
 }
 
 func MonthlyCardTextSupportsModel(modelName string) bool {

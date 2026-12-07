@@ -88,8 +88,8 @@ monthly_quota = floor(月卡人民币价格 / USDExchangeRate * QuotaPerUnit)
 
 ### 月卡模型范围
 
-- 现有月卡仅支持 `monthlyCardAllowedModels` 白名单中的 OpenAI/Codex 系列模型及 OpenAI 图像福利模型。
-- Claude 不属于现有月卡权益，必须使用余额或后续单独发布的 Claude 月卡；不得以用户设置、Key 名称或历史兼容逻辑绕过该限制。
+- 月卡支持 `MonthlyCardAllowedModels()` 中的 OpenAI/Codex、公开 Claude 和 OpenAI 图像福利模型。订阅套餐页使用同一清单展示月卡支持的模型。
+- Claude 使用月卡时按模型公开人民币价格扣减月卡额度。Claude 可用性由对应的公开模型与启用线路决定。
 - 成功月卡消费日志必须记录 `billing_source=subscription` 与实际 `subscription_id`，便于逐请求审计。
 
 ## 修改与审计要求

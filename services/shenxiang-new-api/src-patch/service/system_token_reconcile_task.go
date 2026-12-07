@@ -54,6 +54,13 @@ func runSystemTokenReconcileOnce() {
 		logger.LogInfo(ctx, fmt.Sprintf("admin system token reconcile completed: user_id=%d created=%d updated=%d skipped=%d", AdminSystemTokenUserID, adminResult.Created, adminResult.Updated, adminResult.Skipped))
 	}
 
+	monthlyUpdated, monthlyErr := ReconcileMonthlyCardTokenModels(ctx)
+	if monthlyErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("monthly card token models reconcile failed: updated=%d error=%v", monthlyUpdated, monthlyErr))
+	} else if monthlyUpdated > 0 {
+		logger.LogInfo(ctx, fmt.Sprintf("monthly card token models reconcile completed: updated=%d", monthlyUpdated))
+	}
+
 	userResult, userErr := ReconcileUserSystemTokensForEnabledUsers(ctx)
 	if userErr != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("user system token reconcile failed: scanned=%d created=%d updated=%d failed=%d error=%v", userResult.UsersScanned, userResult.Created, userResult.Updated, userResult.Failed, userErr))

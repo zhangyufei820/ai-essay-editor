@@ -1289,7 +1289,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		// have their own paths.
 		if retryParam.GetRetry() > 0 && retryParam.RequestPath == "/v1/responses" &&
 			c.Request.Context().Err() == nil && info.LastError.IsUpstreamRelayError() &&
-			service.IsCodexAutoClaudeRequest(c, info.OriginModelName) {
+			service.IsManagedClaudeRequest(c, info.OriginModelName) {
 			return nil, info.LastError
 		}
 		if service.HasExplicitTokenGroupChain(c) {

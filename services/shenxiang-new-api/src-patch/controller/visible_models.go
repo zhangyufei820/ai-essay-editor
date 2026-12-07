@@ -179,9 +179,9 @@ func visibleModelsForToken(c *gin.Context) (visibleModelSet, error) {
 	rawOwnerByModel := getPreferredModelOwners(modelNames, ownerGroups)
 	routableModelNames := make([]string, 0, len(modelNames))
 	for _, modelName := range modelNames {
-		// The auto token uses its dedicated Claude route even if a GPT group
+		// The managed tokens use the registered Claude route even if a GPT group
 		// later happens to advertise the same name.
-		if service.IsCodexAutoClaudeRequest(c, modelName) {
+		if service.IsManagedClaudeRequest(c, modelName) {
 			continue
 		}
 		if _, routable := rawOwnerByModel[modelName]; routable {
@@ -189,10 +189,10 @@ func visibleModelsForToken(c *gin.Context) (visibleModelSet, error) {
 		}
 	}
 
-	if c.GetString("token_name") == model.CodexAutoTokenName {
+	if service.UsesManagedClaudeRoutes(c) {
 		for _, modelName := range model.CodexClaudeModels() {
 			route, _ := model.CodexClaudeRouteForModel(modelName)
-			if !service.CodexAutoClaudeAllowed(c, route) {
+			if !service.ManagedClaudeRouteAllowed(c, route) {
 				continue
 			}
 			channel, err := model.SelectLiveChannelForGroupModel(route.Group, route.Model, "/v1/responses", nil, 0)

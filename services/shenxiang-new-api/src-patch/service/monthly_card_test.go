@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/QuantumNous/new-api/model"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,7 +22,6 @@ func TestMonthlyCardAllowedModelsMatchSubscriptionWhitelist(t *testing.T) {
 	require.NotContains(t, allowed, removedModel)
 	require.NotContains(t, allowed, "gpt-image-2")
 	require.NotContains(t, allowed, "gpt-image-2-4K")
-	require.NotContains(t, allowed, "claude-opus-4-6")
 	require.NotContains(t, allowed, "seedance-2.0-cl-mini")
 	require.NotContains(t, allowed, "gpt-5.3-codex-spark")
 	require.NotContains(t, allowed, "gpt-5.3-spark")
@@ -41,10 +41,21 @@ func TestMonthlyCardChannelSupportsModelNormalizesCaseAndSpace(t *testing.T) {
 	require.False(t, MonthlyCardChannelSupportsModel(" gpt-image-2-4k "))
 }
 
-func TestMonthlyCardChannelRejectsClaudeModels(t *testing.T) {
-	require.False(t, MonthlyCardChannelSupportsModel("claude-opus-4-6"))
-	require.False(t, canUseSubscriptionFundingForModel(true, "claude-opus-4-6"))
-	require.False(t, canUseSubscriptionFundingForModel(true, "claude-sonnet-5"))
+func TestMonthlyCardChannelSupportsPublicClaudeModelsAtMarketplacePrice(t *testing.T) {
+	claudeModels := model.CodexClaudeModels()
+	require.Contains(t, claudeModels, "claude-opus-5-5")
+	require.Contains(t, claudeModels, "claude-fable-5-1")
+	require.Subset(t, MonthlyCardAllowedModels(), claudeModels)
+	for _, modelName := range claudeModels {
+		require.True(t, MonthlyCardClaudeSupportsModel(modelName), modelName)
+		require.True(t, canUseSubscriptionFundingForModel(true, modelName), modelName)
+		require.False(t, MonthlyCardTextSupportsModel(modelName), modelName)
+	}
+	require.True(t, MonthlyCardClaudeSupportsModel(" CLAUDE-OPUS-5-5 "))
+	require.False(t, MonthlyCardClaudeSupportsModel("claude-opus-4-5"))
+	require.False(t, MonthlyCardClaudeSupportsModel("claude-sonnet-4-5"))
+	require.False(t, MonthlyCardClaudeSupportsModel("claude-fable-5-2"))
+	require.False(t, canUseSubscriptionFundingForModel(true, "claude-unpublished-model"))
 }
 
 func TestSubscriptionFundingModelGuardOnlyAppliesToMonthlyCardUsers(t *testing.T) {
@@ -56,7 +67,7 @@ func TestSubscriptionFundingModelGuardOnlyAppliesToMonthlyCardUsers(t *testing.T
 	require.True(t, canUseSubscriptionFundingForModel(true, "gpt-5.6-terra"))
 	require.True(t, canUseSubscriptionFundingForModel(true, "gpt-5.6-sol"))
 	require.True(t, canUseSubscriptionFundingForModel(true, "image 2电商商品图快速通道(1.5K)"))
-	require.False(t, canUseSubscriptionFundingForModel(true, "claude-opus-4-6"))
+	require.True(t, canUseSubscriptionFundingForModel(true, "claude-opus-4-6"))
 	require.False(t, canUseSubscriptionFundingForModel(true, "seedance-2.0-cl-mini"))
 }
 
@@ -64,8 +75,8 @@ func TestMonthlyCardAllowedModelsReturnsCopy(t *testing.T) {
 	models := MonthlyCardAllowedModels()
 	require.NotEmpty(t, models)
 
-	models[0] = "claude-opus-4-6"
+	models[0] = "claude-unpublished-model"
 
-	require.False(t, MonthlyCardChannelSupportsModel("claude-opus-4-6"))
-	require.NotEqual(t, "claude-opus-4-6", MonthlyCardAllowedModels()[0])
+	require.False(t, MonthlyCardChannelSupportsModel("claude-unpublished-model"))
+	require.NotContains(t, MonthlyCardAllowedModels(), "claude-unpublished-model")
 }

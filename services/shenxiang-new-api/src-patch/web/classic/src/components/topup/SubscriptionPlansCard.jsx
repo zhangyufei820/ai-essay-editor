@@ -242,6 +242,7 @@ const SubscriptionPlansCard = ({
   billingPreference,
   onChangeBillingPreference,
   activeSubscriptions = [],
+  activeMonthlyCardModels = [],
   allSubscriptions = [],
   reloadSubscriptionSelf,
   withCard = true,
@@ -385,11 +386,12 @@ const SubscriptionPlansCard = ({
   // 当前订阅信息 - 支持多个订阅
   const hasActiveSubscription = activeSubscriptions.length > 0;
   const hasAnySubscription = allSubscriptions.length > 0;
-  const hasActiveMonthlyCard = activeSubscriptions.some((subscriptionItem) =>
-    isMonthlyCardPlan(
-      planMap.get(subscriptionItem?.subscription?.plan_id),
-    ),
-  );
+  const monthlyCardModels =
+    activeMonthlyCardModels.length > 0
+      ? activeMonthlyCardModels
+      : displayPlans.find((item) => item?.monthly_card_models?.length)
+          ?.monthly_card_models || [];
+  const hasActiveMonthlyCard = activeMonthlyCardModels.length > 0;
   const disableSubscriptionPreference = !hasActiveSubscription;
   const isSubscriptionPreference =
     billingPreference === 'subscription_first' ||
@@ -702,14 +704,24 @@ const SubscriptionPlansCard = ({
             )}
           </Card>
 
+          {monthlyCardModels.length > 0 && (
+            <details className='px-1 text-sm'>
+              <summary className='w-fit cursor-pointer select-none text-[var(--semi-color-text-1)]'>
+                {t('月卡支持的模型')}
+              </summary>
+              <ul className='mt-2 flex list-none flex-wrap gap-1.5 pl-0'>
+                {monthlyCardModels.map((model) => (
+                  <li key={model}>
+                    <Tag size='small'>{model}</Tag>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+
           {/* 可购买套餐 - 标准定价卡片 */}
           {displayPlans.length > 0 ? (
             <>
-              <div className='px-1'>
-                <Text type='tertiary' size='small'>
-                  {t('月卡优先给文本模型按量等值额度，额度仅用于模型调用，不等同于现金余额。')}
-                </Text>
-              </div>
               <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-5 w-full px-1'>
                 {displayPlans.map((p) => {
                   const plan = p?.plan;
