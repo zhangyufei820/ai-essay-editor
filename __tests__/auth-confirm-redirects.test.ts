@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server"
+import { handleReferralSignup } from "@/lib/credits"
 
 const exchangeCodeForSessionMock = jest.fn()
 const verifyOtpMock = jest.fn()
@@ -25,7 +26,7 @@ describe("email confirmation redirects", () => {
     jest.clearAllMocks()
     process.env.NEXT_PUBLIC_APP_URL = "https://www.shenxiang.school"
     exchangeCodeForSessionMock.mockResolvedValue({ error: null })
-    verifyOtpMock.mockResolvedValue({ error: null })
+    verifyOtpMock.mockResolvedValue({ data: { user: null }, error: null })
     getUserMock.mockResolvedValue({ data: { user: null } })
   })
 
@@ -66,5 +67,55 @@ describe("email confirmation redirects", () => {
     expect(response.headers.get("location")).toBe(
       "https://www.shenxiang.school/auth/error?error=missing_code",
     )
+  })
+
+  it.each(["", "pkce_"])("settles a confirmation from a new browser with token prefix %s", async (prefix) => {
+    const { POST } = await import("@/app/auth/confirm/route")
+    const tokenHash = prefix + "a".repeat(56)
+    verifyOtpMock.mockResolvedValueOnce({
+      data: { user: { id: "invitee", email_confirmed_at: "2026-12-07T10:00:00Z", user_metadata: { referral_code: " INVITE " } } },
+      error: null,
+    }).mockResolvedValueOnce({ data: { user: null }, error: { code: "otp_expired" } })
+
+    const makeRequest = () => new NextRequest("https://www.shenxiang.school/auth/confirm", {
+      method: "POST",
+      headers: { Origin: "https://www.shenxiang.school" },
+      body: new URLSearchParams({ token_hash: tokenHash }),
+    })
+    const confirmed = await POST(makeRequest())
+    const repeated = await POST(makeRequest())
+
+    expect(verifyOtpMock).toHaveBeenCalledWith({ type: "signup", token_hash: tokenHash })
+    expect(confirmed.status).toBe(303)
+    expect(confirmed.headers.get("location")).toBe("https://www.shenxiang.school/chat?welcome=true")
+    expect(confirmed.headers.get("cache-control")).toBe("no-store")
+    expect(repeated.headers.get("location")).toBe("https://www.shenxiang.school/auth/error?error=verification_failed")
+    expect(handleReferralSignup).toHaveBeenCalledTimes(1)
+    expect(handleReferralSignup).toHaveBeenCalledWith("invitee", "INVITE")
+  })
+
+  it("does not verify a missing or malformed confirmation token", async () => {
+    const { POST } = await import("@/app/auth/confirm/route")
+    const response = await POST(new NextRequest("https://www.shenxiang.school/auth/confirm", {
+      method: "POST",
+      body: new URLSearchParams({ token_hash: "invalid" }),
+    }))
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get("location")).toContain("error=verification_failed")
+    expect(verifyOtpMock).not.toHaveBeenCalled()
+  })
+
+  it("shows a retry message when the auth service is unavailable", async () => {
+    const { POST } = await import("@/app/auth/confirm/route")
+    verifyOtpMock.mockResolvedValueOnce({ data: { user: null }, error: { status: 503 } })
+
+    const response = await POST(new NextRequest("https://www.shenxiang.school/auth/confirm", {
+      method: "POST",
+      body: new URLSearchParams({ token_hash: "a".repeat(56) }),
+    }))
+
+    expect(response.headers.get("location")).toBe("https://www.shenxiang.school/auth/error?error=confirmation_unavailable")
+    expect(handleReferralSignup).not.toHaveBeenCalled()
   })
 })
