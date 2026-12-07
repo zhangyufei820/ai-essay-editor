@@ -10,12 +10,11 @@ export async function GET(request: Request) {
   const code = searchParams.get("code")
   const next = safeInternalRedirectPath(searchParams.get("next"), "/chat")
   const error = searchParams.get("error")
-  const error_description = searchParams.get("error_description")
 
   // If Supabase returned an error
   if (error) {
     return NextResponse.redirect(
-      `${publicAppUrl}/auth/error?error=${encodeURIComponent(error)}&description=${encodeURIComponent(error_description || "")}`,
+      `${publicAppUrl}/auth/error?error=verification_failed`,
     )
   }
 
@@ -46,7 +45,7 @@ export async function GET(request: Request) {
 
     // Code exchange failed
     return NextResponse.redirect(
-      `${publicAppUrl}/auth/error?error=auth_callback_error&description=${encodeURIComponent(exchangeError.message)}`,
+      `${publicAppUrl}/auth/error?error=auth_callback_error`,
     )
   }
 

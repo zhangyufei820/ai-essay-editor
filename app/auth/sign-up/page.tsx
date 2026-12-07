@@ -14,17 +14,37 @@ import {
 } from "@/components/ui/v2"
 import type React from "react"
 
+import { isAuthError } from "@supabase/supabase-js"
+import { safeInternalRedirectPath } from "@/lib/security/redirect"
 import { createClient } from "@/lib/supabase/client"
 import { getPublicAppUrl } from "@/lib/public-app-url"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
-import { useState } from "react"
-import { IconInkDot, IconInvite, IconSealCheck } from "@/components/icons/v2"
+import { useSearchParams } from "next/navigation"
+import { useEffect, useRef, useState } from "react"
+import { IconInvite, IconSealCheck } from "@/components/icons/v2"
+
+const RESEND_COOLDOWN_MS = 60_000
+
+function getMailError(error: unknown, action: "signup" | "resend") {
+  if (isAuthError(error)) {
+    if (error.code === "over_email_send_rate_limit" || /email rate limit exceeded/i.test(error.message)) {
+      return /(?:once every|after) \d+ seconds?/i.test(error.message)
+        ? "确认邮件发送太频繁，请稍等后再试。"
+        : "确认邮件发送量已达上限，请稍后再试。"
+    }
+    if (error.status === 429) return "操作太频繁，请稍等后再试。"
+    if (error.code === "email_address_invalid") return "请检查邮箱地址是否正确。"
+    if (error.code === "weak_password") return "密码强度不足，请换一个更安全的密码。"
+  }
+
+  return action === "signup" ? "暂时无法提交注册，请稍后再试。" : "暂时无法重发确认邮件，请稍后再试。"
+}
 
 export default function SignUpPage() {
   const searchParams = useSearchParams()
-  const referralCode = searchParams.get("ref")
-  const redirect = searchParams.get("redirect") || "/chat?welcome=true"
+  const referralCode = searchParams.get("ref")?.trim()
+  const redirect = safeInternalRedirectPath(searchParams.get("redirect"), "/chat?welcome=true")
+  const emailRedirectTo = `${getPublicAppUrl()}/auth/callback?next=${encodeURIComponent(redirect)}`
 
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -32,69 +52,129 @@ export default function SignUpPage() {
   const [displayName, setDisplayName] = useState("")
   const [phone, setPhone] = useState("")
   const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
+  const [sending, setSending] = useState<"signup" | "resend" | null>(null)
   const [emailSent, setEmailSent] = useState(false)
-  const router = useRouter()
+  const [resendAfter, setResendAfter] = useState<Record<string, number>>({})
+  const [now, setNow] = useState(0)
+  const isSending = useRef(false)
+  const normalizedEmail = email.trim().toLowerCase()
+  const resendSeconds = Math.max(0, Math.ceil(((resendAfter[normalizedEmail] || 0) - now) / 1000))
+  const isCoolingDown = resendSeconds > 0
+
+  useEffect(() => {
+    if (!isCoolingDown) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [isCoolingDown])
+
+  function startResendCooldown() {
+    const startedAt = Date.now()
+    setNow(startedAt)
+    setResendAfter((previous) => ({ ...previous, [normalizedEmail]: startedAt + RESEND_COOLDOWN_MS }))
+  }
+
+  function showConfirmation() {
+    setEmail(normalizedEmail)
+    setPassword("")
+    setRepeatPassword("")
+    setEmailSent(true)
+  }
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault()
-    const supabase = createClient()
-    setIsLoading(true)
+    if (isSending.current || (resendAfter[normalizedEmail] || 0) > Date.now()) return
     setError(null)
-
-    if (!supabase) {
-      setError("认证服务未配置，请联系管理员")
-      setIsLoading(false)
-      return
-    }
 
     if (password !== repeatPassword) {
       setError("两次输入的密码不一致")
-      setIsLoading(false)
       return
     }
 
     if (password.length < 6) {
       setError("密码长度至少为6位")
-      setIsLoading(false)
       return
     }
 
+    isSending.current = true
+    setSending("signup")
     try {
+      const supabase = createClient()
+      if (!supabase) throw new Error("Auth unavailable")
+
       const metadata: Record<string, string> = {
-        display_name: displayName,
+        display_name: displayName.trim(),
       }
 
-      if (phone) {
-        metadata.phone = phone
+      if (phone.trim()) {
+        metadata.phone = phone.trim()
       }
 
       if (referralCode) {
         metadata.referral_code = referralCode
       }
 
-      const baseUrl = getPublicAppUrl()
-      const fullRedirectUrl = `${baseUrl}/auth/callback?next=${encodeURIComponent(redirect)}`
-
-      const { data, error } = await supabase.auth.signUp({
-        email,
+      const { error } = await supabase.auth.signUp({
+        email: normalizedEmail,
         password,
         options: {
-          emailRedirectTo: fullRedirectUrl,
+          emailRedirectTo,
           data: metadata,
         },
       })
 
       if (error) throw error
 
-      console.log("[v0] Sign up submitted, waiting for email confirmation")
-      setEmailSent(true)
+      startResendCooldown()
+      showConfirmation()
     } catch (error: unknown) {
-      setError(error instanceof Error ? error.message : "注册失败，请重试")
+      if (isAuthError(error) && error.status === 429) startResendCooldown()
+      setError(getMailError(error, "signup"))
     } finally {
-      setIsLoading(false)
+      isSending.current = false
+      setSending(null)
     }
   }
+
+  const handleResend = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (isSending.current || (resendAfter[normalizedEmail] || 0) > Date.now()) return
+    if (!emailSent) {
+      const emailInput = event.currentTarget.form?.querySelector<HTMLInputElement>('input[type="email"]')
+      if (!emailInput?.validity.valid) {
+        setError("请输入有效的邮箱地址。")
+        emailInput?.focus()
+        return
+      }
+    }
+
+    isSending.current = true
+    setSending("resend")
+    setError(null)
+    try {
+      const supabase = createClient()
+      if (!supabase) throw new Error("Auth unavailable")
+
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: normalizedEmail,
+        options: { emailRedirectTo },
+      })
+      if (error) throw error
+
+      showConfirmation()
+    } catch (error: unknown) {
+      setError(getMailError(error, "resend"))
+    } finally {
+      startResendCooldown()
+      isSending.current = false
+      setSending(null)
+    }
+  }
+
+  const resendButton = (
+    <Button type="button" variant="outline" className="w-full" disabled={Boolean(sending) || isCoolingDown} onClick={handleResend}>
+      {sending === "resend" ? "发送中…" : isCoolingDown ? `${resendSeconds} 秒后可重发` : "重发确认邮件"}
+    </Button>
+  )
 
   if (emailSent) {
     return (
@@ -104,43 +184,29 @@ export default function SignUpPage() {
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--ink-100)]">
               <IconSealCheck className="h-10 w-10 text-[var(--ink-600)]" />
             </div>
-            <CardTitle className="text-2xl">注册申请已提交</CardTitle>
+            <CardTitle className="text-2xl">确认您的邮箱</CardTitle>
             <CardDescription className="text-base">
-              我们已向 <strong className="text-[var(--ink-900)]">{email}</strong> 发送了确认邮件
+              如果注册申请已提交且尚未确认，请查看 <strong className="text-[var(--ink-900)]">{email}</strong> 是否收到确认邮件。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Alert>
               <IconInvite className="h-4 w-4" />
               <AlertDescription className="space-y-2">
-                <p className="font-semibold">请按以下步骤完成注册：</p>
-                <ol className="list-decimal list-inside space-y-1 ml-2 text-sm">
-                  <li>打开您的邮箱（请检查收件箱和垃圾邮件箱）</li>
-                  <li>查找来自 Supabase 的确认邮件</li>
-                  <li>
-                    点击邮件中的 <strong>&quot;Confirm your mail&quot;</strong> 链接
-                  </li>
-                  <li>完成邮箱验证后即可登录使用</li>
-                </ol>
+                <p>打开邮箱，点击最新邮件中的确认链接，按页面提示完成注册。收不到时请检查垃圾邮件，链接过期后可以重发。</p>
               </AlertDescription>
             </Alert>
 
-            <div className="rounded-[var(--radius-soft)] bg-blue-50 border border-blue-200 p-4 space-y-2">
-              <div className="flex items-start gap-2">
-                <IconInkDot className="h-4 w-4 text-blue-600 mt-0.5" />
-                <div>
-                  <p className="text-sm font-medium text-blue-900">温馨提示</p>
-                  <ul className="text-sm text-blue-700 space-y-1 mt-1">
-                    <li>邮件可能需要1-2分钟送达</li>
-                    <li>链接有效期为24小时</li>
-                    <li>确认邮箱后将自动获得1000积分</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
+            {error && <p role="alert" className="text-sm text-[var(--seal-500)]">{error}</p>}
+            {resendButton}
             <Button asChild className="w-full" size="lg">
-              <Link href="/auth/email-login">返回登录页</Link>
+              <Link href="/auth/email-login">前往邮箱登录</Link>
+            </Button>
+            <Button type="button" variant="ghost" className="w-full" disabled={Boolean(sending)} onClick={() => {
+              setError(null)
+              setEmailSent(false)
+            }}>
+              更换邮箱
             </Button>
           </CardContent>
         </Card>
@@ -177,10 +243,15 @@ export default function SignUpPage() {
                   <Input
                     id="email"
                     type="email"
+                    autoComplete="email"
                     placeholder="your@email.com"
                     required
+                    readOnly={Boolean(sending)}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      setNow(Date.now())
+                    }}
                   />
                 </div>
                 <div className="grid gap-2">
@@ -198,6 +269,7 @@ export default function SignUpPage() {
                   <Input
                     id="password"
                     type="password"
+                    autoComplete="new-password"
                     placeholder="至少6位字符"
                     required
                     value={password}
@@ -209,6 +281,7 @@ export default function SignUpPage() {
                   <Input
                     id="repeat-password"
                     type="password"
+                    autoComplete="new-password"
                     placeholder="再次输入密码"
                     required
                     value={repeatPassword}
@@ -221,10 +294,12 @@ export default function SignUpPage() {
                   <p className="text-[var(--ink-700)] mt-1">可用于AI对话、作文批改等功能</p>
                 </div>
 
-                {error && <p className="text-sm text-[var(--seal-500)]">{error}</p>}
-                <Button type="submit" className="w-full" disabled={isLoading}>
-                  {isLoading ? "注册中..." : "立即注册"}
+                {error && <p role="alert" className="text-sm text-[var(--seal-500)]">{error}</p>}
+                <Button type="submit" className="w-full" disabled={Boolean(sending) || isCoolingDown}>
+                  {sending === "signup" ? "注册中…" : "立即注册"}
                 </Button>
+                <p className="text-sm text-[var(--ink-600)]">已提交注册，未收到确认邮件？</p>
+                {resendButton}
 
                 <p className="text-xs text-[var(--ink-500)] text-center">注册即表示您同意我们的服务条款和隐私政策</p>
               </div>
