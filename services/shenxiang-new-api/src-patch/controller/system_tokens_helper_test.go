@@ -23,7 +23,7 @@ func setupSystemTokenControllerTestDB(t *testing.T) {
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}, &model.Ability{}, &model.Channel{}))
 	model.DB, model.LOG_DB = db, db
 	common.RedisEnabled = false
 	t.Cleanup(func() {
