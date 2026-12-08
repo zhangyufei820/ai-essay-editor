@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireUser } from "@/lib/auth/verified-user"
 import { createRequestId } from "@/lib/ai-task-trace"
-import { createBillingLog, chargeCreditsSafely } from "@/lib/billing"
+import { createBillingLog } from "@/lib/billing"
 import { calculateWorksheetDiagnosisCredits } from "@/lib/billing-config"
 import { addCredits, type BillingAuditMetadata } from "@/lib/credits"
 import { getDifyCredentialForModel } from "@/lib/dify-credentials"
 import { runDifyWorkflow } from "@/lib/dify-workflow-client"
 import { sanitizePublicAiErrorCode } from "@/lib/chat-error-sanitizer"
 import { getClientIP, checkIpRateLimit, createRateLimitResponse } from "@/lib/rate-limit"
+import { spendRealCreditsDetailed } from "@/lib/real-credit-spending"
 import { getUserEntitlementSummary } from "@/lib/user-entitlements"
 import { signWorksheetPosterToken } from "@/lib/worksheet-poster-token"
 import {
@@ -76,35 +77,37 @@ async function refundWorksheetDiagnosisCredits(input: {
   reason: string
   metadata?: BillingAuditMetadata
 }) {
-  if (input.amount <= 0) return false
-
-  return addCredits(
-    input.userId,
-    input.amount,
-    "refund",
-    `错题诊断失败自动退回积分：${input.amount}`,
-    `refund:${input.requestId}`,
-    createBillingLog({
-      ...(input.metadata || {}),
-      actionType: "worksheet_diagnosis_refund",
-      feature: "worksheet-diagnosis",
-      usageSource: "fixed",
-      estimated: true,
-      chargedCredits: input.amount,
-      requestId: input.requestId,
-      rawProviderMetadata: {
-        ...(input.metadata?.rawProviderMetadata || {}),
-        refundReason: input.reason,
-      },
-    }),
-  )
+  try {
+    const refunded = await addCredits(
+      input.userId,
+      input.amount,
+      "refund",
+      `错题诊断失败自动退回积分：${input.amount}`,
+      `refund:${input.requestId}`,
+      createBillingLog({
+        ...input.metadata,
+        actionType: "worksheet_diagnosis_refund",
+        feature: "worksheet-diagnosis",
+        usageSource: "fixed",
+        estimated: true,
+        chargedCredits: input.amount,
+        requestId: input.requestId,
+        rawProviderMetadata: {
+          ...input.metadata?.rawProviderMetadata,
+          refundReason: input.reason,
+        },
+      }),
+    )
+    if (refunded) return true
+  } catch {
+    // Keep the workflow error response available if the refund service throws.
+  }
+  console.error("[WorksheetDiagnosis] refund did not complete", { requestId: input.requestId })
+  return false
 }
 
 export async function POST(request: NextRequest) {
   const requestId = request.headers.get("X-Request-Id") || createRequestId("worksheet")
-  let chargedCredits = 0
-  let billingMetadata: BillingAuditMetadata | undefined
-  let userIdForRefund = ""
   const startedAt = Date.now()
 
   const ip = getClientIP(request)
@@ -113,13 +116,7 @@ export async function POST(request: NextRequest) {
 
   const auth = await requireUser(request)
   if (auth.response) return auth.response
-  userIdForRefund = auth.user!.id
-  const entitlement = await getUserEntitlementSummary(auth.user!.id, {
-    email: auth.user!.email || null,
-    phone: auth.user!.phone || null,
-    metadata: auth.user!.metadata || null,
-  })
-  const realCreditUserId = entitlement?.entitlementUserId || auth.user!.id
+  const user = auth.user!
 
   try {
     const json = await request.json()
@@ -147,9 +144,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    chargedCredits = calculateWorksheetDiagnosisCredits(parsed.data.images.length)
-    billingMetadata = createBillingLog({
-      userId: auth.user!.id,
+    const chargedCredits = calculateWorksheetDiagnosisCredits(parsed.data.images.length)
+    const description = `错题诊断：${parsed.data.images.length} 张试卷图片`
+    const billingMetadata = createBillingLog({
+      userId: user.id,
       actionType: "worksheet_diagnosis",
       feature: "worksheet-diagnosis",
       modelId: "worksheet-diagnosis",
@@ -157,7 +155,7 @@ export async function POST(request: NextRequest) {
       estimated: true,
       chargedCredits,
       requestId,
-      description: `错题诊断：${parsed.data.images.length} 张试卷图片`,
+      description,
       rawProviderMetadata: {
         imageCount: parsed.data.images.length,
         reportStyle: parsed.data.reportStyle,
@@ -166,17 +164,31 @@ export async function POST(request: NextRequest) {
       },
     })
 
-    const wasCharged = await chargeCreditsSafely(
-      auth.user!.id,
-      chargedCredits,
-      "worksheet_diagnosis",
-      `错题诊断：${parsed.data.images.length} 张试卷图片`,
-      requestId,
-      billingMetadata,
-      { realCreditUserId },
-    )
+    const charge = await (async () => {
+      try {
+        const entitlement = await getUserEntitlementSummary(user.id, user)
+        return await spendRealCreditsDetailed(
+          entitlement?.entitlementUserId || user.id,
+          chargedCredits,
+          "consume",
+          description,
+          requestId,
+          billingMetadata,
+        )
+      } catch {
+        console.error("[WorksheetDiagnosis] credit charge unavailable", { requestId })
+        return { status: "unavailable" } as const
+      }
+    })()
 
-    if (!wasCharged) {
+    if (charge.status === "unavailable") {
+      return NextResponse.json(
+        { error: "积分扣费服务暂时不可用，请稍后重试。", code: "BILLING_UNAVAILABLE" },
+        { status: 503, headers: { "X-Request-Id": requestId } },
+      )
+    }
+
+    if (charge.status === "insufficient_credits") {
       return NextResponse.json(
         {
           error: `当前积分不足，本次诊断需要 ${chargedCredits} 积分。`,
@@ -189,15 +201,18 @@ export async function POST(request: NextRequest) {
 
     console.log("[WorksheetDiagnosis] analyze started", {
       requestId,
-      userId: auth.user!.id,
+      userId: user.id,
       imageCount: parsed.data.images.length,
       chargedCredits,
     })
 
+    let disconnected = false
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        let settled = false
-        writeStreamEvent(controller, {
+        const send = (event: Record<string, unknown>) => {
+          if (!disconnected) writeStreamEvent(controller, event)
+        }
+        send({
           type: "progress",
           requestId,
           message: "已开始诊断，请稍候。",
@@ -209,8 +224,7 @@ export async function POST(request: NextRequest) {
         })
 
         const heartbeat = setInterval(() => {
-          if (settled) return
-          writeStreamEvent(controller, {
+          send({
             type: "progress",
             requestId,
             elapsedMs: Date.now() - startedAt,
@@ -223,7 +237,7 @@ export async function POST(request: NextRequest) {
             const credential = getDifyCredentialForModel("worksheet-diagnosis")
             const workflow = await runDifyWorkflow({
               apiKey: credential.credential,
-              user: auth.user!.id,
+              user: user.id,
               inputs: buildWorksheetDiagnosisInputs(parsed.data),
               responseMode: "blocking",
               timeoutMs: Number(process.env.DIFY_WORKSHEET_DIAGNOSIS_TIMEOUT_MS || 120_000),
@@ -231,14 +245,14 @@ export async function POST(request: NextRequest) {
 
             if (workflow.status && workflow.status !== "succeeded") {
               const refunded = await refundWorksheetDiagnosisCredits({
-                userId: auth.user!.id,
+                userId: charge.userId,
                 requestId,
                 amount: chargedCredits,
                 reason: `workflow_status_${workflow.status}`,
                 metadata: billingMetadata,
               })
 
-              writeStreamEvent(controller, {
+              send({
                 type: "error",
                 requestId,
                 error: "错题诊断服务暂时不可用，请稍后重试。",
@@ -254,7 +268,7 @@ export async function POST(request: NextRequest) {
             const diagnosis = parseWorksheetDiagnosis(workflow.outputs)
             const renderPrompt = buildWorksheetReportRenderPrompt(diagnosis, parsed.data.reportStyle)
             const posterToken = signWorksheetPosterToken({
-              userId: auth.user!.id,
+              userId: user.id,
               diagnosisRequestId: requestId,
               renderPrompt,
             })
@@ -264,7 +278,7 @@ export async function POST(request: NextRequest) {
               elapsedMs: Date.now() - startedAt,
             })
 
-            writeStreamEvent(controller, {
+            send({
               type: "result",
               ok: true,
               requestId,
@@ -279,7 +293,7 @@ export async function POST(request: NextRequest) {
             })
           } catch (error) {
             const refunded = await refundWorksheetDiagnosisCredits({
-              userId: userIdForRefund,
+              userId: charge.userId,
               requestId,
               amount: chargedCredits,
               reason: error instanceof Error ? error.message : String(error),
@@ -293,7 +307,7 @@ export async function POST(request: NextRequest) {
               refunded,
             })
             const mapped = mapAnalyzeError(error)
-            writeStreamEvent(controller, {
+            send({
               type: "error",
               requestId,
               ...mapped.body,
@@ -304,11 +318,13 @@ export async function POST(request: NextRequest) {
               },
             })
           } finally {
-            settled = true
             clearInterval(heartbeat)
-            controller.close()
+            if (!disconnected) controller.close()
           }
         })()
+      },
+      cancel() {
+        disconnected = true
       },
     })
 

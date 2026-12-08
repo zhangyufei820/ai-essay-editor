@@ -7,6 +7,11 @@ type AtomicSpendResult = {
   balance_after?: number
 }
 
+type CreditSpendResult =
+  | { status: "spent"; userId: string }
+  | { status: "insufficient_credits" }
+  | { status: "unavailable" }
+
 export async function spendRealCredits(
   userId: string,
   amount: number,
@@ -15,9 +20,21 @@ export async function spendRealCredits(
   referenceId?: string,
   billingMetadata?: BillingAuditMetadata,
 ): Promise<boolean> {
+  const result = await spendRealCreditsDetailed(userId, amount, type, description, referenceId, billingMetadata)
+  return result.status === "spent"
+}
+
+export async function spendRealCreditsDetailed(
+  userId: string,
+  amount: number,
+  type: string,
+  description: string,
+  referenceId?: string,
+  billingMetadata?: BillingAuditMetadata,
+): Promise<CreditSpendResult> {
   if (!userId.trim() || !Number.isInteger(amount) || amount <= 0) {
     console.error(`[积分系统] 扣费参数非法 userId=${userId}, amount=${amount}, type=${type}`)
-    return false
+    return { status: "unavailable" }
   }
 
   const metadata = enrichBillingMetadata(
@@ -42,15 +59,19 @@ export async function spendRealCredits(
 
   if (error) {
     console.error(`[积分系统] 原子扣费失败 userId=${userId}, amount=${amount}, type=${type}:`, error.message)
-    return false
+    return { status: "unavailable" }
   }
 
   const result = (Array.isArray(data) ? data[0] : data) as AtomicSpendResult | null
-  if (!result?.spent) {
+  if (result?.spent === false) {
     console.warn(`[积分系统] 余额不足 userId=${userId}, amount=${amount}, type=${type}`)
-    return false
+    return { status: "insufficient_credits" }
+  }
+  if (result?.spent !== true) {
+    console.error(`[积分系统] 原子扣费未返回有效结果 userId=${userId}, type=${type}`)
+    return { status: "unavailable" }
   }
 
   console.log(`[积分系统] 用户 ${userId} 消费 ${amount} 积分，余额: ${result.balance_after}`)
-  return true
+  return { status: "spent", userId }
 }
