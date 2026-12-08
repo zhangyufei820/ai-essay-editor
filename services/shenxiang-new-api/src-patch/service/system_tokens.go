@@ -375,14 +375,14 @@ func systemTokenModelsWithActiveGemini(tx *gorm.DB, profile SystemTokenProfile, 
 	if !profile.isCodex() {
 		return models, nil
 	}
-	return appendActiveZwacaGeminiModels(tx, models, group)
+	return AppendActiveZwacaGeminiModels(tx, models, group)
 }
 
 func SpecialCodexTokenModelsWithActiveGemini(tokenName string) ([]string, error) {
-	return appendActiveZwacaGeminiModels(model.DB, SpecialCodexTokenModels(tokenName), SpecialPricingGroupName)
+	return AppendActiveZwacaGeminiModels(model.DB, SpecialCodexTokenModels(tokenName), SpecialPricingGroupName)
 }
 
-func appendActiveZwacaGeminiModels(tx *gorm.DB, models []string, group string) ([]string, error) {
+func AppendActiveZwacaGeminiModels(tx *gorm.DB, models []string, group string) ([]string, error) {
 	if tx == nil {
 		return models, nil
 	}

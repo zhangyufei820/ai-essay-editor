@@ -286,11 +286,16 @@ func ListVisibleModels(c *gin.Context, modelType int) {
 			"nextPageToken": nil,
 		})
 	default:
-		c.JSON(http.StatusOK, gin.H{
+		response := gin.H{
 			"success": true,
 			"data":    userOpenAiModels,
 			"object":  "list",
-		})
+		}
+		if c.Request.URL.Path == "/v1/models" && codexClientVersion.MatchString(c.Query("client_version")) {
+			response["models"] = buildCodexNativeModels(visibleModels.modelNames)
+			c.Header("Cache-Control", "private, no-store")
+		}
+		c.JSON(http.StatusOK, response)
 	}
 }
 

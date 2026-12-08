@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,6 +18,59 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	db := setupModelListControllerTestDB(t)
+	models := []string{"gpt-6.1-sol", "claude-opus-5-5", "gemini-4-neon", "gemini-4-argon"}
+	require.NoError(t, db.Create(&model.Channel{
+		Id: 101, Name: "codex-catalog", Type: constant.ChannelTypeOpenAI,
+		Status: common.ChannelStatusEnabled, Group: "default", Models: strings.Join(models, ","),
+	}).Error)
+	for _, name := range models {
+		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: name, ChannelId: 101, Enabled: true}).Error)
+	}
+
+	getList := func(path string) (map[string]json.RawMessage, http.Header) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		ctx.Set("id", 101)
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
+		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{
+			"gpt-6.1-sol": true, "claude-opus-5-5": true, "gemini-4-neon": true,
+		})
+		ListVisibleModels(ctx, constant.ChannelTypeOpenAI)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var response map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+		return response, recorder.Header()
+	}
+
+	standard, _ := getList("/v1/models")
+	require.NotContains(t, standard, "models")
+	require.JSONEq(t, `"list"`, string(standard["object"]))
+	invalidVersion, _ := getList("/v1/models?client_version=unknown")
+	require.Equal(t, standard, invalidVersion)
+	geminiCompat, _ := getList("/v1beta/openai/models?client_version=0.174.0")
+	require.Equal(t, standard, geminiCompat)
+	native, headers := getList("/v1/models?client_version=0.174.0")
+	require.Equal(t, standard["data"], native["data"])
+	require.Equal(t, "private, no-store", headers.Get("Cache-Control"))
+
+	var catalog []struct {
+		Slug       string   `json:"slug"`
+		Modalities []string `json:"input_modalities"`
+	}
+	require.NoError(t, json.Unmarshal(native["models"], &catalog))
+	require.Len(t, catalog, 3)
+	require.Equal(t, "gpt-6.1-sol", catalog[0].Slug)
+	require.Equal(t, "claude-opus-5-5", catalog[1].Slug)
+	require.Equal(t, []string{"text", "image"}, catalog[1].Modalities)
+	require.Equal(t, "gemini-4-neon", catalog[2].Slug)
+	require.Equal(t, []string{"text"}, catalog[2].Modalities)
+}
 
 func TestListVisibleModelsOnlyReturnsTokenLimitedRoutableModels(t *testing.T) {
 	withSelfUseModeEnabled(t)

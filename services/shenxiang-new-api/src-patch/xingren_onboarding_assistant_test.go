@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-contrib/sessions"
@@ -134,7 +135,7 @@ func setupXingrenCodexTokenHandlerTestDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open handler test database: %v", err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.Ability{}, &model.Channel{}); err != nil {
 		t.Fatalf("migrate handler test database: %v", err)
 	}
 	model.DB = db
@@ -279,6 +280,43 @@ func TestXingrenOnboardingCodexTokenHandlerUsesStandardTokenForHighPriceNonMonth
 	}
 	if !strings.Contains(response.TokenName, "账户802") {
 		t.Fatal("standard handler token name does not identify its account")
+	}
+}
+
+func TestXingrenOnboardingCodexTokenHandlerSeedsRoutableGeminiForStandardToken(t *testing.T) {
+	setupXingrenCodexTokenHandlerTestDB(t)
+	createXingrenCodexHandlerUser(t, 806, 0, 0, "", "", 0)
+	for _, spec := range []struct {
+		model  string
+		group  string
+		status int
+	}{
+		{"gemini-4-neon", "default", common.ChannelStatusEnabled},
+		{"gemini-4-hydrogen", "plus", common.ChannelStatusEnabled},
+		{"gemini-4-argon", "default", common.ChannelStatusManuallyDisabled},
+	} {
+		tag := "xingren-zwaca-" + spec.model
+		channel := model.Channel{Type: constant.ChannelTypeOpenAI, Status: spec.status, Tag: &tag}
+		if err := model.DB.Create(&channel).Error; err != nil {
+			t.Fatal(err)
+		}
+		ability := model.Ability{Group: spec.group, Model: spec.model, ChannelId: channel.Id, Enabled: true}
+		if err := model.DB.Create(&ability).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	status, response := callXingrenCodexTokenHandler(t, 806)
+	if status != http.StatusOK || !response.Success || response.BillingMode != "account_preference" {
+		t.Fatalf("standard handler status=%d success=%v billing=%q", status, response.Success, response.BillingMode)
+	}
+	var token model.Token
+	if err := model.DB.First(&token, response.TokenID).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := "gpt-6.1-sol," + xingrenCodexImage15KModel + ",gemini-4-neon"
+	if token.ModelLimits != want {
+		t.Fatalf("new Codex token model limits = %q, want %q", token.ModelLimits, want)
 	}
 }
 

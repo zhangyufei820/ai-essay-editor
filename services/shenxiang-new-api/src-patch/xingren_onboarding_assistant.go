@@ -651,6 +651,16 @@ func xingrenOnboardingAssistantCreateCodexToken(c *gin.Context) {
 	modelLimits := xingrenCodexTokenModelLimits(selectedModel)
 	tokenName := xingrenCodexTokenName(userID)
 	newToken := buildXingrenCodexUserToken(userID, key, tokenName, modelLimits, tokenGroup)
+	allowedModels, err := service.AppendActiveZwacaGeminiModels(model.DB.WithContext(c.Request.Context()), strings.Split(modelLimits, ","), newToken.Group)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, xingrenCodexTokenResponse{
+			Success: false,
+			Message: "没有读取到当前分组的可用模型，请稍后重试。",
+		})
+		return
+	}
+	modelLimits = strings.Join(allowedModels, ",")
+	newToken.ModelLimits = modelLimits
 	if err := newToken.Insert(); err != nil {
 		c.JSON(http.StatusInternalServerError, xingrenCodexTokenResponse{
 			Success: false,

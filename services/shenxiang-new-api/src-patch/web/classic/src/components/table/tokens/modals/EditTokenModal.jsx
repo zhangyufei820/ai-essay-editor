@@ -65,10 +65,13 @@ const EditTokenModal = (props) => {
   const [groups, setGroups] = useState([]);
   const [showQuotaInput, setShowQuotaInput] = useState(false);
   const isEdit = props.editingToken.id !== undefined;
-  const isMonthlyCardToken = props.editingToken.name === '月卡专用 Key';
+  const tokenName = String(props.editingToken.name || '').trim();
   const canDownloadCodexConfig =
-    props.editingToken.name === '星人 Codex 自动令牌' ||
-    (isMonthlyCardToken && props.editingToken.status === 1);
+    props.editingToken.status === 1 &&
+    (tokenName === '星人 Codex 自动令牌' ||
+      tokenName === '星人 Codex 文本令牌' ||
+      tokenName === '月卡专用 Key' ||
+      /^星人Codex 账户\d+(?: |$)/.test(tokenName));
 
   const getInitValues = () => ({
     name: '',

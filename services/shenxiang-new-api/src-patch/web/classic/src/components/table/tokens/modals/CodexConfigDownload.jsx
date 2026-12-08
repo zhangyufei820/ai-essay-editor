@@ -46,27 +46,33 @@ export default function CodexConfigDownload({ tokenId }) {
   return (
     <Card className='mb-2 !rounded-2xl'>
       <Space vertical align='start'>
-        <Typography.Text strong>导入 Codex 客户端</Typography.Text>
+        <Typography.Text strong>导入 Codex 或更新模型目录</Typography.Text>
         {catalog ? (
           <>
-            <Typography.Text>可选模型：{catalog.models.map((model) => model.display_name).join('、')}</Typography.Text>
+            <Typography.Text>此令牌可用模型：{catalog.models.map((model) => model.display_name).join('、')}</Typography.Text>
             <Space wrap>
+              <Button htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog, { useLocalCatalog: false }), 'text/plain')}>
+                下载自动更新配置
+              </Button>
               <Button htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog), 'text/plain')}>
-                下载 config.toml
+                下载兼容配置
               </Button>
               <Button htmlType='button' onClick={() => download(CODEX_CATALOG_FILENAME, JSON.stringify(catalog, null, 2), 'application/json')}>
                 下载模型目录
               </Button>
             </Space>
             <Typography.Text type='secondary'>
-              将两个文件放入 Codex 配置目录（macOS 或 Linux 为 ~/.codex，Windows 为 %USERPROFILE%\.codex）。已有 config.toml 时，合并下载文件中的同名配置项。将 AIPHUI_API_KEY 环境变量设为当前令牌的 Key，再重启 Codex。在模型菜单或 CLI 的 /model 中切换。
+              首次接入时，将下载的配置放入 Codex 配置目录（macOS 或 Linux 为 ~/.codex，Windows 为 %USERPROFILE%\.codex）。已有 config.toml 时，合并下载文件中的同名配置项。将 AIPHUI_API_KEY 环境变量设为当前令牌的 Key，再打开 Codex。
             </Typography.Text>
             <Typography.Text type='secondary'>
-              已经导入过配置时，重新下载模型目录，替换 model_catalog_json 指向的文件，再重启 Codex。这样可以更新模型列表和图像输入支持。
+              Codex 0.174 及更新版本可自动更新。已接入 AIPHUI 的用户可继续使用原 Key，从 config.toml 移除 model_catalog_json 配置项后彻底退出并重开 Codex。
+            </Typography.Text>
+            <Typography.Text type='secondary'>
+              旧版 Codex 首次接入时需要下载兼容配置和模型目录。已有 model_catalog_json 的用户只需下载目录，替换该配置项指向的文件，再重开 Codex。
             </Typography.Text>
           </>
         ) : (
-          <Button htmlType='button' loading={loading} onClick={loadCatalog}>读取模型并生成配置</Button>
+          <Button htmlType='button' loading={loading} onClick={loadCatalog}>生成最新模型目录</Button>
         )}
       </Space>
     </Card>

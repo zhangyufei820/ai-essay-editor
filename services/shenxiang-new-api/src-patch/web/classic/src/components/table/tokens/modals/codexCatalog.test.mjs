@@ -22,6 +22,13 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
   assert.throws(() => buildCodexConfig(buildCodexCatalog([])));
 });
 
+test('the online configuration lets Codex fetch the catalog with the same provider and key', () => {
+  const catalog = buildCodexCatalog([{ id: 'gpt-6.1-sol' }, { id: 'gemini-4-neon' }]);
+  const config = buildCodexConfig(catalog, { useLocalCatalog: false });
+  assert.doesNotMatch(config, /model_catalog_json/);
+  assert.equal(config, buildCodexConfig(catalog).replace(/model_catalog_json = "xingren-models\.json"\n/, ''));
+});
+
 test('exports exact authorized Gemini slugs with text-only capabilities', () => {
   const expected = {
     'gemini-3.6-flash': 'Gemini 3.6 Flash',

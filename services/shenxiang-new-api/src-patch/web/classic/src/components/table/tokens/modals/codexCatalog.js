@@ -73,13 +73,13 @@ export function buildCodexCatalog(rows) {
   };
 }
 
-export function buildCodexConfig(catalog) {
+export function buildCodexConfig(catalog, { useLocalCatalog = true } = {}) {
   const model = catalog.models[0]?.slug;
   if (!model) throw new Error('此令牌当前没有可导入的 Codex 模型。');
   return [
     'model = ' + JSON.stringify(model),
     'model_provider = "aiphui"',
-    'model_catalog_json = "' + CODEX_CATALOG_FILENAME + '"',
+    ...(useLocalCatalog ? ['model_catalog_json = "' + CODEX_CATALOG_FILENAME + '"'] : []),
     '',
     '[model_providers.aiphui]',
     'name = "AIPHUI"',
