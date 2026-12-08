@@ -65,6 +65,10 @@ const EditTokenModal = (props) => {
   const [groups, setGroups] = useState([]);
   const [showQuotaInput, setShowQuotaInput] = useState(false);
   const isEdit = props.editingToken.id !== undefined;
+  const isMonthlyCardToken = props.editingToken.name === '月卡专用 Key';
+  const canDownloadCodexConfig =
+    props.editingToken.name === '星人 Codex 自动令牌' ||
+    (isMonthlyCardToken && props.editingToken.status === 1);
 
   const getInitValues = () => ({
     name: '',
@@ -379,8 +383,11 @@ const EditTokenModal = (props) => {
         >
           {({ values }) => (
             <div className='p-2'>
-              {props.visiable && props.editingToken.name === '星人 Codex 自动令牌' && (
-                <CodexConfigDownload key={props.editingToken.id} tokenId={props.editingToken.id} />
+              {props.visiable && isEdit && canDownloadCodexConfig && (
+                <CodexConfigDownload
+                  key={props.editingToken.id}
+                  tokenId={props.editingToken.id}
+                />
               )}
               {/* 基本信息 */}
               <Card className='!rounded-2xl shadow-sm border-0'>

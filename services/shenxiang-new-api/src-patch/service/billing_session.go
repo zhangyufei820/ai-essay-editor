@@ -594,8 +594,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				quotaType = model.SubscriptionQuotaTypeMonthlyCardText
 				targetPlanId = monthlyCardPlan.PlanId
 			}
-		} else if hasMonthlyCard && MonthlyCardClaudeSupportsModel(relayInfo.OriginModelName) {
-			// Claude uses the existing marketplace quota against a monthly card.
+		} else if hasMonthlyCard && (MonthlyCardClaudeSupportsModel(relayInfo.OriginModelName) ||
+			MonthlyCardGeminiSupportsModel(relayInfo.OriginModelName)) {
+			// Claude and Gemini use the marketplace rate on the monthly card.
 			quotaType = model.SubscriptionQuotaTypeMonthlyCardText
 		}
 		if subConsume <= 0 {

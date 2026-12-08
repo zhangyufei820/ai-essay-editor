@@ -52,6 +52,14 @@ var monthlyCardAllowedModels = []string{
 
 var monthlyCardClaudeModels = model.CodexClaudeModels()
 
+var monthlyCardGeminiModels = []string{
+	"gemini-4-neon",
+	"gemini-4-hydrogen",
+	"gemini-3.8-flash",
+	"gemini-3.7-flash",
+	"gemini-3.6-flash",
+}
+
 var monthlyCardTextDiscountModels = []string{
 	// Astra is subscription-eligible but always billed at its marketplace price.
 	// Sol follows the normal monthly-card text discount policy.
@@ -127,7 +135,7 @@ func userHasMonthlyCard(ctx context.Context, db *gorm.DB, userId int) (bool, err
 func MonthlyCardAllowedModels() []string {
 	// Keep historical billing classification below, but never grant retired
 	// products when creating or repairing a monthly-card token.
-	models := slices.Concat(monthlyCardAllowedModels, monthlyCardClaudeModels)
+	models := slices.Concat(monthlyCardAllowedModels, monthlyCardClaudeModels, monthlyCardGeminiModels)
 	return slices.DeleteFunc(models, IsRetiredTextModelName)
 }
 
@@ -153,11 +161,15 @@ func MonthlyCardChannelSupportsModel(modelName string) bool {
 			return true
 		}
 	}
-	return MonthlyCardClaudeSupportsModel(name)
+	return MonthlyCardClaudeSupportsModel(name) || MonthlyCardGeminiSupportsModel(name)
 }
 
 func MonthlyCardClaudeSupportsModel(modelName string) bool {
 	return slices.Contains(monthlyCardClaudeModels, normalizeMonthlyCardModelName(modelName))
+}
+
+func MonthlyCardGeminiSupportsModel(modelName string) bool {
+	return slices.Contains(monthlyCardGeminiModels, normalizeMonthlyCardModelName(modelName))
 }
 
 func MonthlyCardTextSupportsModel(modelName string) bool {

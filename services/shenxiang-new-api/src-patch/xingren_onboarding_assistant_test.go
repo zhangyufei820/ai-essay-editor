@@ -186,10 +186,10 @@ func createXingrenCodexHandlerUser(t *testing.T, userID int, planID int, subscri
 }
 
 func callXingrenCodexTokenHandler(t *testing.T, userID int) (int, xingrenCodexTokenResponse) {
-	return callXingrenCodexTokenRoute(t, userID, userID)
+	return callXingrenCodexTokenRoute(t, userID, userID, "gpt-6.1-sol")
 }
 
-func callXingrenCodexTokenRoute(t *testing.T, sessionUserID int, headerUserID int) (int, xingrenCodexTokenResponse) {
+func callXingrenCodexTokenRoute(t *testing.T, sessionUserID int, headerUserID int, modelName string) (int, xingrenCodexTokenResponse) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	t.Setenv("XINGREN_API_ONBOARDING_ASSISTANT", "true")
@@ -207,7 +207,11 @@ func callXingrenCodexTokenRoute(t *testing.T, sessionUserID int, headerUserID in
 	RegisterXingrenOnboardingAssistant(router)
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/xingren-onboarding-assistant/codex-token", strings.NewReader(`{"model":"gpt-6.1-sol"}`))
+	body, err := json.Marshal(map[string]string{"model": modelName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/xingren-onboarding-assistant/codex-token", strings.NewReader(string(body)))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("New-Api-User", fmt.Sprintf("%d", headerUserID))
 	router.ServeHTTP(recorder, request)
@@ -223,7 +227,7 @@ func TestXingrenOnboardingCodexTokenHandlerRouteRejectsMismatchedAccount(t *test
 	setupXingrenCodexTokenHandlerTestDB(t)
 	createXingrenCodexHandlerUser(t, 804, 904, 1004, "100元月卡", "CNY", 100)
 
-	status, response := callXingrenCodexTokenRoute(t, 804, 15)
+	status, response := callXingrenCodexTokenRoute(t, 804, 15, "gpt-6.1-sol")
 	if status != http.StatusUnauthorized || response.Success {
 		t.Fatalf("mismatched account status=%d success=%v", status, response.Success)
 	}
@@ -249,6 +253,16 @@ func TestXingrenOnboardingCodexTokenHandlerUsesMonthlyCardToken(t *testing.T) {
 	}
 	if response.TokenID <= 0 || response.Key == "" || response.MaskedKey == "" || response.Key == response.MaskedKey {
 		t.Fatal("monthly-card handler returned invalid token fields")
+	}
+}
+
+func TestXingrenOnboardingCodexTokenHandlerSelectsMonthlyCardGemini(t *testing.T) {
+	setupXingrenCodexTokenHandlerTestDB(t)
+	createXingrenCodexHandlerUser(t, 805, 905, 1005, "100元月卡", "CNY", 100)
+
+	status, response := callXingrenCodexTokenRoute(t, 805, 805, "gemini-4-neon")
+	if status != http.StatusOK || !response.Success || response.Model != "gemini-4-neon" || response.BillingMode != "subscription_only" {
+		t.Fatalf("monthly-card Gemini handler status=%d success=%v model=%q billing=%q", status, response.Success, response.Model, response.BillingMode)
 	}
 }
 

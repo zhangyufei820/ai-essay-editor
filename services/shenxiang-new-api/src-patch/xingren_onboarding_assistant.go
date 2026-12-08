@@ -576,8 +576,9 @@ func xingrenOnboardingAssistantCreateCodexToken(c *gin.Context) {
 		return
 	}
 	if monthlyTokenErr == nil {
-		requested := strings.TrimSpace(req.Model)
-		if _, ok := model.CodexClaudeRouteForModel(requested); ok && service.MonthlyCardClaudeSupportsModel(requested) {
+		requested := strings.ToLower(strings.TrimSpace(req.Model))
+		_, isCodexClaude := model.CodexClaudeRouteForModel(requested)
+		if (isCodexClaude && service.MonthlyCardClaudeSupportsModel(requested)) || service.MonthlyCardGeminiSupportsModel(requested) {
 			selectedModel = requested
 		} else if !service.MonthlyCardTextSupportsModel(selectedModel) {
 			selectedModel = xingrenCodexDefaultModel

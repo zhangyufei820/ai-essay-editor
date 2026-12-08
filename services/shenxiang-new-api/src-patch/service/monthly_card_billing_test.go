@@ -145,7 +145,7 @@ func TestMonthlyCardAndWalletBillingPreferenceSplitsFunding(t *testing.T) {
 	}
 }
 
-func TestMonthlyCardClaudeSettlesMarketplaceQuotaOnTheMonthlyCard(t *testing.T) {
+func TestMonthlyCardClaudeAndGeminiSettleMarketplaceQuotaOnTheMonthlyCard(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, testCase := range []struct {
 		name       string
@@ -157,6 +157,11 @@ func TestMonthlyCardClaudeSettlesMarketplaceQuotaOnTheMonthlyCard(t *testing.T) 
 		{"codex_auto", "subscription_first", ClaudeKiroStablePricingGroupName, model.CodexAutoTokenName, "claude-opus-5-5"},
 		{"native_claude", "monthly_card_and_wallet", ClaudeExternalPricingGroupName, SystemClaudeTokenName, "claude-sonnet-4-6"},
 		{"monthly_card_key", "wallet_only", ClaudeKiroStablePricingGroupName, MonthlyCardTokenName, "claude-fable-5-1"},
+		{"gemini_neon", "subscription_first", "default", model.CodexAutoTokenName, "gemini-4-neon"},
+		{"gemini_hydrogen", "monthly_card_and_wallet", "discount", model.CodexAutoTokenName, "gemini-4-hydrogen"},
+		{"gemini_flash_38", "wallet_only", "default", MonthlyCardTokenName, "gemini-3.8-flash"},
+		{"gemini_flash_37", "subscription_only", "plus", model.CodexAutoTokenName, "gemini-3.7-flash"},
+		{"gemini_flash_36", "wallet_only", "discount", MonthlyCardTokenName, "gemini-3.6-flash"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			truncate(t)

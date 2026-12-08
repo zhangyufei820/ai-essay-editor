@@ -68,6 +68,8 @@ func TestSubscriptionFundingModelGuardOnlyAppliesToMonthlyCardUsers(t *testing.T
 	require.True(t, canUseSubscriptionFundingForModel(true, "gpt-5.6-sol"))
 	require.True(t, canUseSubscriptionFundingForModel(true, "image 2电商商品图快速通道(1.5K)"))
 	require.True(t, canUseSubscriptionFundingForModel(true, "claude-opus-4-6"))
+	require.True(t, canUseSubscriptionFundingForModel(true, " GEMINI-4-NEON "))
+	require.False(t, canUseSubscriptionFundingForModel(true, "gemini-4-argon"))
 	require.False(t, canUseSubscriptionFundingForModel(true, "seedance-2.0-cl-mini"))
 }
 

@@ -45,6 +45,10 @@ func TestGetSubscriptionPlansShowsMonthlyCardModelCoverage(t *testing.T) {
 	require.Equal(t, plans[0].Title, response.Data[0].Plan.Title)
 	require.Equal(t, service.MonthlyCardAllowedModels(), response.Data[0].MonthlyCardModels)
 	require.Contains(t, response.Data[0].MonthlyCardModels, "claude-opus-5-5")
+	require.Subset(t, response.Data[0].MonthlyCardModels, []string{
+		"gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
+	})
+	require.NotContains(t, response.Data[0].MonthlyCardModels, "gemini-4-argon")
 	require.Equal(t, plans[1].Title, response.Data[1].Plan.Title)
 	require.Empty(t, response.Data[1].MonthlyCardModels)
 }
