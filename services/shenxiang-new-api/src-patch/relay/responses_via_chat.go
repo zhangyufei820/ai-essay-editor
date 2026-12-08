@@ -31,7 +31,10 @@ const (
 	responsesBridgeChat
 	responsesBridgeClaudeChat
 	responsesBridgeClaudeMessages
+	responsesBridgeZwacaHydrogen
 )
+
+const zwacaHydrogenModel = "gemini-4-hydrogen"
 
 func responsesBridgeForChannel(info *relaycommon.RelayInfo, channelTag string) responsesBridgeProtocol {
 	if info == nil || info.ChannelMeta == nil || info.RelayMode != relayconstant.RelayModeResponses {
@@ -42,6 +45,10 @@ func responsesBridgeForChannel(info *relaycommon.RelayInfo, channelTag string) r
 	}
 	if info.OriginModelName != info.UpstreamModelName {
 		return responsesBridgeNone
+	}
+	if info.ApiType == appconstant.APITypeOpenAI && info.OriginModelName == zwacaHydrogenModel &&
+		channelTag == "xingren-zwaca-gemini-4-hydrogen" {
+		return responsesBridgeZwacaHydrogen
 	}
 	if info.ApiType == appconstant.APITypeOpenAI && model.IsCodexClaudeChatChannel(info.UsingGroup, info.OriginModelName, channelTag) {
 		return responsesBridgeClaudeChat
@@ -67,9 +74,12 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 	if protocol != responsesBridgeChat {
-		if err := prepareClaudeChatRequest(chatReq); err != nil {
+		if err := prepareFunctionOnlyChatRequest(chatReq); err != nil {
 			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
+	}
+	if protocol == responsesBridgeZwacaHydrogen && chatReq.ReasoningEffort == "" {
+		chatReq.ReasoningEffort = "low"
 	}
 	applySystemPromptIfNeeded(c, info, chatReq)
 
@@ -176,7 +186,7 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 
 // The shared converter retains JSON function definitions. Normalize their
 // selection to Chat format and reject requests that require an omitted tool.
-func prepareClaudeChatRequest(req *dto.GeneralOpenAIRequest) error {
+func prepareFunctionOnlyChatRequest(req *dto.GeneralOpenAIRequest) error {
 	req.Tools = slices.DeleteFunc(req.Tools, func(tool dto.ToolCallRequest) bool { return tool.Type != "function" })
 	switch choice := req.ToolChoice.(type) {
 	case string:
@@ -369,6 +379,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 	}
 
 	finished := false
+	var finishReason string
 	var chunkErr error
 	var claudeStream *claudeMessagesStream
 	if protocol == responsesBridgeClaudeMessages {
@@ -415,6 +426,7 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 		}
 		if chunk.IsFinished() {
 			finished = true
+			finishReason = *chunk.Choices[0].FinishReason
 		}
 		if chunk.Created != 0 {
 			createdAt = int(chunk.Created)
@@ -513,7 +525,10 @@ func responsesChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, res
 	})
 
 	// A disconnected or errored chat stream must never become a successful tool execution.
-	if chunkErr != nil || !info.StreamStatus.IsNormalEnd() ||
+	hydrogenIncomplete := protocol == responsesBridgeZwacaHydrogen &&
+		(info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone ||
+			(finishReason != "stop" && finishReason != "tool_calls"))
+	if hydrogenIncomplete || chunkErr != nil || !info.StreamStatus.IsNormalEnd() ||
 		(claudeStream != nil && (!claudeStream.Stopped || !claudeStream.Done)) ||
 		(!finished && info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone) ||
 		(!messageStarted && len(toolCallOrder) == 0) {

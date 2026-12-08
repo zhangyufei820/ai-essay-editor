@@ -115,6 +115,10 @@ func ApplyUpstreamCostBilling(relayInfo *relaycommon.RelayInfo, usage *dto.Usage
 		PreviousQuota: currentQuota,
 		FinalQuota:    currentQuota,
 	}
+	if relayInfo != nil && IsZwacaGeminiModel(relayInfo.OriginModelName) {
+		result.FallbackReason = "gemini_static_pricing"
+		return currentQuota, result
+	}
 	if IsDiscountPricingGroup(relayInfo) {
 		result.FallbackReason = "discount_group_static_pricing"
 		return currentQuota, result

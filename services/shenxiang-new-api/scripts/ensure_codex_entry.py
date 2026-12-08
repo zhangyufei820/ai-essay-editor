@@ -11,6 +11,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from zwaca_gemini import COSTS as ZWACA_GEMINI_MODELS
+
 
 DEFAULT_APP_ROOT = Path("/opt/shenxiang-new-api")
 DEFAULT_SOURCE_ROOT = DEFAULT_APP_ROOT / "build" / "src-20260606-143624"
@@ -42,12 +44,14 @@ CODEX_ALLOWED_MODELS = (
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "kimi-k3",
+    *ZWACA_GEMINI_MODELS,
     "gpt-5.5-openai-compact",
     CODEX_AUTO_REVIEW_MODEL,
     CODEX_IMAGE_15K_MODEL,
 )
 CODEX_STANDARD_ALLOWED_MODELS = tuple(
-    model for model in CODEX_ALLOWED_MODELS if model != CODEX_AUTO_REVIEW_MODEL
+    model for model in CODEX_ALLOWED_MODELS
+    if model != CODEX_AUTO_REVIEW_MODEL and model not in ZWACA_GEMINI_MODELS
 )
 SUPPLIER_EXPOSED_MODELS = {
     INTERNAL_DISCOUNT_IMAGE2_MODEL,

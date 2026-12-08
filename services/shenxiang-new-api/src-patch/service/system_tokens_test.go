@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
@@ -223,6 +224,38 @@ func TestEnsureSystemTokensForSpecialUserCreatesExactCodexModels(t *testing.T) {
 	require.Equal(t, SpecialPricingGroupName, auto.Group)
 	require.Equal(t, append(SpecialPricingModels(), model.CodexClaudeModels()...), strings.Split(auto.ModelLimits, ","))
 	require.False(t, auto.CrossGroupRetry)
+}
+
+func TestZwacaGeminiSystemTokenLimitsFollowPublishedRoutes(t *testing.T) {
+	setupGrok45EntitlementTestDB(t)
+	profile := SystemTokenProfile{Mode: "codex", Name: "星人 Codex 文本令牌", Models: []string{"gpt-6.2-sol"}}
+	for _, route := range []struct {
+		model, tag, group string
+		status            int
+		enabled           bool
+	}{
+		{"gemini-4-neon", "xingren-zwaca-gemini-4-neon", "default", 1, true},
+		{"gemini-3.8-flash", "xingren-zwaca-gemini-3.8-flash", "discount", 1, true},
+		{"gemini-3.7-flash", "xingren-zwaca-gemini-3.7-flash", "special", 1, true},
+		{"gemini-4-argon", "xingren-zwaca-gemini-4-argon", "default", 1, false},
+		{"gemini-3.6-flash", "xingren-zwaca-gemini-3.6-flash-old", "default", 1, true},
+		{"gemini-4-hydrogen", "xingren-zwaca-gemini-4-hydrogen", "default", 2, true},
+	} {
+		tag := route.tag
+		channel := model.Channel{Type: constant.ChannelTypeOpenAI, Tag: &tag, Status: route.status}
+		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, model.DB.Create(&model.Ability{
+			Group: route.group, Model: route.model, ChannelId: channel.Id, Enabled: route.enabled,
+		}).Error)
+	}
+
+	models, err := systemTokenModelsWithActiveGemini(model.DB, profile, "discount,default")
+	require.NoError(t, err)
+	require.Equal(t, []string{"gpt-6.2-sol", "gemini-3.8-flash", "gemini-4-neon"}, models)
+
+	models, err = SpecialCodexTokenModelsWithActiveGemini(profile.Name)
+	require.NoError(t, err)
+	require.Equal(t, append(SpecialPricingModels(), "gemini-3.7-flash"), models)
 }
 
 func TestEnsureSystemTokensPreservesPublicClaudeGroupAndRepairsModelLimits(t *testing.T) {

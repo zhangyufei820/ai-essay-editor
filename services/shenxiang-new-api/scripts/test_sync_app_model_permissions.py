@@ -163,7 +163,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             SCRIPT_PATH.parent.parent
             / "src-patch/web/classic/src/helpers/utils.jsx"
         ).read_text(encoding="utf-8")
-        self.assertIn("['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'].includes", frontend)
+        self.assertRegex(frontend, r"'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'")
 
     def test_gpt6_astra_ability_sync_preserves_discount_and_plus_visibility(self) -> None:
         source = SCRIPT_PATH.read_text(encoding="utf-8")

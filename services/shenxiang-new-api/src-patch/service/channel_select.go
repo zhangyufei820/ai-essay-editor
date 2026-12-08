@@ -32,7 +32,7 @@ func PreferredChannelEligible(c *gin.Context, group, modelName string, preferred
 	if !channelAllowedOnPath(group, requestPath) || !model.ChannelSupportsRelayPath(preferred, requestPath, modelName) {
 		return false
 	}
-	if usesLiveChannelSelection(group, requestPath) || HasExplicitTokenGroupChain(c) {
+	if usesLiveChannelSelection(group, requestPath) || HasExplicitTokenGroupChain(c) || IsZwacaGeminiModel(modelName) {
 		channel, err := model.SelectLiveChannelForGroupModel(group, modelName, requestPath, nil, preferred.Id)
 		return err == nil && channel != nil && channel.Id == preferred.Id
 	}
@@ -43,7 +43,7 @@ func (p *RetryParam) selectChannel(group string, retry int, live bool) (*model.C
 	if live && !channelAllowedOnPath(group, p.RequestPath) {
 		return nil, nil
 	}
-	if !live && !usesLiveChannelSelection(group, p.RequestPath) {
+	if !live && !usesLiveChannelSelection(group, p.RequestPath) && !IsZwacaGeminiModel(p.ModelName) {
 		return model.GetRandomSatisfiedChannel(group, p.ModelName, retry, p.RequestPath)
 	}
 	used := p.Ctx.GetStringSlice("use_channel")

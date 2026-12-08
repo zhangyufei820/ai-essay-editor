@@ -51,7 +51,7 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 		logger.LogDebug(ctx, "final group: %s", autoGroup)
 		relayInfo.UsingGroup = autoGroup.(string)
 	}
-	if relayInfo.OriginModelName == dto.Seedream55Model {
+	if relayInfo.OriginModelName == dto.Seedream55Model || service.IsZwacaGeminiModel(relayInfo.OriginModelName) {
 		return groupRatioInfo
 	}
 	// GPT-6 models keep the selected group for channel routing, but their Model

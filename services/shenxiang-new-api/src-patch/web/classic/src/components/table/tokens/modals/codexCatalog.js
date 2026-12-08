@@ -2,6 +2,14 @@
 // authenticated model list so account permissions also govern the picker.
 const CLAUDE_MODEL = /^claude-(opus|sonnet|haiku|fable)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/;
 const CLAUDE_VISION_MODELS = new Set(['claude-opus-5-5']);
+const GEMINI_MODELS = new Map([
+  ['gemini-4-neon', 'Gemini 4 Neon'],
+  ['gemini-4-argon', 'Gemini 4 Argon'],
+  ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+  ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+  ['gemini-3.7-flash', 'Gemini 3.7 Flash'],
+  ['gemini-3.6-flash', 'Gemini 3.6 Flash'],
+]);
 const PREFERRED_MODEL = 'gpt-6.1-sol';
 const STANDARD_EFFORTS = ['low', 'medium', 'high'];
 const ADAPTIVE_EFFORTS = [...STANDARD_EFFORTS, 'xhigh', 'max'];
@@ -21,7 +29,7 @@ export const CODEX_CATALOG_FILENAME = 'xingren-models.json';
 export function buildCodexCatalog(rows) {
   const ids = new Set(
     rows.map(({ id }) => id).filter((id) =>
-      /^gpt-\d[\w.-]*$/.test(id) || CLAUDE_MODEL.test(id) || id === 'codex-auto-review',
+      /^gpt-\d[\w.-]*$/.test(id) || CLAUDE_MODEL.test(id) || GEMINI_MODELS.has(id) || id === 'codex-auto-review',
     ),
   );
   const ordered = [...ids].sort((a, b) => a.localeCompare(b));
@@ -34,8 +42,12 @@ export function buildCodexCatalog(rows) {
       const claude = CLAUDE_MODEL.exec(id);
       const family = claude && claude[1];
       const version = claude && claude[2].replaceAll('-', '.');
-      const displayName = claude ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}` : id;
-      const efforts = claude ? (CLAUDE_EFFORTS[id] ?? []) : STANDARD_EFFORTS;
+      const geminiName = GEMINI_MODELS.get(id);
+      const openai = !claude && !geminiName;
+      const displayName = claude
+        ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}`
+        : geminiName ?? id;
+      const efforts = openai ? STANDARD_EFFORTS : (CLAUDE_EFFORTS[id] ?? []);
       return {
         slug: id,
         display_name: displayName,
@@ -47,15 +59,15 @@ export function buildCodexCatalog(rows) {
         base_instructions: 'You are Codex, a coding assistant. Use the available tools to carry out the user’s request and verify your work.',
         supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })),
         ...(efforts.length ? { default_reasoning_level: 'medium' } : {}),
-        ...(claude ? {} : { apply_patch_tool_type: 'freeform' }),
+        ...(openai ? { apply_patch_tool_type: 'freeform' } : {}),
         supports_reasoning_summaries: Boolean(claude && efforts.length),
         support_verbosity: false,
-        supports_parallel_tool_calls: !claude,
+        supports_parallel_tool_calls: openai,
         supports_search_tool: false,
         truncation_policy: { mode: 'tokens', limit: 10000 },
         experimental_supported_tools: [],
-        input_modalities: !claude || CLAUDE_VISION_MODELS.has(id) ? ['text', 'image'] : ['text'],
-        context_window: claude ? 128000 : 272000,
+        input_modalities: openai || CLAUDE_VISION_MODELS.has(id) ? ['text', 'image'] : ['text'],
+        context_window: geminiName ? 32000 : claude ? 128000 : 272000,
       };
     }),
   };

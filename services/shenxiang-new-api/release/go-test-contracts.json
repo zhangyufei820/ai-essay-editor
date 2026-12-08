@@ -81,7 +81,7 @@
   },
   {
     "package": "./relay",
-    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexClaudeChatTools|TestCodexClaudeRejectsTruncatedToolCall|TestCodexClaudeMessagesScopedToRegisteredChannel|TestCodexClaudeMessagesStreamPreservesToolAndCacheUsage|TestCodexClaudeMessagesHTTPFailure|TestCodexClaudeRouteCooldown.*)$"
+    "run": "^(TestLogDebugRequestBodySkipsWorkWhenDebugDisabled|TestDebugBodyPreviewStillRedactsSensitiveValues|TestCloneOpenAIResponsesRequestDoesNotShareMutableData|TestResponsesChatCompatIsScopedToDiscountChannel42|TestResponsesChatCompatZwacaHydrogen.*|TestResponsesChatCompatPreservesToolCallRoundTripInput|TestResponsesChatStreamHandlerEmitsFunctionCallEvents|TestCodexAutoSonnetChatRoute|TestCodexClaudeChatTools|TestCodexClaudeRejectsTruncatedToolCall|TestCodexClaudeMessagesScopedToRegisteredChannel|TestCodexClaudeMessagesStreamPreservesToolAndCacheUsage|TestCodexClaudeMessagesHTTPFailure|TestCodexClaudeRouteCooldown.*)$"
   },
   {
     "package": "./service/relayconvert",
@@ -190,6 +190,14 @@
   {
     "package": "./relay/helper",
     "run": "^TestGpt62MarketplacePricingAllTiersAndMultipliers$"
+  },
+  {
+    "package": "./relay/helper",
+    "run": "^TestZwacaGeminiMarketplacePricingUsesCNYAcrossGroups$"
+  },
+  {
+    "package": "./service",
+    "run": "^TestZwacaGeminiSystemTokenLimitsFollowPublishedRoutes$"
   },
   {
     "package": "./service",

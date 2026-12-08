@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -68,6 +69,7 @@ func TestEnforcePublicTokenGroupSelectionPreservesBodyForController(t *testing.T
 
 func TestEnforcePublicTokenGroupSelectionRestrictsSpecialCodexModels(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	engine := gin.New()
 	engine.Use(EnforcePublicTokenGroupSelection())
 	engine.POST("/api/token/", func(c *gin.Context) {

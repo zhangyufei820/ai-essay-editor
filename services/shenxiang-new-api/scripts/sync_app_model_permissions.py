@@ -20,6 +20,13 @@ from codex_claude_routes import (
     codex_claude_route_filter,
 )
 
+from zwaca_gemini import (
+    BASE_URL as ZWACA_URL,
+    COSTS as ZWACA_GEMINI_MODELS,
+    MODEL_BY_CHANNEL as ZWACA_MODEL_BY_CHANNEL,
+    PUBLIC_GROUPS as ZWACA_GROUPS,
+)
+
 
 ROOT = Path("/opt/shenxiang-new-api")
 TOKEN_CACHE_PENDING_PATH = ROOT / "data" / "model-permission-token-cache-pending.json"
@@ -418,12 +425,14 @@ CODEX_ALLOWED_MODELS = [
     "gpt-6.1-sol",
     *GPT62_MODELS,
     "kimi-k3",
+    *ZWACA_GEMINI_MODELS,
     "gpt-5.5-openai-compact",
     CODEX_AUTO_REVIEW_MODEL,
     CODEX_IMAGE_15K_MODEL,
 ]
 CODEX_STANDARD_ALLOWED_MODELS = [
-    model for model in CODEX_ALLOWED_MODELS if model not in CONTROLLED_CODEX_MODEL_ALIASES
+    model for model in CODEX_ALLOWED_MODELS
+    if model not in CONTROLLED_CODEX_MODEL_ALIASES and model not in ZWACA_GEMINI_MODELS
 ]
 CODEX_DEFAULT_MODEL = "gpt-6.1-sol"
 CODEX_CHAT_FALLBACK_MODEL = "gpt-5.4-mini"
@@ -2966,7 +2975,7 @@ def sync_tokens(
             continue
         if name == CODEX_AUTO_TOKEN_NAME or name in TOKEN_PROFILES["codex"]:
             candidates = (
-                list(SPECIAL_TEXT_ALLOWED_MODELS) + list(GPT62_MODELS)
+                [*SPECIAL_TEXT_ALLOWED_MODELS, *GPT62_MODELS, *(m for m in profiles["codex"] if m in ZWACA_GEMINI_MODELS)]
                 if raw_group == SPECIAL_TEXT_GROUP
                 else profiles["codex"]
             )
@@ -3009,7 +3018,7 @@ def sync_user_codex_tokens(
     routable_by_group: dict[str, set[str]] | None = None,
 ) -> dict[str, int]:
     names = TOKEN_PROFILES["codex"]
-    required_models = profiles["codex"] if profiles and profiles.get("codex") else CODEX_ALLOWED_MODELS
+    required_models = profiles["codex"] if profiles and profiles.get("codex") else [m for m in CODEX_ALLOWED_MODELS if m not in ZWACA_GEMINI_MODELS]
     name_predicates = [
         "name IN (" + ", ".join(sql_quote(name) for name in names) + ")",
         *[
@@ -3027,7 +3036,12 @@ def sync_user_codex_tokens(
     )
     token_updates: list[tuple[str, str, str]] = []
     for token_id, token_key, raw_limits, raw_enabled, raw_group in token_rows:
-        candidates = list(SPECIAL_TEXT_ALLOWED_MODELS) + list(GPT62_MODELS) if raw_group == SPECIAL_TEXT_GROUP else required_models
+        candidates = required_models
+        if raw_group == SPECIAL_TEXT_GROUP:
+            candidates = [
+                *SPECIAL_TEXT_ALLOWED_MODELS, *GPT62_MODELS,
+                *(model for model in required_models if model in ZWACA_GEMINI_MODELS),
+            ]
         if routable_by_group is not None:
             candidates = [
                 model for model in candidates if model not in CONTROLLED_CODEX_MODEL_ALIASES
@@ -3316,6 +3330,16 @@ def sync_abilities() -> None:
     grok_channel_model_by_tag = dict(GROK_CHANNEL_MODEL_BY_TAG)
     grok_channel_tags = set(GROK_CHANNEL_TAGS)
     grok_channel_tags_sql = ", ".join(sql_quote(tag) for tag in GROK_CHANNEL_TAGS)
+    zwaca_tags_sql = ", ".join(sql_quote(tag) for tag in ZWACA_MODEL_BY_CHANNEL)
+    zwaca_models_sql = ", ".join(sql_quote(model) for model in ZWACA_GEMINI_MODELS)
+    zwaca_public_groups = sql_quote(",".join(ZWACA_GROUPS))
+    zwaca_route_predicate = " OR ".join(
+        "(model = " + sql_quote(model) + " AND channel_id IN (SELECT id FROM channels "
+        "WHERE status=1 AND type=1 AND tag=" + sql_quote(tag)
+        + " AND base_url=" + sql_quote(ZWACA_URL) + " AND models=" + sql_quote(model)
+        + " AND `group`=" + zwaca_public_groups + "))"
+        for tag, model in ZWACA_MODEL_BY_CHANNEL.items()
+    )
     grok_text_models = set(GROK_TEXT_MODELS)
     grok_text_models_sql = ", ".join(sql_quote(model) for model in GROK_TEXT_MODELS)
     grok46_media_channel_model_by_tag = dict(GROK46_MEDIA_CHANNEL_MODEL_BY_TAG)
@@ -3333,6 +3357,7 @@ def sync_abilities() -> None:
             *GROK_CHANNEL_TAGS,
             *GROK46_MEDIA_CHANNEL_MODEL_BY_TAG,
             KIMI_K3_CHANNEL_TAG,
+            *ZWACA_MODEL_BY_CHANNEL,
             GPT6_ASTRA_CHANNEL_TAG,
             *GPT6_MANAGED_CHANNEL_TAGS,
             *CLAUDE_CHANNEL_GROUPS,
@@ -3399,7 +3424,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + discount_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql
+        + astra_channel_tags_sql + ", " + zwaca_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(DISCOUNT_TEXT_GROUP)
@@ -3427,7 +3452,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + special_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql
+        + astra_channel_tags_sql + ", " + zwaca_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(SPECIAL_TEXT_GROUP)
@@ -3443,7 +3468,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + plus_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql
+        + astra_channel_tags_sql + ", " + zwaca_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(PLUS_TEXT_GROUP)
@@ -3583,6 +3608,8 @@ def sync_abilities() -> None:
     for channel_id, raw_models, _priority, _weight, tag, raw_groups in channel_rows:
         channel_groups = [item.strip() for item in raw_groups.split(",") if item.strip()]
         channel_models = [item.strip() for item in raw_models.split(",") if item.strip()]
+        if tag in ZWACA_MODEL_BY_CHANNEL:
+            continue
         if tag == SEEDREAM55_CHANNEL_TAG:
             sync_groups = list(SEEDREAM55_PUBLIC_GROUPS) if (
                 channel_models == [SEEDREAM55_MODEL] and
@@ -3793,7 +3820,7 @@ def sync_abilities() -> None:
                 and group not in ISOLATED_CLAUDE_GROUPS
             ]
         for model in channel_models:
-            if model in completion_only_models:
+            if model in ZWACA_GEMINI_MODELS or model in completion_only_models:
                 continue
             if (model == SEEDREAM55_MODEL) != (tag == SEEDREAM55_CHANNEL_TAG):
                 continue
@@ -3956,7 +3983,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + ");",
+            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + discount_channel_tags_sql
@@ -3998,7 +4025,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + ");",
+            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + special_channel_tags_sql
@@ -4040,7 +4067,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + ");",
+            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + plus_channel_tags_sql
@@ -4247,6 +4274,12 @@ def sync_abilities() -> None:
             f"AND a.`group` = {sql_quote(CLAUDE_COMPLETION_GROUP)} "
             f"AND COALESCE(a.tag, '') = {sql_quote(tag)});"
         )
+    statements.append(
+        "UPDATE abilities SET enabled=0 WHERE (model IN (" + zwaca_models_sql
+        + ") OR channel_id IN (SELECT id FROM channels WHERE tag IN (" + zwaca_tags_sql + ")))"
+        " AND NOT ((`group` IN (" + ", ".join(sql_quote(group) for group in ZWACA_GROUPS)
+        + ")) AND (" + zwaca_route_predicate + "));"
+    )
     statements.append("COMMIT;")
     mysql_exec("\n".join(statements))
     if invalid_discount_channels:

@@ -52,6 +52,19 @@ func TestApplyUpstreamCostBillingConvertsCNYPlusMarkup(t *testing.T) {
 	require.Equal(t, 540000, quota)
 }
 
+func TestApplyUpstreamCostBillingKeepsZwacaGeminiMarketplacePrice(t *testing.T) {
+	t.Setenv(upstreamCostChannelCurrenciesEnvName, "21:CNY")
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "gemini-4-neon",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 21},
+	}
+	quota, result := ApplyUpstreamCostBilling(info, &dto.Usage{CostCNY: 7.3}, 321)
+
+	require.False(t, result.Applied)
+	require.Equal(t, "gemini_static_pricing", result.FallbackReason)
+	require.Equal(t, 321, quota)
+}
+
 func TestApplyUpstreamCostBillingFallsBackWhenCostMissing(t *testing.T) {
 	t.Setenv(upstreamCostChannelCurrenciesEnvName, "23:USD")
 	quota, result := ApplyUpstreamCostBilling(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 23}}, &dto.Usage{

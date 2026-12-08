@@ -900,9 +900,12 @@ export const calculateModelPrice = ({
     }
   }
 
-  // GPT-6 models may route through the default, plus, or discount chain, but
-  // their Model Plaza price is fixed at 1x for every chain.
-  if (['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'].includes(String(record?.model_name || '').trim().toLowerCase())) {
+  // These models keep the same marketplace price across routing groups.
+  if ([
+    'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra',
+    'gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen',
+    'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash',
+  ].includes(String(record?.model_name || '').trim().toLowerCase())) {
     usedGroupRatio = 1;
   }
   if (['精准放大', '创意放大', 'doubao-seedream-5-5-261028'].includes(record?.model_name)) {

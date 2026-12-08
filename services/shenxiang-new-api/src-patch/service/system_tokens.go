@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -228,15 +229,17 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 				if profile.Mode == "codex" {
 					textTokenGroup = tokenGroup
 				}
-				profileModels := systemTokenModelsForGroup(profile, tokenGroup)
 				updates := map[string]interface{}{}
-				if !token.ModelLimitsEnabled {
-					updates["model_limits_enabled"] = true
-					updates["model_limits"] = strings.Join(profileModels, ",")
-				} else if profile.Mode == "grok" || profile.Mode == "claude" ||
+				if !token.ModelLimitsEnabled || profile.Mode == "grok" || profile.Mode == "claude" ||
 					(profile.Mode == "codex" && tokenGroup == SpecialPricingGroupName) {
-					nextLimits := systemTokenModelLimits(token.ModelLimits, profile, tokenGroup, profileModels)
-					if nextLimits != token.ModelLimits {
+					profileModels, err := systemTokenModelsWithActiveGemini(tx, profile, tokenGroup)
+					if err != nil {
+						return err
+					}
+					if !token.ModelLimitsEnabled {
+						updates["model_limits_enabled"] = true
+						updates["model_limits"] = strings.Join(profileModels, ",")
+					} else if nextLimits := systemTokenModelLimits(token.ModelLimits, profile, tokenGroup, profileModels); nextLimits != token.ModelLimits {
 						updates["model_limits"] = nextLimits
 					}
 				}
@@ -273,6 +276,10 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 			if err != nil {
 				return err
 			}
+			profileModels, err := systemTokenModelsWithActiveGemini(tx, profile, tokenGroup)
+			if err != nil {
+				return err
+			}
 			newToken := model.Token{
 				UserId:             user.Id,
 				Key:                key,
@@ -284,7 +291,7 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 				RemainQuota:        0,
 				UnlimitedQuota:     true,
 				ModelLimitsEnabled: true,
-				ModelLimits:        strings.Join(systemTokenModelsForGroup(profile, tokenGroup), ","),
+				ModelLimits:        strings.Join(profileModels, ","),
 				Group:              tokenGroup,
 				CrossGroupRetry:    profile.Mode != "grok" && !profile.isCodex() && profile.Mode != "claude",
 			}
@@ -361,6 +368,51 @@ func systemTokenModelsForGroup(profile SystemTokenProfile, group string) []strin
 		return mustPublicClaudeTokenModels(group)
 	}
 	return profile.Models
+}
+
+func systemTokenModelsWithActiveGemini(tx *gorm.DB, profile SystemTokenProfile, group string) ([]string, error) {
+	models := systemTokenModelsForGroup(profile, group)
+	if !profile.isCodex() {
+		return models, nil
+	}
+	return appendActiveZwacaGeminiModels(tx, models, group)
+}
+
+func SpecialCodexTokenModelsWithActiveGemini(tokenName string) ([]string, error) {
+	return appendActiveZwacaGeminiModels(model.DB, SpecialCodexTokenModels(tokenName), SpecialPricingGroupName)
+}
+
+func appendActiveZwacaGeminiModels(tx *gorm.DB, models []string, group string) ([]string, error) {
+	if tx == nil {
+		return models, nil
+	}
+	var enabled []struct{ Model, Tag string }
+	err := tx.Model(&model.Ability{}).
+		Select("abilities.model, channels.tag").
+		Joins("JOIN channels ON channels.id = abilities.channel_id").
+		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "group"}, Values: tokenGroupValues(group)}).
+		Where("abilities.enabled = ? AND channels.status = ? AND channels.type = ? AND channels.tag LIKE ?",
+			true, common.ChannelStatusEnabled, constant.ChannelTypeOpenAI, "xingren-zwaca-%").
+		Distinct().Order("abilities.model").Scan(&enabled).Error
+	if err != nil {
+		return nil, err
+	}
+	models = append([]string(nil), models...)
+	for _, route := range enabled {
+		if route.Tag == "xingren-zwaca-"+route.Model && IsZwacaGeminiModel(route.Model) {
+			models = append(models, route.Model)
+		}
+	}
+	return models, nil
+}
+
+func tokenGroupValues(group string) []interface{} {
+	groups := strings.Split(group, ",")
+	values := make([]interface{}, 0, len(groups))
+	for _, item := range groups {
+		values = append(values, strings.TrimSpace(item))
+	}
+	return values
 }
 
 func systemTokenModelLimits(existing string, profile SystemTokenProfile, group string, models []string) string {

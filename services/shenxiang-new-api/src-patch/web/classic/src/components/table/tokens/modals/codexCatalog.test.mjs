@@ -22,6 +22,35 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
   assert.throws(() => buildCodexConfig(buildCodexCatalog([])));
 });
 
+test('exports exact authorized Gemini slugs with text-only capabilities', () => {
+  const expected = {
+    'gemini-3.6-flash': 'Gemini 3.6 Flash',
+    'gemini-3.7-flash': 'Gemini 3.7 Flash',
+    'gemini-3.8-flash': 'Gemini 3.8 Flash',
+    'gemini-4-argon': 'Gemini 4 Argon',
+    'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+    'gemini-4-neon': 'Gemini 4 Neon',
+  };
+  const { models } = buildCodexCatalog([
+    ...Object.keys(expected).map((id) => ({ id })),
+    { id: 'gemini-3.8-flash-low' },
+    { id: 'gemini-3.1-flash-image' },
+    { id: 'gemini-4-carbon' },
+  ]);
+  assert.deepEqual(Object.fromEntries(models.map(({ slug, display_name }) => [slug, display_name])), expected);
+  for (const model of models) {
+    assert.deepEqual(model.input_modalities, ['text']);
+    assert.deepEqual(model.supported_reasoning_levels, []);
+    assert.equal(model.default_reasoning_level, undefined);
+    assert.equal(model.apply_patch_tool_type, undefined);
+    assert.equal(model.supports_parallel_tool_calls, false);
+  }
+  const verifiedModels = Object.keys(expected).filter((id) => id !== 'gemini-4-argon');
+  const scoped = buildCodexCatalog(verifiedModels.map((id) => ({ id })));
+  assert.deepEqual(scoped.models.map(({ slug }) => slug), verifiedModels);
+  assert.match(buildCodexConfig(scoped), /^model = "gemini-3\.6-flash"\n/);
+});
+
 test('enables image attachments for Opus 5.5 and existing GPT vision models', () => {
   const { models } = buildCodexCatalog([
     { id: 'claude-opus-5-5' }, { id: 'claude-opus-9' },
