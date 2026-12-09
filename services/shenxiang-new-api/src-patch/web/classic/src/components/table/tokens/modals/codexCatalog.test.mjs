@@ -45,10 +45,21 @@ test('exports exact authorized Gemini slugs with text-only capabilities', () => 
     { id: 'gemini-4-carbon' },
   ]);
   assert.deepEqual(Object.fromEntries(models.map(({ slug, display_name }) => [slug, display_name])), expected);
+  const defaultEfforts = {
+    'gemini-3.6-flash': 'medium',
+    'gemini-3.7-flash': 'medium',
+    'gemini-3.8-flash': 'medium',
+    'gemini-4-hydrogen': 'low',
+    'gemini-4-neon': 'medium',
+  };
   for (const model of models) {
     assert.deepEqual(model.input_modalities, ['text']);
-    assert.deepEqual(model.supported_reasoning_levels, []);
-    assert.equal(model.default_reasoning_level, undefined);
+    const defaultEffort = defaultEfforts[model.slug];
+    assert.deepEqual(model.supported_reasoning_levels, defaultEffort
+      ? ['low', 'medium', 'high'].map((effort) => ({ effort, description: effort }))
+      : []);
+    assert.equal(model.default_reasoning_level, defaultEffort);
+    assert.equal(model.supports_reasoning_summaries, false);
     assert.equal(model.apply_patch_tool_type, undefined);
     assert.equal(model.supports_parallel_tool_calls, false);
   }
@@ -106,4 +117,15 @@ test('exports the legacy three-level token budget for Haiku', () => {
   assert.deepEqual(haiku.supported_reasoning_levels.map(({ effort }) => effort), ['low', 'medium', 'high']);
   assert.equal(haiku.default_reasoning_level, 'medium');
   assert.equal(haiku.supports_reasoning_summaries, true);
+});
+
+test('selects an approval model only when the token can list it', () => {
+  const ids = ['codex-auto-review', 'gpt-5.6-sol', 'gpt-6.2-sol', 'gemini-4-neon'];
+  for (const [index, expected] of [...ids.slice(0, -1), undefined].entries()) {
+    const { models } = buildCodexCatalog(ids.slice(index).map((id) => ({ id })));
+    assert.equal(models.length, ids.length - index);
+    for (const model of models) {
+      assert.equal(model.auto_review_model_override, expected);
+    }
+  }
 });

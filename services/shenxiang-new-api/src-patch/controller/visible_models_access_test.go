@@ -72,6 +72,52 @@ func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 	require.Equal(t, []string{"text"}, catalog[2].Modalities)
 }
 
+func TestCodexCatalogAdvertisesReasoningForPublishedGeminiModels(t *testing.T) {
+	for name, defaultEffort := range map[string]string{
+		"gemini-4-neon":     "medium",
+		"gemini-4-hydrogen": "low",
+		"gemini-3.8-flash":  "medium",
+		"gemini-3.7-flash":  "medium",
+		"gemini-3.6-flash":  "medium",
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := codexNativeModel(name)
+			require.Equal(t, []gin.H{
+				{"effort": "low", "description": "low"},
+				{"effort": "medium", "description": "medium"},
+				{"effort": "high", "description": "high"},
+			}, model["supported_reasoning_levels"])
+			require.Equal(t, defaultEffort, model["default_reasoning_level"])
+			require.Equal(t, false, model["supports_reasoning_summaries"])
+		})
+	}
+	argon := codexNativeModel("gemini-4-argon")
+	require.Empty(t, argon["supported_reasoning_levels"])
+	require.NotContains(t, argon, "default_reasoning_level")
+}
+
+func TestCodexCatalogSelectsOnlyVisibleApprovalModels(t *testing.T) {
+	for _, tt := range []struct {
+		visible  []string
+		reviewer string
+	}{
+		{[]string{"gemini-4-neon", "gpt-5.6-sol", "gpt-6.2-sol", "codex-auto-review"}, "codex-auto-review"},
+		{[]string{"gemini-4-neon", "gpt-5.6-sol", "gpt-6.2-sol"}, "gpt-5.6-sol"},
+		{[]string{"gemini-4-neon", "gpt-6.2-sol"}, "gpt-6.2-sol"},
+		{[]string{"gemini-4-neon"}, ""},
+	} {
+		catalog := buildCodexNativeModels(tt.visible)
+		require.Len(t, catalog, len(tt.visible))
+		for _, model := range catalog {
+			if tt.reviewer == "" {
+				require.NotContains(t, model, "auto_review_model_override")
+			} else {
+				require.Equal(t, tt.reviewer, model["auto_review_model_override"])
+			}
+		}
+	}
+}
+
 func TestListVisibleModelsOnlyReturnsTokenLimitedRoutableModels(t *testing.T) {
 	withSelfUseModeEnabled(t)
 	db := setupModelListControllerTestDB(t)

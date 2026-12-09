@@ -10,7 +10,15 @@ const GEMINI_MODELS = new Map([
   ['gemini-3.7-flash', 'Gemini 3.7 Flash'],
   ['gemini-3.6-flash', 'Gemini 3.6 Flash'],
 ]);
+const GEMINI_REASONING_MODELS = new Set([
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+]);
 const PREFERRED_MODEL = 'gpt-6.1-sol';
+const REVIEWER_PRIORITY = ['codex-auto-review', 'gpt-5.6-sol', 'gpt-6.2-sol'];
 const STANDARD_EFFORTS = ['low', 'medium', 'high'];
 const ADAPTIVE_EFFORTS = [...STANDARD_EFFORTS, 'xhigh', 'max'];
 const CLAUDE_EFFORTS = {
@@ -33,6 +41,7 @@ export function buildCodexCatalog(rows) {
     ),
   );
   const ordered = [...ids].sort((a, b) => a.localeCompare(b));
+  const reviewer = REVIEWER_PRIORITY.find((id) => ids.has(id));
   if (ids.has(PREFERRED_MODEL)) {
     ordered.splice(ordered.indexOf(PREFERRED_MODEL), 1);
     ordered.unshift(PREFERRED_MODEL);
@@ -47,7 +56,9 @@ export function buildCodexCatalog(rows) {
       const displayName = claude
         ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}`
         : geminiName ?? id;
-      const efforts = openai ? STANDARD_EFFORTS : (CLAUDE_EFFORTS[id] ?? []);
+      const efforts = openai || GEMINI_REASONING_MODELS.has(id)
+        ? STANDARD_EFFORTS
+        : (CLAUDE_EFFORTS[id] ?? []);
       return {
         slug: id,
         display_name: displayName,
@@ -58,7 +69,8 @@ export function buildCodexCatalog(rows) {
         shell_type: 'shell_command',
         base_instructions: 'You are Codex, a coding assistant. Use the available tools to carry out the user’s request and verify your work.',
         supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })),
-        ...(efforts.length ? { default_reasoning_level: 'medium' } : {}),
+        ...(reviewer ? { auto_review_model_override: reviewer } : {}),
+        ...(efforts.length ? { default_reasoning_level: id === 'gemini-4-hydrogen' ? 'low' : 'medium' } : {}),
         ...(openai ? { apply_patch_tool_type: 'freeform' } : {}),
         supports_reasoning_summaries: Boolean(claude && efforts.length),
         support_verbosity: false,

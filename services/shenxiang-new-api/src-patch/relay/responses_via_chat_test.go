@@ -175,8 +175,9 @@ func TestCodexClaudeRejectsTruncatedToolCall(t *testing.T) {
 
 type zwacaHydrogenChatFixture struct {
 	openai.Adaptor
-	t    *testing.T
-	turn int
+	t              *testing.T
+	turn           int
+	expectedEffort string
 }
 
 func (a *zwacaHydrogenChatFixture) DoRequest(_ *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (any, error) {
@@ -186,7 +187,7 @@ func (a *zwacaHydrogenChatFixture) DoRequest(_ *gin.Context, info *relaycommon.R
 	var req dto.GeneralOpenAIRequest
 	require.NoError(a.t, json.NewDecoder(body).Decode(&req))
 	require.Equal(a.t, zwacaHydrogenModel, req.Model)
-	require.Equal(a.t, "low", req.ReasoningEffort)
+	require.Equal(a.t, a.expectedEffort, req.ReasoningEffort)
 	require.NotNil(a.t, req.StreamOptions)
 	require.True(a.t, req.StreamOptions.IncludeUsage)
 	require.Equal(a.t, "system", req.Messages[0].Role)
@@ -246,13 +247,33 @@ func TestResponsesChatCompatZwacaHydrogen(t *testing.T) {
 	protocol := responsesBridgeForChannel(info, tag)
 	require.Equal(t, responsesBridgeZwacaHydrogen, protocol)
 
-	adaptor := &zwacaHydrogenChatFixture{t: t}
+	for _, effort := range []string{"", "low", "medium", "high"} {
+		name := effort
+		if name == "" {
+			name = "default"
+		}
+		t.Run(name, func(t *testing.T) {
+			testZwacaHydrogenToolRoundTrip(t, info, protocol, effort)
+		})
+	}
+}
+
+func testZwacaHydrogenToolRoundTrip(t *testing.T, info *relaycommon.RelayInfo, protocol responsesBridgeProtocol, effort string) {
+	t.Helper()
+	expectedEffort := effort
+	if expectedEffort == "" {
+		expectedEffort = "low"
+	}
+	adaptor := &zwacaHydrogenChatFixture{t: t, expectedEffort: expectedEffort}
 	stream := true
 	req := &dto.OpenAIResponsesRequest{
 		Model:  zwacaHydrogenModel,
 		Stream: &stream,
 		Tools:  json.RawMessage(`[{"type":"function","name":"lookup","parameters":{"type":"object"}},{"type":"namespace","name":"unsupported","tools":[]}]`),
 		Input:  json.RawMessage(`[{"type":"message","role":"developer","content":[{"type":"input_text","text":"use lookup"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"look up x"}]}]`),
+	}
+	if effort != "" {
+		req.Reasoning = &dto.Reasoning{Effort: effort}
 	}
 	run := func() string {
 		recorder := httptest.NewRecorder()

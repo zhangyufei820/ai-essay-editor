@@ -2,6 +2,7 @@ package controller
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 )
 
 const preferredCodexModel = "gpt-6.1-sol"
+
+var codexReviewerPriority = []string{"codex-auto-review", "gpt-5.6-sol", "gpt-6.2-sol"}
 
 var (
 	codexClientVersion = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[A-Za-z0-9.-]{1,32})?$`)
@@ -34,10 +37,20 @@ func buildCodexNativeModels(visibleNames []string) []gin.H {
 		return names[i] < names[j]
 	})
 	catalog := make([]gin.H, 0, len(names))
+	reviewer := ""
+	for _, candidate := range codexReviewerPriority {
+		if slices.Contains(names, candidate) {
+			reviewer = candidate
+			break
+		}
+	}
 	for _, name := range names {
 		model := codexNativeModel(name)
 		if model != nil {
 			model["priority"] = len(catalog)
+			if reviewer != "" {
+				model["auto_review_model_override"] = reviewer
+			}
 			catalog = append(catalog, model)
 		}
 	}
@@ -66,7 +79,8 @@ func codexNativeModel(name string) gin.H {
 	case "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
 		"claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5":
 		efforts = []string{"low", "medium", "high", "xhigh", "max"}
-	case "claude-haiku-4-5-20251001":
+	case "claude-haiku-4-5-20251001", "gemini-4-neon", "gemini-4-hydrogen",
+		"gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash":
 		efforts = []string{"low", "medium", "high"}
 	default:
 		if gpt {
@@ -101,6 +115,10 @@ func codexNativeModel(name string) gin.H {
 	}
 	if len(efforts) > 0 {
 		result["default_reasoning_level"] = "medium"
+		if name == "gemini-4-hydrogen" {
+			// Match the default used by the Hydrogen Chat Completions bridge.
+			result["default_reasoning_level"] = "low"
+		}
 	}
 	if gpt {
 		result["apply_patch_tool_type"] = "freeform"
