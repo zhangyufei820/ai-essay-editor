@@ -1,12 +1,13 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
+	"image/jpeg"
+	"image/png"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -73,6 +74,10 @@ func configureNanoBanana3ImageRequest(request *dto.GeminiChatRequest, options dt
 }
 
 func ValidateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, response dto.GeminiChatResponse) ([]dto.ImageData, error) {
+	return validateNanoBanana3ImageData(c, request, response, false)
+}
+
+func validateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, response dto.GeminiChatResponse, allowPNGConversion bool) ([]dto.ImageData, error) {
 	var images []dto.ImageData
 	for _, candidate := range response.Candidates {
 		for _, part := range candidate.Content.Parts {
@@ -99,10 +104,34 @@ func ValidateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, res
 		return nil, errors.New("Nano Banana 3 返回的图片尺寸与请求不符")
 	}
 	if requested := options.ImageConfig.ImageOutputOptions; requested != nil && requested.MimeType != "" && requested.MimeType != "image/"+format {
-		return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
+		if !allowPNGConversion || requested.MimeType != "image/png" || format != "jpeg" || options.ImageConfig.Background == "TRANSPARENT" {
+			return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
+		}
+		// The size gate above bounds decoding and prevents converting a downgraded image.
+		pngData, err := nanoBanana3JPEGToPNG(images[0].B64Json)
+		if err != nil {
+			return nil, err
+		}
+		images[0].B64Json = pngData
 	}
 	service.RecordNanoBanana3ImageOutput(c, options.BillingSize, len(images))
 	return images, nil
+}
+
+func nanoBanana3JPEGToPNG(data string) (string, error) {
+	decoded, err := jpeg.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	if err != nil {
+		return "", errors.New("Nano Banana 3 返回的图片格式与请求不符")
+	}
+	var output bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := encoder.Encode(&output, decoded); err != nil {
+		return "", errors.New("Nano Banana 3 无法转换为 PNG")
+	}
+	if base64.StdEncoding.EncodedLen(output.Len()) > nanoBanana3ResponseBytes {
+		return "", errors.New("Nano Banana 3 转换后的图片过大")
+	}
+	return base64.StdEncoding.EncodeToString(output.Bytes()), nil
 }
 
 func nanoBanana3OutputFitsRequest(config image.Config, options dto.NanoBanana3ImageOptions) bool {

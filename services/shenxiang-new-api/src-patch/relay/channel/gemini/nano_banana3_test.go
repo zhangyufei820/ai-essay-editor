@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -75,4 +78,57 @@ func TestNanoBanana3ValidatesOneOutputBeforeBilling(t *testing.T) {
 	response.Candidates[0].Content.Parts = append(response.Candidates[0].Content.Parts, render)
 	_, err = ValidateNanoBanana3ImageData(ctx, request, response)
 	require.ErrorContains(t, err, "未返回一张可用图片")
+}
+
+func TestNanoBanana3ImageRelayDeliversRequestedPNG(t *testing.T) {
+	var upstream bytes.Buffer
+	require.NoError(t, jpeg.Encode(&upstream, image.NewGray(image.Rect(0, 0, 4096, 4096)), nil))
+	response := func(data []byte) io.ReadCloser {
+		body, err := json.Marshal(dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{
+			{Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{
+				{InlineData: &dto.GeminiInlineData{
+					MimeType: "image/jpeg",
+					Data:     base64.StdEncoding.EncodeToString(data),
+				}},
+			}}},
+		}})
+		require.NoError(t, err)
+		return io.NopCloser(bytes.NewReader(body))
+	}
+	for _, tc := range []struct {
+		name   string
+		size   string
+		config string
+		data   []byte
+		reject string
+	}{
+		{"converts a valid 4K JPEG", "4K", `{"imageConfig":{"imageOutputOptions":{"mimeType":"image/png"}}}`, upstream.Bytes(), ""},
+		{"rejects JPEG for transparent PNG", "4K", `{"imageConfig":{"background":"TRANSPARENT"}}`, upstream.Bytes(), "图片格式与请求不符"},
+		{"rejects corrupt JPEG", "4K", `{"imageConfig":{"imageOutputOptions":{"mimeType":"image/png"}}}`, upstream.Bytes()[:1024], "图片格式与请求不符"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/pg/images/generations", nil)
+			info := &relaycommon.RelayInfo{
+				Request: &dto.ImageRequest{
+					Model: dto.NanoBanana3Model, ImageSize: tc.size, GenerationConfig: json.RawMessage(tc.config),
+				},
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: dto.NanoBanana3Model},
+			}
+			_, relayErr := GeminiImageHandler(ctx, info, &http.Response{StatusCode: http.StatusOK, Body: response(tc.data)})
+			if tc.reject != "" {
+				require.ErrorContains(t, relayErr, tc.reject)
+				require.Empty(t, recorder.Body.String())
+				return
+			}
+			require.Nil(t, relayErr)
+			var result dto.ImageResponse
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+			require.Len(t, result.Data, 1)
+			delivered, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(result.Data[0].B64Json)))
+			require.NoError(t, err)
+			require.Equal(t, image.Rect(0, 0, 4096, 4096), delivered.Bounds())
+		})
+	}
 }

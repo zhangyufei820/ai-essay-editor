@@ -1754,7 +1754,7 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		}
 		if isNanoBanana3 {
 			request, _ := info.Request.(*dto.ImageRequest)
-			images, err := ValidateNanoBanana3ImageData(c, request, chatResponse)
+			images, err := validateNanoBanana3ImageData(c, request, chatResponse, true)
 			if err != nil {
 				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 			}
