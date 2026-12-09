@@ -90,6 +90,7 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         with (
             patch.object(completion.sync, "active_groups", return_value=["default", "kiro-stable"]),
             patch.object(completion.sync, "monitor_disabled_ability_pairs", return_value=set()),
+            patch.object(completion.sync, "banana3_channel_state", return_value=(0, "absent")),
             patch.object(completion.sync, "mysql", side_effect=[channels, [[model]]]),
             patch.object(completion.sync, "mysql_exec") as write,
         ):
@@ -147,6 +148,7 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         with (
             patch.object(completion.sync, "active_groups", return_value=["default", "kiro-stable"]),
             patch.object(completion.sync, "monitor_disabled_ability_pairs", return_value=set()),
+            patch.object(completion.sync, "banana3_channel_state", return_value=(0, "absent")),
             patch.object(completion.sync, "mysql", side_effect=[channels, [[model]]]),
             patch.object(completion.sync, "mysql_exec") as write,
         ):
