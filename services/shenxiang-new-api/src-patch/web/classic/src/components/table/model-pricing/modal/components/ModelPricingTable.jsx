@@ -163,7 +163,14 @@ const ModelPricingTable = ({
           <div className='space-y-1'>
             {items.map((item) => (
               <div key={item.key}>
-                <div className='font-semibold text-orange-600'>
+                <div
+                  className={item.unavailable ? undefined : 'font-semibold text-orange-600'}
+                  style={
+                    item.unavailable
+                      ? { color: 'var(--semi-color-text-2)' }
+                      : undefined
+                  }
+                >
                   {item.label} {item.value}
                 </div>
                 <div className='text-xs text-gray-500'>{item.suffix}</div>

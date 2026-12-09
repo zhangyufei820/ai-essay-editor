@@ -387,6 +387,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	if dto.IsNanoBanana3Model(relayInfo.OriginModelName) {
+		if err := prepareNanoBanana3Relay(c, relayInfo); err != nil {
+			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			return
+		}
+	}
+
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
 	// Avoid building huge CombineText (strings.Join) when token counting and sensitive check are both disabled.
@@ -487,6 +494,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = channelErr
 			break
 		}
+		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) && !isNanoBanana3RelayChannel(channel) {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("Nano Banana 3 渠道暂不可用"), types.ErrorCodeInvalidRequest, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			break
+		}
 		if fallbackBillingErr := prepareTokenGroupFallbackBilling(c, relayInfo, meta); fallbackBillingErr != nil {
 			newAPIError = fallbackBillingErr
 			relayInfo.LastError = fallbackBillingErr
@@ -535,6 +546,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.LastError = newAPIError
 
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
+		// A failed image POST may have been accepted and billed upstream.
+		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) {
+			c.Header("X-AIPHUI-Retryable", "false")
+			break
+		}
 		if c.GetBool(service.Seedream55ReservationCheckpointedKey) {
 			break
 		}

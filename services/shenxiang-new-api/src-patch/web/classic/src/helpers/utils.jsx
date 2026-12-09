@@ -27,8 +27,25 @@ import {
 } from '../constants/playground.constants';
 import { TABLE_COMPACT_MODES_KEY } from '../constants';
 import { MOBILE_BREAKPOINT } from '../hooks/common/useIsMobile';
+import {
+  NANO_BANANA_3_MODEL,
+  NANO_BANANA_3_OUTPUT_CNY,
+} from '../constants/nanoBanana3Pricing';
 
 const PRICING_DISPLAY_OVERRIDES = {
+  [NANO_BANANA_3_MODEL]: {
+    fixed_group_ratio: 1,
+    price_components: [
+      ...Object.entries(NANO_BANANA_3_OUTPUT_CNY).map(([size, cny]) => ({
+        key: size,
+        label: size,
+        value: `¥${cny.toFixed(3)}`,
+      })),
+      { key: '8K', label: '8K', value: '预留，暂未开放', unavailable: true },
+    ],
+    price_unit_label: '',
+    billing_label: '按图片张数与尺寸计费',
+  },
   'doubao-seedream-5-5-261028': {
     price_components: [
       { key: 'reference', label: '参考图', value: '¥0.042' },
@@ -916,7 +933,7 @@ export const calculateModelPrice = ({
     return {
       priceComponents: displayOverride.price_components,
       usedGroup,
-      usedGroupRatio,
+      usedGroupRatio: displayOverride.fixed_group_ratio ?? usedGroupRatio,
     };
   }
 
@@ -1064,9 +1081,15 @@ export const getModelPriceItems = (
   quotaDisplayType = 'USD',
 ) => {
   if (priceData.priceComponents) {
-    return priceData.priceComponents.map(({ key, label, value }) => ({
-      key, label: t(label), value, suffix: ' / ' + t('张'),
-    }));
+    return priceData.priceComponents.map(
+      ({ key, label, value, unavailable }) => ({
+        key,
+        label: t(label),
+        value: unavailable ? t(value) : value,
+        suffix: unavailable ? '' : ' / ' + t('张'),
+        unavailable,
+      }),
+    );
   }
   if (priceData.isDynamicPricing) {
     return [
@@ -1293,7 +1316,14 @@ export const formatPriceInfo = (priceData, t, quotaDisplayType = 'USD') => {
   return (
     <>
       {items.map((item) => (
-        <span key={item.key} style={{ color: 'var(--semi-color-text-1)' }}>
+        <span
+          key={item.key}
+          style={{
+            color: item.unavailable
+              ? 'var(--semi-color-text-2)'
+              : 'var(--semi-color-text-1)',
+          }}
+        >
           {item.label} {item.value}
           {item.suffix}
         </span>

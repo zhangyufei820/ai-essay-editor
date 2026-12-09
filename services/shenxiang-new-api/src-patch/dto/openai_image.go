@@ -173,6 +173,10 @@ func (i *ImageRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		imagePriceCNY = priceCNY
 	} else if isStableImage2Model(i.Model) {
 		imagePriceCNY = 0.17
+	} else if IsNanoBanana3Model(i.Model) {
+		if size, err := NanoBanana3ImageSize(i); err == nil {
+			imagePriceCNY, _ = NanoBanana3PriceCNY(size)
+		}
 	}
 
 	// n is NOT included here; it is handled via OtherRatio("n") in

@@ -1292,9 +1292,11 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         }[key].copy()
         self.module.option_value = lambda key: "7.3" if key == "USDExchangeRate" else ""
         self.module.upsert_json_option = lambda key, values: captured_options.update({key: values})
+        self.module.banana3_channel_state = lambda: (90, "published")
 
         self.module.sync_public_image_pricing()
 
+        self.assertAlmostEqual(captured_options["ModelPrice"][self.module.BANANA3_MODEL], 0.018082191781, places=12)
         self.assertAlmostEqual(
             captured_options["ModelPrice"]["特价 image-2"],
             0.008219178082,

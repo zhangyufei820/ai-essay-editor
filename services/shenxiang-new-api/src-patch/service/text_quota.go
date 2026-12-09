@@ -405,9 +405,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	responseStreamOutputSent := ctx.GetBool("response_stream_output_sent")
 	responseCompletedSeen := ctx.GetBool("response_completed_seen")
 
+	isNanoBanana3 := dto.IsNanoBanana3Model(relayInfo.OriginModelName)
+	banana3Output, banana3Delivered := getNanoBanana3Output(ctx)
+
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
-	if originUsage != nil {
+	if originUsage != nil && !isNanoBanana3 {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
 			tieredUsedVars = billingexpr.UsedVars(snap.ExprString)
@@ -421,9 +424,17 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	var upstreamCostBilling *UpstreamCostBillingResult
 	seedreamBill := GetSeedream55Billing(ctx)
-	if seedreamBill != nil {
+	switch {
+	case seedreamBill != nil:
 		summary.Quota = seedreamBill.Quota(seedreamBill.ActualOutputs)
-	} else {
+	case isNanoBanana3:
+		summary.Quota = 0
+		if banana3Delivered {
+			// Exactly one output has been validated, and its tier matches the
+			// amount reserved before the upstream request.
+			summary.Quota = relayInfo.PriceData.QuotaToPreConsume
+		}
+	default:
 		summary.Quota, upstreamCostBilling = ApplyUpstreamCostBilling(relayInfo, usage, summary.Quota)
 	}
 	if upstreamCostLog := FormatUpstreamCostBillingLog(upstreamCostBilling); upstreamCostLog != "" {
@@ -438,7 +449,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			MonthlyCardTextValueMultiplierForRelayInfo(relayInfo),
 		))
 	}
-	missingBillableUsage := seedreamBill == nil && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied)
+	missingBillableUsage := seedreamBill == nil && (isNanoBanana3 && !banana3Delivered || !isNanoBanana3 && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied))
 	missingUsageAfterOutput := missingBillableUsage && responseStreamOutputSent
 	settledBillingQuota := billingQuota
 
@@ -523,6 +534,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other["usage_semantic"] = "anthropic"
 	} else {
 		other = GenerateTextOtherInfo(ctx, relayInfo, summary.ModelRatio, summary.GroupRatio, summary.CompletionRatio, summary.CacheTokens, summary.CacheRatio, summary.ModelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
+	}
+	if isNanoBanana3 && banana3Delivered && settleErr == nil {
+		injectNanoBanana3BillingAudit(banana3Output, other, settledBillingQuota)
 	}
 	if seedreamBill != nil {
 		seedreamBill.Audit(other)

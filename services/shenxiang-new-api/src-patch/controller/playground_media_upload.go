@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/gin-gonic/gin"
 )
 
@@ -77,6 +78,12 @@ func playgroundMediaPolicyFor(modelName string, workflow string) playgroundMedia
 		// OpenAI image edits require each input image to be strictly below 50MB.
 		policy.MaxImageBytes = playgroundMediaGPTImageBytes
 		policy.ProviderLimitNote = "GPT Image 编辑输入单图必须小于 50MB；本站按 49MB 留出编码余量。"
+	case dto.IsNanoBanana3Model(normalized):
+		policy.MaxImages = dto.NanoBanana3MaxImages
+		// Stored inputs are inlined by the adapter. Allow room for Base64.
+		policy.MaxImageBytes = dto.NanoBanana3ReferenceBytes
+		policy.MaxTotalBytes = dto.NanoBanana3ReferenceBytes
+		policy.ProviderLimitNote = "支持最多 14 张参考图，当前渠道按 14 MiB 总量预留编码空间。"
 	case isPlaygroundGeminiImageUploadModel(normalized):
 		// The current Gemini image adapter still turns stored inputs into inlineData.
 		// Keep the complete image input below the provider's 20MB inline request cap.

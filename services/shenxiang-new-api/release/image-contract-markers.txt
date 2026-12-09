@@ -36,3 +36,5 @@ doubao-seedream-5-5-261028
 mp-seedream
 sd-framing
 seedream-aspect-ratio
+gemini-nano-banana-3
+8K · 待开放

@@ -223,7 +223,15 @@ export const getPricingTableColumns = ({
       return (
         <div className='space-y-1'>
           {priceItems.map((item) => (
-            <div key={item.key} className='text-gray-700'>
+            <div
+              key={item.key}
+              className='text-gray-700'
+              style={
+                item.unavailable
+                  ? { color: 'var(--semi-color-text-2)' }
+                  : undefined
+              }
+            >
               {item.label} {item.value}
               {item.suffix}
             </div>

@@ -1572,16 +1572,33 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 }
 
 func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
-	responseBody, err := io.ReadAll(resp.Body)
+	var reader io.Reader = resp.Body
+	isNanoBanana3 := dto.IsNanoBanana3Model(info.UpstreamModelName)
+	if isNanoBanana3 {
+		reader = io.LimitReader(reader, nanoBanana3ResponseBytes+1)
+	}
+	responseBody, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	service.CloseResponseBodyGracefully(resp)
-	logger.LogDebug(c, "Gemini response body: %s", responseBody)
+	if isNanoBanana3 {
+		if len(responseBody) > nanoBanana3ResponseBytes {
+			return nil, types.NewOpenAIError(errors.New("Nano Banana 3 返回的图片过大"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+	} else {
+		logger.LogDebug(c, "Gemini response body: %s", responseBody)
+	}
 	var geminiResponse dto.GeminiChatResponse
 	err = common.Unmarshal(responseBody, &geminiResponse)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	if isNanoBanana3 {
+		request, _ := helper.NanoBanana3PricingRequest(c, info.Request)
+		if _, err := ValidateNanoBanana3ImageData(c, request, geminiResponse); err != nil {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
 	}
 	if len(geminiResponse.Candidates) == 0 {
 		usage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
@@ -1621,6 +1638,9 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	fullTextResponse := responseGeminiChat2OpenAI(c, &geminiResponse)
 	fullTextResponse.Model = info.UpstreamModelName
 	usage := buildUsageFromGeminiResponse(c, info, &geminiResponse)
+	if isNanoBanana3 && usage.TotalTokens == 0 {
+		usage = *geminiImageUsageFromImageCount(1)
+	}
 
 	fullTextResponse.Usage = usage
 
@@ -1692,11 +1712,19 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 }
 
 func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
-	responseBody, readErr := io.ReadAll(resp.Body)
+	var reader io.Reader = resp.Body
+	isNanoBanana3 := dto.IsNanoBanana3Model(info.UpstreamModelName)
+	if isNanoBanana3 {
+		reader = io.LimitReader(reader, nanoBanana3ResponseBytes+1)
+	}
+	responseBody, readErr := io.ReadAll(reader)
+	_ = resp.Body.Close()
 	if readErr != nil {
 		return nil, types.NewOpenAIError(readErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	_ = resp.Body.Close()
+	if isNanoBanana3 && len(responseBody) > nanoBanana3ResponseBytes {
+		return nil, types.NewOpenAIError(errors.New("Nano Banana 3 返回的图片过大"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
 
 	var geminiResponse dto.GeminiImageResponse
 	if jsonErr := common.Unmarshal(responseBody, &geminiResponse); jsonErr != nil {
@@ -1710,7 +1738,7 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 	}
 
 	for _, prediction := range geminiResponse.Predictions {
-		if prediction.RaiFilteredReason != "" {
+		if isNanoBanana3 || prediction.RaiFilteredReason != "" {
 			continue // skip filtered image
 		}
 		openAIResponse.Data = append(openAIResponse.Data, dto.ImageData{
@@ -1724,7 +1752,17 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		if jsonErr := common.Unmarshal(responseBody, &chatResponse); jsonErr != nil {
 			return nil, types.NewOpenAIError(jsonErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
-		openAIResponse.Data = extractGeminiInlineImageData(chatResponse)
+		if isNanoBanana3 {
+			request, _ := info.Request.(*dto.ImageRequest)
+			images, err := ValidateNanoBanana3ImageData(c, request, chatResponse)
+			if err != nil {
+				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+			}
+			openAIResponse.Data = images
+			info.PriceData.AddOtherRatio("n", float64(len(images)))
+		} else {
+			openAIResponse.Data = extractGeminiInlineImageData(chatResponse)
+		}
 		if len(openAIResponse.Data) == 0 {
 			return nil, types.NewOpenAIError(errors.New("no images generated"), types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}

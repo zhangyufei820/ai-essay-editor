@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/relayconvert"
 	"github.com/QuantumNous/new-api/setting/model_setting"
@@ -90,6 +91,9 @@ type openAIChatGeminiImageResponse struct {
 }
 
 func (a *Adaptor) ConvertGeminiRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeminiChatRequest) (any, error) {
+	if dto.IsNanoBanana3Model(info.UpstreamModelName) {
+		return request, nil
+	}
 	if len(request.Contents) > 0 {
 		for i, content := range request.Contents {
 			if i == 0 {
@@ -140,6 +144,10 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 
 	if usesOpenAIChatGeminiImageBridge(info) {
 		return convertOpenAIChatGeminiImageRequest(c, info, request)
+	}
+
+	if dto.IsNanoBanana3Model(info.UpstreamModelName) {
+		return convertNanoBanana3ImageRequest(c, request)
 	}
 
 	return convertGeminiImagePreviewRequest(c, request)
@@ -646,6 +654,27 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, err
 	}
+	if dto.IsNanoBanana3Model(info.UpstreamModelName) {
+		if info.IsStream {
+			return nil, errors.New("Nano Banana 3 暂不支持流式图片输出")
+		}
+		normalized, ok := helper.NanoBanana3PricingRequest(c, info.Request)
+		if !ok {
+			return nil, errors.New("Nano Banana 3 图像配置缺失")
+		}
+		options, err := dto.ParseNanoBanana3ImageOptions(normalized)
+		if err != nil {
+			return nil, err
+		}
+		geminiRequest, ok := result.Value.(*dto.GeminiChatRequest)
+		if !ok {
+			return nil, errors.New("Nano Banana 3 请求格式无效")
+		}
+		if err := configureNanoBanana3ImageRequest(geminiRequest, options); err != nil {
+			return nil, err
+		}
+		return geminiRequest, nil
+	}
 	return result.Value, nil
 }
 
@@ -728,6 +757,9 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	}
 
 	if info.RelayMode == constant.RelayModeGemini {
+		if dto.IsNanoBanana3Model(info.UpstreamModelName) {
+			return nanoBanana3NativeHandler(c, info, resp)
+		}
 		if strings.Contains(info.RequestURLPath, ":embedContent") ||
 			strings.Contains(info.RequestURLPath, ":batchEmbedContents") {
 			return NativeGeminiEmbeddingHandler(c, resp, info)
@@ -786,6 +818,7 @@ func isGeminiNativeImageModel(modelName string) bool {
 	lowerName := strings.ToLower(modelName)
 	return (strings.HasPrefix(lowerName, "gemini-") && strings.Contains(lowerName, "image-preview")) ||
 		isOpenAIChatGeminiImageModel(lowerName) ||
+		dto.IsNanoBanana3Model(lowerName) ||
 		strings.HasPrefix(lowerName, "nano-banana-")
 }
 

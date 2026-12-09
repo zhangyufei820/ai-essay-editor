@@ -54,6 +54,7 @@ import {
 import { closestSupportedImageAspectRatio } from './image-aspect-ratio';
 import { webBuildEntryFromHtml } from './web-build-entry';
 import { planImageUploadTargets } from './image-upload-budget';
+import { BANANA_3_MODEL, BANANA_3_REFERENCE_LIMIT, banana3CustomSize, banana3ImageConfig, banana3TierPrice } from './banana3.js';
 import UpscalePanel from './UpscalePanel';
 import SeedreamPanel from './SeedreamPanel';
 import { buildSeedreamRequest, SEEDREAM_MODEL, seedreamLayers, seedreamLayerText } from './seedream.js';
@@ -260,6 +261,30 @@ const IMAGE_MODELS = [
     priceLabel: '¥0.162/张',
     billingLabel: '按张计费',
     hint: '适合快速高分辨率创意图、场景草图和视觉方案探索。支持 512 / 1K / 2K / 4K 和极端比例。',
+  },
+  {
+    value: BANANA_3_MODEL,
+    label: 'Nano Banana 3',
+    badge: '4K',
+    private: true,
+    vendor: 'Google',
+    sizes: GOOGLE_GEMINI_31_FLASH_IMAGE_ASPECT_RATIOS,
+    aspectRatios: GOOGLE_GEMINI_31_FLASH_IMAGE_ASPECT_RATIOS,
+    resolutions: ['1K', '2K', '4K', 'custom'],
+    qualities: ['MINIMAL', 'MEDIUM', 'HIGH'],
+    formats: ['png', 'jpeg'],
+    defaultSize: '1:1',
+    defaultAspectRatio: '1:1',
+    defaultResolution: '1K',
+    defaultQuality: 'MEDIUM',
+    maxCount: 1,
+    countParam: 'none',
+    sizeParam: 'responseFormat',
+    backgroundOptions: ['auto', 'transparent'],
+    edit: true,
+    priceLabel: '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231',
+    billingLabel: '按张计费',
+    hint: '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图。8K、精准遮罩、原生放大、图层拆分和 SVG 待验证。',
   },
   {
     value: 'gemini-3-pro-image-preview',
@@ -728,6 +753,7 @@ function isGrok46ImageModel(model) {
 
 function isGeminiImageModel(model) {
   return (
+    model === BANANA_3_MODEL ||
     model === 'banana-2' ||
     model === 'gemini-3-pro-image-preview' ||
     model === 'gemini-3.1-flash-image' ||
@@ -1025,6 +1051,9 @@ function imagePixelSizeForModel(
   imageSize,
   customSize = '',
 ) {
+  if (modelValue === BANANA_3_MODEL && imageSize === 'custom') {
+    return banana3CustomSize(customSize) || '自定义尺寸待输入';
+  }
   if (isFlexibleGptImageSizeModel(modelValue)) {
     const pixelSize = flexibleGptImageSizeFor(
       modelValue,
@@ -3680,7 +3709,8 @@ const MediaPlayground = () => {
     [videoModel],
   );
   const isImageModelAllowed = (modelValue) =>
-    models.length === 0 || models.some((item) => item === modelValue);
+    (modelValue !== BANANA_3_MODEL && models.length === 0) ||
+    models.some((item) => item === modelValue);
   const isVideoModelAllowed = (modelValue) =>
     models.length === 0 || models.some((item) => item === modelValue);
   const activeModel = mode === 'image' ? activeImageModel : activeVideoModel;
@@ -3772,8 +3802,13 @@ const MediaPlayground = () => {
       );
     });
   }, [mentionCandidates, mentionState.query]);
-  const referenceFileLimit =
-    mode === 'image' ? IMAGE_EDIT_REFERENCE_LIMIT : videoRefPolicy.maxFiles;
+  const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
+  const imageReferenceLimit = imageModel === BANANA_3_MODEL
+    ? BANANA_3_REFERENCE_LIMIT
+    : IMAGE_EDIT_REFERENCE_LIMIT;
+  const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
+  const banana3Price = banana3Selected ? banana3TierPrice(resolution, customImageSize) : '';
+  const effectiveBanana3Format = background === 'transparent' ? 'png' : format;
   const imageRatioOptions = activeImageModel.aspectRatios?.length
     ? activeImageModel.aspectRatios
     : activeImageModel.sizes || [];
@@ -3801,7 +3836,7 @@ const MediaPlayground = () => {
     imagePixelLabel;
   const imageDisplayRatio =
     mode === 'image' &&
-    isFlexibleGptImageSizeModel(imageModel) &&
+    (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
     resolution === 'custom' &&
     imagePixelLabel &&
     imagePixelLabel !== '自定义尺寸待输入'
@@ -3810,10 +3845,10 @@ const MediaPlayground = () => {
   const showImageRatioOptions =
     mode === 'image' &&
     imageRatioSelectOptions.length > 0 &&
-    !(isFlexibleGptImageSizeModel(imageModel) && resolution === 'custom');
-  const showGptImage2CustomSize =
+    !((banana3Selected || isFlexibleGptImageSizeModel(imageModel)) && resolution === 'custom');
+  const showImageCustomSize =
     mode === 'image' &&
-    isFlexibleGptImageSizeModel(imageModel) &&
+    (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
     resolution === 'custom';
 
   function promptTextarea() {
@@ -4055,7 +4090,11 @@ const MediaPlayground = () => {
           activeImageModel.resolutions?.[0] ||
           'auto',
       );
-      if (isFlexibleGptImageSizeModel(activeImageModel.value)) {
+      if (activeImageModel.value === BANANA_3_MODEL) {
+        setCustomImageSize('768x512');
+        setBackground('auto');
+        setMaskFile(null);
+      } else if (isFlexibleGptImageSizeModel(activeImageModel.value)) {
         setCustomImageSize('3840x2160');
       }
     } else {
@@ -4281,14 +4320,14 @@ const MediaPlayground = () => {
   function addReversePromptFileAsReference(file) {
     if (!file) return;
     if (referenceFiles.some((item) => referenceFileOf(item) === file)) return;
-    if (referenceFiles.length >= IMAGE_EDIT_REFERENCE_LIMIT) {
-      Toast.warning(`最多支持上传 ${IMAGE_EDIT_REFERENCE_LIMIT} 张参考图。`);
+    if (referenceFiles.length >= imageReferenceLimit) {
+      Toast.warning(`最多支持上传 ${imageReferenceLimit} 张参考图。`);
       return;
     }
     setReferenceFiles((current) => {
       if (current.some((item) => referenceFileOf(item) === file))
         return current;
-      if (current.length >= IMAGE_EDIT_REFERENCE_LIMIT) return current;
+      if (current.length >= imageReferenceLimit) return current;
       const counters = nextReferenceCounters(current);
       return [...current, createReferenceItem(file, counters)];
     });
@@ -4321,6 +4360,19 @@ const MediaPlayground = () => {
           payload.quality = quality;
         if (format && format !== 'url') payload.response_format = format;
         return payload;
+      }
+      if (imageModel === BANANA_3_MODEL) {
+        return {
+          ...payload,
+          ...banana3ImageConfig({
+            aspectRatio: aspectRatio === 'auto' ? '' : effectiveAspectRatio,
+            resolution,
+            customSize: customImageSize,
+            background,
+            format,
+            quality,
+          }),
+        };
       }
       if (isGeminiImageModel(imageModel)) {
         if (imageWorkflow === 'edit' && isGoogleImageEditModel(imageModel)) {
@@ -4819,7 +4871,7 @@ const MediaPlayground = () => {
       throw new Error('原结果模型当前不可用，请先手动选择可用模型。');
     }
     let automaticEditAspectRatio = '';
-    if (imageWorkflow === 'edit' && aspectRatio === 'auto') {
+    if (imageWorkflow === 'edit' && aspectRatio === 'auto' && !banana3Selected) {
       const imageReference = referenceFiles.find(
         (item) => fileMediaType(referenceFileOf(item)) === 'image',
       );
@@ -4886,14 +4938,15 @@ const MediaPlayground = () => {
     if (imageWorkflow === 'edit') {
       const policy = await loadMediaUploadPolicy(submittedModel, 'image_edit');
       const sourceFiles = referenceFiles.map(referenceFileOf);
-      const filesWithMask = maskFile ? [...sourceFiles, maskFile] : sourceFiles;
+      const activeMask = submittedModel === BANANA_3_MODEL ? null : maskFile;
+      const filesWithMask = activeMask ? [...sourceFiles, activeMask] : sourceFiles;
       setTaskMessage(
         `正在按 ${submittedModelLabel} 的供应商限制检查图片；超大图片会自动压缩后上传。`,
       );
       const prepared = await prepareImagesForUpload(
         filesWithMask,
         policy,
-        maskFile ? filesWithMask.length - 1 : -1,
+        activeMask ? filesWithMask.length - 1 : -1,
       );
       if (prepared.compressed.length > 0) {
         const before = prepared.compressed.reduce(
@@ -4926,7 +4979,7 @@ const MediaPlayground = () => {
         ),
       );
       let uploadedMask = null;
-      if (maskFile) {
+      if (activeMask) {
         uploadedMask = await uploadMediaFile(
           prepared.files[prepared.files.length - 1],
           {
@@ -5479,6 +5532,11 @@ const MediaPlayground = () => {
       );
     }
     if (!prompt.trim()) return Toast.error('请先写一句你想生成什么。');
+    if (banana3Selected && !banana3Price) {
+      return Toast.error(resolution === 'custom'
+        ? '请输入有效的宽 × 高，单边 256–2048 像素、宽高比 1:8 到 8:1，总像素 262144–1048576。'
+        : '当前分辨率尚未开放。');
+    }
     if (
       mode === 'image' &&
       isFlexibleGptImageSizeModel(imageModel) &&
@@ -5489,6 +5547,7 @@ const MediaPlayground = () => {
     }
     if (
       mode === 'image' &&
+      !banana3Selected &&
       background === 'transparent' &&
       format !== 'png' &&
       format !== 'webp'
@@ -5658,16 +5717,16 @@ const MediaPlayground = () => {
       Toast.error(budgetError);
       return false;
     }
-    if (referenceFiles.length >= IMAGE_EDIT_REFERENCE_LIMIT) {
-      Toast.warning(`最多支持上传 ${IMAGE_EDIT_REFERENCE_LIMIT} 张参考图。`);
+    if (referenceFiles.length >= imageReferenceLimit) {
+      Toast.warning(`最多支持上传 ${imageReferenceLimit} 张参考图。`);
       return false;
     }
     setReferenceFiles((current) => {
-      if (current.length >= IMAGE_EDIT_REFERENCE_LIMIT) return current;
+      if (current.length >= imageReferenceLimit) return current;
       const counters = nextReferenceCounters(current);
       return [...current, createReferenceItem(file, counters)].slice(
         0,
-        IMAGE_EDIT_REFERENCE_LIMIT,
+        imageReferenceLimit,
       );
     });
     if (successMessage) Toast.success(successMessage);
@@ -6387,12 +6446,12 @@ const MediaPlayground = () => {
                           onRemove={removeReferenceFile}
                           hint={`支持 JPG / PNG / WebP，最多 ${referenceFileLimit} 张；${mediaUploadPolicy.provider_limit_note} 超大图片会自动压缩并先上传媒体存储，生成请求仅传 URL；平台总安全阈值约 60MB，供应商更低限制优先。`}
                         />
-                        <FileDrop
+                        {!banana3Selected && <FileDrop
                           label='遮罩图，可选'
                           file={maskFile}
                           onFile={setMaskFile}
                           compact
-                        />
+                        />}
                       </div>
                     </div>
                   ) : null}
@@ -6492,6 +6551,7 @@ const MediaPlayground = () => {
                   <SectionTitle meta='Control'>创作控制条</SectionTitle>
                   <span>
                     {workflowLabel} · {outputSpec}
+                    {banana3Price ? ` · ¥${banana3Price}/张` : ''}
                   </span>
                 </div>
                 <div className='mp-control-grid'>
@@ -6522,9 +6582,12 @@ const MediaPlayground = () => {
                     <NativeSelect
                       label='尺寸'
                       value={resolution}
-                      options={toResolutionSelectOptions(
-                        activeImageModel.resolutions,
-                      )}
+                      options={[
+                        ...toResolutionSelectOptions(activeImageModel.resolutions),
+                        ...(banana3Selected
+                          ? [{ value: '8K', label: '8K · 待开放', disabled: true }]
+                          : []),
+                      ]}
                       onChange={setResolution}
                       agentKey='media-resolution'
                       className='mp-param-control'
@@ -6582,7 +6645,7 @@ const MediaPlayground = () => {
                   )}
                   {mode === 'image' ? (
                     <NativeSelect
-                      label='清晰度'
+                      label={banana3Selected ? '思考档位' : '清晰度'}
                       value={quality}
                       options={toSelectOptions(activeImageModel.qualities)}
                       onChange={setQuality}
@@ -6607,7 +6670,8 @@ const MediaPlayground = () => {
                   {mode === 'image' ? (
                     <NativeSelect
                       label='格式'
-                      value={format}
+                      value={banana3Selected ? effectiveBanana3Format : format}
+                      disabled={banana3Selected && background === 'transparent'}
                       options={toSelectOptions(activeImageModel.formats)}
                       onChange={setFormat}
                       agentKey='media-format'
@@ -6663,7 +6727,7 @@ const MediaPlayground = () => {
                   </Button>
                 </div>
               </div>
-              {showAdvancedParams ? (
+              {showAdvancedParams || showImageCustomSize ? (
                 <div className='mp-advanced-params mp-advanced-params-drawer'>
                   {mode === 'video' &&
                   activeVideoModel.supportsAdvancedVideoParams !== false ? (
@@ -6675,7 +6739,7 @@ const MediaPlayground = () => {
                       agentKey='media-group'
                     />
                   ) : null}
-                  {showGptImage2CustomSize ? (
+                  {showImageCustomSize ? (
                     <label
                       className='mp-field'
                       data-xr-agent='media-custom-size'
@@ -6684,7 +6748,7 @@ const MediaPlayground = () => {
                       <Input
                         value={customImageSize}
                         onChange={setCustomImageSize}
-                        placeholder='3840x2160'
+                        placeholder={banana3Selected ? '768x512' : '3840x2160'}
                       />
                     </label>
                   ) : null}
@@ -6713,7 +6777,7 @@ const MediaPlayground = () => {
                       agentKey='media-background'
                     />
                   ) : null}
-                  {mode === 'image' && format !== 'png' && format !== 'url' ? (
+                  {mode === 'image' && !banana3Selected && format !== 'png' && format !== 'url' ? (
                     <div className='mp-slider-field'>
                       <div>
                         <span>压缩质量</span>

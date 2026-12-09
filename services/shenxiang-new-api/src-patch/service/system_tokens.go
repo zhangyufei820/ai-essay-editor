@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -35,6 +36,8 @@ const (
 	rawGPTImage2ModelName     = "gpt-image-2"
 	productGPTImage2ModelName = "gpt-image-2-4K"
 	codexImage15KModelName    = "image 2电商商品图快速通道(1.5K)"
+	banana3ChannelTag         = "xingren-banana3-image"
+	banana3PublicGroups       = "default,standard,pro,code,internal"
 )
 
 func IsPublicClaudeTokenName(name string) bool {
@@ -242,6 +245,17 @@ func EnsureSystemTokensForUserID(ctx context.Context, userID int) (SystemTokenEn
 					} else if nextLimits := systemTokenModelLimits(token.ModelLimits, profile, tokenGroup, profileModels); nextLimits != token.ModelLimits {
 						updates["model_limits"] = nextLimits
 					}
+				} else if profile.Mode == "image" {
+					banana3Available, err := hasPublishedBanana3Route(tx, tokenGroup)
+					if err != nil {
+						return err
+					}
+					if banana3Available {
+						nextLimits := mergeModelLimits(token.ModelLimits, []string{dto.NanoBanana3Model})
+						if nextLimits != token.ModelLimits {
+							updates["model_limits"] = nextLimits
+						}
+					}
 				}
 				if token.Group != tokenGroup {
 					updates["group"] = tokenGroup
@@ -372,10 +386,37 @@ func systemTokenModelsForGroup(profile SystemTokenProfile, group string) []strin
 
 func systemTokenModelsWithActiveGemini(tx *gorm.DB, profile SystemTokenProfile, group string) ([]string, error) {
 	models := systemTokenModelsForGroup(profile, group)
+	if profile.Mode == "image" {
+		available, err := hasPublishedBanana3Route(tx, group)
+		if err != nil {
+			return nil, err
+		}
+		if available {
+			models = append(append([]string(nil), models...), dto.NanoBanana3Model)
+		}
+		return models, nil
+	}
 	if !profile.isCodex() {
 		return models, nil
 	}
 	return AppendActiveZwacaGeminiModels(tx, models, group)
+}
+
+func hasPublishedBanana3Route(tx *gorm.DB, group string) (bool, error) {
+	groups := tokenGroupValues(group)
+	if strings.TrimSpace(group) == "auto" {
+		groups = tokenGroupValues(banana3PublicGroups)
+	}
+	var count int64
+	err := tx.Model(&model.Ability{}).
+		Joins("JOIN channels ON channels.id = abilities.channel_id").
+		Where("abilities.model = ? AND abilities.enabled = ?", dto.NanoBanana3Model, true).
+		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "group"}, Values: groups}).
+		Where("channels.status = ? AND channels.type = ? AND channels.tag = ?", common.ChannelStatusEnabled, constant.ChannelTypeGemini, banana3ChannelTag).
+		Where("channels.models = ? AND channels.base_url = ? AND channels.model_mapping = ?", dto.NanoBanana3Model, "https://api.tu-zi.com", "{}").
+		Where(clause.Eq{Column: clause.Column{Table: "channels", Name: "group"}, Value: banana3PublicGroups}).
+		Count(&count).Error
+	return count > 0, err
 }
 
 func SpecialCodexTokenModelsWithActiveGemini(tokenName string) ([]string, error) {

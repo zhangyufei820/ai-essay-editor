@@ -51,7 +51,7 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 		logger.LogDebug(ctx, "final group: %s", autoGroup)
 		relayInfo.UsingGroup = autoGroup.(string)
 	}
-	if relayInfo.OriginModelName == dto.Seedream55Model || service.IsZwacaGeminiModel(relayInfo.OriginModelName) {
+	if relayInfo.OriginModelName == dto.Seedream55Model || dto.IsNanoBanana3Model(relayInfo.OriginModelName) || service.IsZwacaGeminiModel(relayInfo.OriginModelName) {
 		return groupRatioInfo
 	}
 	// GPT-6 models keep the selected group for channel routing, but their Model
@@ -93,6 +93,32 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
+	if dto.IsNanoBanana3Model(info.OriginModelName) {
+		request, ok := NanoBanana3PricingRequest(c, info.Request)
+		if !ok {
+			return types.PriceData{}, fmt.Errorf("Nano Banana 3 暂仅支持图片生成与编辑接口")
+		}
+		if err := HydrateNanoBanana3Multipart(c, request); err != nil {
+			return types.PriceData{}, err
+		}
+		size, err := dto.NanoBanana3ImageSize(request)
+		if err != nil {
+			return types.PriceData{}, err
+		}
+		price, err := dto.NanoBanana3PriceCNY(size)
+		if err != nil {
+			return types.PriceData{}, err
+		}
+		info.ForcePreConsume = true
+		info.UserSetting.BillingPreference = "wallet_only"
+		info.PriceData = types.PriceData{
+			UsePrice:          true,
+			GroupRatioInfo:    HandleGroupRatio(c, info),
+			ModelPrice:        price / usdExchangeRateForBilling(),
+			QuotaToPreConsume: dto.NanoBanana3Quota(price, usdExchangeRateForBilling(), common.QuotaPerUnit),
+		}
+		return info.PriceData, nil
+	}
 	if info.OriginModelName == dto.Seedream55Model {
 		r, ok := info.Request.(*dto.ImageRequest)
 		if !ok || info.RelayMode != relayconstant.RelayModeImagesGenerations {

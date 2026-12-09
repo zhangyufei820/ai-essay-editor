@@ -218,7 +218,16 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		return relaySeedream55Image(c, info, request)
 	}
 	useGeminiAdaptorForNativeImageModel(info)
-	hydrateNativeGeminiImageRequestFromMultipart(c, info, request)
+	if dto.IsNanoBanana3Model(info.OriginModelName) {
+		// The vendor does not expose an idempotency key for image submission.
+		// An ambiguous response must not cause the media worker to submit again.
+		c.Header("X-AIPHUI-Retryable", "false")
+		if err := helper.HydrateNanoBanana3Multipart(c, request); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+	} else {
+		hydrateNativeGeminiImageRequestFromMultipart(c, info, request)
+	}
 
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
@@ -228,7 +237,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	var requestBody io.Reader
 
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+	if !dto.IsNanoBanana3Model(info.OriginModelName) && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled) {
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
@@ -251,7 +260,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			}
 
 			// apply param override
-			if len(info.ParamOverride) > 0 {
+			if len(info.ParamOverride) > 0 && !dto.IsNanoBanana3Model(info.OriginModelName) {
 				jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
 				if err != nil {
 					return newAPIErrorFromParamOverride(err)
@@ -262,7 +271,9 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 			}
 
-			logger.LogDebug(c, "image request body: %s", jsonData)
+			if !dto.IsNanoBanana3Model(info.OriginModelName) {
+				logger.LogDebug(c, "image request body: %s", jsonData)
+			}
 			body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 			if err != nil {
 				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -351,7 +362,10 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		logContent = append(logContent, fmt.Sprintf("生成数量 %d", imageN))
 	}
 
-	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), logContent)
+	settlementErr := service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), logContent)
+	if settlementErr != nil && dto.IsNanoBanana3Model(info.OriginModelName) {
+		return types.NewError(settlementErr, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	}
 	return nil
 }
 
@@ -382,6 +396,7 @@ func isNativeGeminiImageModel(modelName string) bool {
 	return (strings.HasPrefix(lowerName, "gemini-") && strings.Contains(lowerName, "image-preview")) ||
 		lowerName == "gemini-3.1-flash-image" ||
 		lowerName == "gemini-3-pro-image" ||
+		dto.IsNanoBanana3Model(lowerName) ||
 		strings.HasPrefix(lowerName, "nano-banana-")
 }
 

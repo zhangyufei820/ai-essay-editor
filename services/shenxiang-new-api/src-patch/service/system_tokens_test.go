@@ -68,6 +68,35 @@ func TestSystemTokenProfilesImageModelsDoNotExposeSupplierModel(t *testing.T) {
 	require.NotContains(t, imageModels, InternalDiscountImage2ModelName)
 }
 
+func TestSystemTokenBanana3RequiresPublishedImageRoute(t *testing.T) {
+	setupGrok45EntitlementTestDB(t)
+	baseURL := "https://api.tu-zi.com"
+	mapping := "{}"
+	tag := banana3ChannelTag
+	channel := model.Channel{
+		Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeGemini,
+		Name: "test Banana 3", Tag: &tag, Key: "sk-test", BaseURL: &baseURL,
+		Group: "internal", ModelMapping: &mapping,
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	ability := model.Ability{ChannelId: channel.Id, Model: dto.NanoBanana3Model, Group: "default", Enabled: true}
+	require.NoError(t, model.DB.Create(&ability).Error)
+	profile := SystemTokenProfile{Mode: "image", Models: []string{"banana-2"}}
+	staged, err := systemTokenModelsWithActiveGemini(model.DB, profile, "default")
+	require.NoError(t, err)
+	require.Equal(t, []string{"banana-2"}, staged)
+
+	channel.Group = banana3PublicGroups
+	channel.Models = dto.NanoBanana3Model
+	require.NoError(t, model.DB.Save(&channel).Error)
+	published, err := systemTokenModelsWithActiveGemini(model.DB, profile, "default")
+	require.NoError(t, err)
+	require.Equal(t, []string{"banana-2", dto.NanoBanana3Model}, published)
+	otherGroup, err := systemTokenModelsWithActiveGemini(model.DB, profile, "special")
+	require.NoError(t, err)
+	require.Equal(t, []string{"banana-2"}, otherGroup)
+}
+
 func TestSystemTokenProfilesCodexTextIncludesPublicImageModels(t *testing.T) {
 	var codexModels []string
 	for _, profile := range SystemTokenProfiles() {

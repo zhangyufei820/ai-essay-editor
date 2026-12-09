@@ -254,5 +254,25 @@
   {
     "package": "./relay/helper",
     "run": "^Test(GetAndValidOpenAIImageRequestNBounds|TieredRealtimeBillingUsesFrozenExpression)$"
+  },
+  {
+    "package": "./dto",
+    "run": "^TestNanoBanana3"
+  },
+  {
+    "package": "./controller",
+    "run": "^TestNanoBanana3"
+  },
+  {
+    "package": "./relay/helper",
+    "run": "^TestNanoBanana3"
+  },
+  {
+    "package": "./relay/channel/gemini",
+    "run": "^TestNanoBanana3"
+  },
+  {
+    "package": "./service",
+    "run": "^Test(SystemTokenBanana3RequiresPublishedImageRoute|NanoBanana3SettlesReservedPriceOnlyForVerifiedOutput)$"
   }
 ]

@@ -124,6 +124,16 @@ SEEDREAM55_CHANNEL_TAG = "xingren-seedream55"
 SEEDREAM55_BASE_URL = "https://api.tu-zi.com"
 SEEDREAM55_PUBLIC_GROUPS = ("default", "standard", "pro", "code", "internal")
 SEEDREAM55_MINIMUM_CNY = Decimal("0.1092")
+BANANA3_MODEL = "gemini-nano-banana-3"
+BANANA3_CHANNEL_TAG = "xingren-banana3-image"
+BANANA3_CHANNEL_TYPE = 24
+BANANA3_BASE_URL = "https://api.tu-zi.com"
+BANANA3_PUBLIC_GROUPS = ("default", "standard", "pro", "code", "internal")
+BANANA3_OUTPUT_CNY = {
+    "1K": Decimal("0.132"),
+    "2K": Decimal("0.176"),
+    "4K": Decimal("0.231"),
+}
 GPT_IMAGE25_PUBLIC_CHANNEL_GROUPS = "default,standard,pro,code,internal"
 GPT_IMAGE25_ENDPOINTS = '{"image-generation":"/v1/images/generations","image-edit":"/v1/images/edits"}'
 GPT_IMAGE25_BASE_URL = "https://api.smile-ai-studio.com"
@@ -1925,6 +1935,7 @@ def model_lists() -> dict[str, list[str]]:
     grok46_video_state = grok46_media_release_state("video")
     gemini_ddpapi_state = gemini_ddpapi_release_state()
     gpt_image25_state = gpt_image25_release_state()
+    banana3_state = banana3_channel_state()[1]
     rows = mysql(
         """
         SELECT id, model_name, COALESCE(tags, '')
@@ -1950,6 +1961,8 @@ def model_lists() -> dict[str, list[str]]:
     for _id, model, raw_tags in rows:
         tags = {item.strip().lower() for item in raw_tags.split(",") if item.strip()}
         if "internal-hidden" in tags:
+            continue
+        if model == BANANA3_MODEL and ("image" not in tags or banana3_state != "published"):
             continue
         if "video" in tags:
             if model == PUBLIC_MOON25_VIDEO_MODEL and moon25_state != "published":
@@ -2182,6 +2195,40 @@ def gpt_image25_release_state() -> str:
     if groups == GPT_IMAGE25_PUBLIC_CHANNEL_GROUPS:
         return "published"
     return "invalid"
+
+
+def banana3_channel_state() -> tuple[int, str]:
+    rows = mysql(
+        "SELECT id,type,status,COALESCE(base_url,''),COALESCE(models,''),"
+        "COALESCE(`group`,''),CHAR_LENGTH(COALESCE(`key`,'')),COALESCE(model_mapping,'') "
+        "FROM channels WHERE tag=" + sql_quote(BANANA3_CHANNEL_TAG)
+    )
+    if not rows:
+        return 0, "absent"
+    if len(rows) != 1 or len(rows[0]) != 8:
+        return 0, "invalid"
+    channel_id, kind, status, base, models, groups, key_length, mapping = rows[0]
+    if (kind != str(BANANA3_CHANNEL_TYPE) or status != "1" or base != BANANA3_BASE_URL
+            or int(key_length or "0") < 20 or mapping != "{}"):
+        return int(channel_id), "invalid"
+    if (models, groups) == ("", "internal"):
+        return int(channel_id), "staged"
+    if (models, groups) == (BANANA3_MODEL, ",".join(BANANA3_PUBLIC_GROUPS)):
+        return int(channel_id), "published"
+    return int(channel_id), "invalid"
+
+
+def banana3_public_route_conditions(alias: str) -> str:
+    return " AND ".join((
+        f"{alias}.status = 1",
+        f"{alias}.type = {BANANA3_CHANNEL_TYPE}",
+        f"COALESCE({alias}.tag, '') = {sql_quote(BANANA3_CHANNEL_TAG)}",
+        f"COALESCE({alias}.base_url, '') = {sql_quote(BANANA3_BASE_URL)}",
+        f"COALESCE({alias}.models, '') = {sql_quote(BANANA3_MODEL)}",
+        f"COALESCE({alias}.`group`, '') = {sql_quote(','.join(BANANA3_PUBLIC_GROUPS))}",
+        f"CHAR_LENGTH(COALESCE({alias}.`key`, '')) >= 20",
+        f"COALESCE({alias}.model_mapping, '') = '{{}}'",
+    ))
 
 
 def system_token_profiles(profiles: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -2922,6 +2969,11 @@ def sync_public_image_pricing() -> None:
         model_ratios.pop(model, None)
         completion_ratios.pop(model, None)
 
+    if banana3_channel_state()[1] in {"staged", "published"}:
+        model_prices[BANANA3_MODEL] = decimal_to_float(BANANA3_OUTPUT_CNY["1K"] / exchange_rate)
+        model_ratios.pop(BANANA3_MODEL, None)
+        completion_ratios.pop(BANANA3_MODEL, None)
+
     upsert_json_option("ModelRatio", model_ratios)
     upsert_json_option("CompletionRatio", completion_ratios)
     upsert_json_option("ModelPrice", model_prices)
@@ -3362,6 +3414,7 @@ def sync_abilities() -> None:
             *GPT6_MANAGED_CHANNEL_TAGS,
             *CLAUDE_CHANNEL_GROUPS,
             SEEDREAM55_CHANNEL_TAG,
+            BANANA3_CHANNEL_TAG,
             *DISCOUNT_IMAGE2_CHANNEL_TAGS,
             *STABLE_IMAGE2_CHANNEL_TAGS,
             *(spec["tag"] for spec in UPSCALE_MODEL_CONFIGS.values()),
@@ -3569,6 +3622,17 @@ def sync_abilities() -> None:
         " AND COALESCE(c.`group`, '') = " + sql_quote(",".join(SEEDREAM55_PUBLIC_GROUPS)) +
         " AND FIND_IN_SET(a.`group`, c.`group`) > 0);"
     )
+    banana3_id, banana3_state = banana3_channel_state()
+    banana3_route = (
+        f"c.id = {banana3_id} AND {banana3_public_route_conditions('c')}"
+        if banana3_state == "published" else "FALSE"
+    )
+    statements.append(
+        "UPDATE abilities AS a JOIN channels AS c ON c.id = a.channel_id SET a.enabled = 0 "
+        f"WHERE (a.model = {sql_quote(BANANA3_MODEL)} OR c.tag = {sql_quote(BANANA3_CHANNEL_TAG)}) "
+        f"AND NOT ({banana3_route} AND a.model = {sql_quote(BANANA3_MODEL)} "
+        f"AND FIND_IN_SET(a.`group`, {sql_quote(','.join(BANANA3_PUBLIC_GROUPS))}) > 0);"
+    )
     for claude_group, allowed_tags in CLAUDE_CHANNEL_TAGS_BY_GROUP.items():
         allowed_tags_sql = ", ".join(sql_quote(tag) for tag in allowed_tags)
         statements.extend(
@@ -3614,6 +3678,10 @@ def sync_abilities() -> None:
             sync_groups = list(SEEDREAM55_PUBLIC_GROUPS) if (
                 channel_models == [SEEDREAM55_MODEL] and
                 channel_groups == list(SEEDREAM55_PUBLIC_GROUPS)
+            ) else []
+        elif tag == BANANA3_CHANNEL_TAG:
+            sync_groups = list(BANANA3_PUBLIC_GROUPS) if (
+                banana3_state == "published" and int(channel_id) == banana3_id
             ) else []
         elif tag in upscale_model_by_tag:
             expected = upscale_model_by_tag[tag]
@@ -3824,6 +3892,8 @@ def sync_abilities() -> None:
                 continue
             if (model == SEEDREAM55_MODEL) != (tag == SEEDREAM55_CHANNEL_TAG):
                 continue
+            if (model == BANANA3_MODEL) != (tag == BANANA3_CHANNEL_TAG):
+                continue
             if model in UPSCALE_MODELS and upscale_model_by_tag.get(tag) != model:
                 continue
             if tag in upscale_model_by_tag and model != upscale_model_by_tag[tag]:
@@ -3909,6 +3979,8 @@ def sync_abilities() -> None:
                     )
                 elif tag == SEEDREAM55_CHANNEL_TAG:
                     current_channel_conditions.append("current_channel.models = " + sql_quote(SEEDREAM55_MODEL))
+                elif tag == BANANA3_CHANNEL_TAG:
+                    current_channel_conditions.append(banana3_public_route_conditions("current_channel"))
                 elif tag in upscale_model_by_tag or tag in CLAUDE_CHANNEL_GROUPS or tag in DEFAULT_CODEX_CHANNEL_TAGS or tag in {KIMI_K3_CHANNEL_TAG, GPT6_ASTRA_CHANNEL_TAG, *GPT6_MANAGED_CHANNEL_TAGS} or tag in grok46_media_channel_tags:
                     pass
                 elif tag not in grok_channel_tags:
