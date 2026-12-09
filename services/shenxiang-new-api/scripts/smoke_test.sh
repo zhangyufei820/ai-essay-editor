@@ -127,7 +127,7 @@ if [ "$TOKEN_PROFILE" = "codex" ] && [ "$REQUEST_MODE" != "models" ]; then
 import json, sys
 payload = json.load(sys.stdin)
 models = {item.get("id") for item in payload.get("data", []) if isinstance(item, dict)}
-for candidate in ("gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.4-mini", "gpt-5.4"):
+for candidate in ("gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.4-mini", "gpt-5.4"):
     if candidate in models:
         print(candidate)
         break

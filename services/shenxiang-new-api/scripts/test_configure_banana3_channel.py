@@ -68,12 +68,32 @@ class Banana3CatalogTests(unittest.TestCase):
         sql = "\n".join(statements)
         self.assertEqual(statements[0], "START TRANSACTION;")
         self.assertEqual(statements[-1], "COMMIT;")
-        self.assertIn(f"WHERE name={cfg.q(cfg.TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1", sql)
+        self.assertIn(f"UPDATE tokens {cfg.permissions.canonical_image_token_join()}", sql)
+        self.assertIn(f"WHERE {cfg.image_tokens_missing_model()}", sql)
         for group in cfg.PUBLIC_GROUPS:
             self.assertIn(f"SELECT '{group}',{cfg.q(cfg.MODEL)},c.id,", sql)
         self.assertNotIn("UPDATE users", sql)
         self.assertNotIn("subscription", sql)
         self.assertNotIn("'special'", sql)
+
+    def test_publish_cache_invalidation_uses_same_token_selection_as_update(self):
+        receipts = {name: index for index, name in enumerate(cfg.RECEIPTS, 1)}
+        with (
+            mock.patch.object(cfg.permissions, "banana3_channel_state", side_effect=[(90, "staged"), (90, "published")]),
+            mock.patch.object(cfg.permissions, "mysql", return_value=[["0"]]),
+            mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=Decimal("7.3")),
+            mock.patch.object(cfg.permissions, "mysql_raw", return_value=[["canonical-key"]]) as read,
+            mock.patch.object(cfg.permissions, "commit_token_updates", return_value=1) as commit,
+            mock.patch.object(cfg, "check_receipts"),
+        ):
+            self.assertEqual(cfg.publish(receipts), {"state": "published", "token_caches_deleted": 1})
+        token_selection = f"tokens {cfg.permissions.canonical_image_token_join()}"
+        self.assertIn(f"FROM {token_selection} WHERE {cfg.image_tokens_missing_model()}", read.call_args.args[0])
+        statements, cache_keys = commit.call_args.args
+        token_write = next(sql for sql in statements if sql.startswith("UPDATE tokens "))
+        self.assertIn(f"UPDATE {token_selection}", token_write)
+        self.assertIn(f"WHERE {cfg.image_tokens_missing_model()}", token_write)
+        self.assertEqual(cache_keys, ["canonical-key"])
 
     def test_sync_only_repairs_the_published_provider_route(self):
         rows = [
@@ -105,6 +125,13 @@ class Banana3CatalogTests(unittest.TestCase):
             self.assertNotIn(ability, staged)
         self.assertNotIn(f"'{cfg.MODEL}', 91,", published)
         self.assertNotIn(f"SELECT 'special', '{cfg.MODEL}',", published)
+
+    def test_catalog_keeps_shared_gemini_path_parameterized(self):
+        self.assertEqual(cfg.CATALOG_ENDPOINTS["gemini"], "/v1beta/models/{model}:generateContent")
+        self.assertEqual(cfg.ENDPOINTS["gemini"], f"/v1beta/models/{cfg.MODEL}:generateContent")
+        with mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=Decimal("7.3")):
+            statements = cfg.publish_statements(90)
+        self.assertIn(cfg.CATALOG_ENDPOINTS["gemini"], "\n".join(statements))
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ ENDPOINTS = {
     "gemini": f"/v1beta/models/{MODEL}:generateContent",
     "openai": "/v1/chat/completions",
 }
+CATALOG_ENDPOINTS = {**ENDPOINTS, "gemini": "/v1beta/models/{model}:generateContent"}
 RECEIPTS = {
     "generate-1k": ("image-generation", "1K"),
     "generate-2k": ("image-generation", "2K"),
@@ -155,7 +156,7 @@ def check_receipts(channel_id: int, receipts: dict[str, int]) -> None:
 def publish_statements(channel_id: int) -> list[str]:
     groups = ",".join(PUBLIC_GROUPS)
     model, tag = q(MODEL), q(TAG)
-    endpoints = q(json.dumps(ENDPOINTS, separators=(",", ":")))
+    endpoints = q(json.dumps(CATALOG_ENDPOINTS, separators=(",", ":")))
     route = permissions.banana3_public_route_conditions("c")
     return [
         "START TRANSACTION;",
@@ -174,12 +175,19 @@ def publish_statements(channel_id: int) -> list[str]:
             "ON DUPLICATE KEY UPDATE enabled=1,priority=VALUES(priority),weight=VALUES(weight),tag=VALUES(tag);"
             for group in PUBLIC_GROUPS
         ),
-        f"UPDATE tokens SET model_limits=CONCAT_WS(',',NULLIF(model_limits,''),{model}) "
-        f"WHERE name={q(TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1 "
-        f"AND FIND_IN_SET({model},REPLACE(COALESCE(model_limits,''),' ',''))=0 "
+        f"UPDATE tokens {permissions.canonical_image_token_join()} "
+        f"SET model_limits=CONCAT_WS(',',NULLIF(model_limits,''),{model}) "
+        f"WHERE {image_tokens_missing_model()} "
         f"AND EXISTS (SELECT 1 FROM channels c WHERE c.id={channel_id} AND {route});",
         "COMMIT;",
     ]
+
+
+def image_tokens_missing_model() -> str:
+    return (
+        "model_limits_enabled=1 AND "
+        f"FIND_IN_SET({q(MODEL)},REPLACE(COALESCE(model_limits,''),' ',''))=0"
+    )
 
 
 def publish(receipts: dict[str, int]) -> dict[str, int | str]:
@@ -192,7 +200,7 @@ def publish(receipts: dict[str, int]) -> dict[str, int | str]:
         return {"state": state, "token_caches_deleted": permissions.retry_pending_token_cache_deletes()}
 
     rows = permissions.mysql_raw(
-        f"SELECT `key` FROM tokens WHERE name={q(TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1"
+        f"SELECT `key` FROM tokens {permissions.canonical_image_token_join()} WHERE {image_tokens_missing_model()}"
     )
     refreshed = permissions.commit_token_updates(publish_statements(channel_id), [row[0] for row in rows])
     if permissions.banana3_channel_state()[1] != "published":

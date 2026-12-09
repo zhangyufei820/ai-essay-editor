@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import os
+import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -1415,7 +1416,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertNotIn("user_id = 1", sql)
         self.assertIn("WHERE id = '101'", sql)
         self.assertIn("WHERE id = '102'", sql)
-        self.assertIn("WHERE id = '103'", sql)
+        self.assertIn("WHERE tokens.id = '103'", sql)
         self.assertNotIn("WHERE id = '104'", sql)
         self.assertIn("WHERE id = '105'", sql)
         self.assertNotIn("gpt-5.6-luna", sql)
@@ -2007,8 +2008,8 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         captured: list[str] = []
 
         def fake_mysql(query: str) -> list[list[str]]:
-            self.assertIn("name IN ('星人图像生成令牌')", query)
-            self.assertNotIn("user_id = 1", query)
+            self.assertIn(self.module.canonical_image_token_join(), query)
+            self.assertIn("user_id <> 1", query)
             return [
                 ["221", "key-221", "gpt-image-2-4K", "1"],
                 ["222", "key-222", "", "0"],
@@ -2034,6 +2035,46 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertIn("gpt-image-2-4K,特价 image-2,官转image 2稳定", sql)
         self.assertNotIn("internal-image2-stable-v1", sql)
         self.assertIn("CACHE:key-221,key-222", sql)
+
+    def test_image_sync_only_targets_oldest_nondeleted_named_token_per_owner(self) -> None:
+        mod = self.module
+        image_name = mod.TOKEN_PROFILES["image"][0]
+        video_name = mod.TOKEN_PROFILES["video"][0]
+        database = sqlite3.connect(":memory:")
+        self.addCleanup(database.close)
+        database.execute(
+            "CREATE TABLE tokens (id INTEGER, user_id INTEGER, name TEXT, `key` TEXT, status INTEGER, "
+            "model_limits TEXT, model_limits_enabled INTEGER, `group` TEXT, deleted_at TEXT)"
+        )
+        database.executemany(
+            "INSERT INTO tokens VALUES (?, ?, ?, ?, ?, 'custom-limit', 1, 'default', ?)",
+            [
+                (10, 4, image_name, "deleted-old", 1, "deleted"),
+                (11, 4, image_name, "first-disabled", 2, None),
+                (12, 4, image_name, "custom-same-name", 1, None),
+                (13, 5, image_name, "other-owner", 1, None),
+                (14, 1, image_name, "admin", 1, None),
+                (15, 4, video_name, "video", 1, None),
+                (16, 4, "my image key", "custom-different-name", 1, None),
+            ],
+        )
+        profiles = {"codex": [], "claude": [], "image": [mod.BANANA3_MODEL], "video": ["seedance-2.0-cl-mini"]}
+
+        def read_sql(query: str) -> list[list[str]]:
+            return [[str(value) for value in row] for row in database.execute(query)]
+
+        with (
+            mock.patch.object(mod, "mysql", side_effect=read_sql),
+            mock.patch.object(mod, "commit_token_updates", return_value=0) as commit,
+        ):
+            mod.sync_tokens(profiles)
+            statements, keys = commit.call_args.args
+            self.assertCountEqual(keys, ["first-disabled", "other-owner", "admin", "video"])
+            self.assertEqual(sum(mod.canonical_image_token_join() in sql for sql in statements), 3)
+            mod.sync_user_image_tokens(profiles)
+            statements, keys = commit.call_args.args
+            self.assertCountEqual(keys, ["first-disabled", "other-owner"])
+            self.assertEqual(sum(mod.canonical_image_token_join() in sql for sql in statements), 2)
 
     def test_sync_controlled_codex_alias_tokens_requires_backing_entitlement(self) -> None:
         captured: list[str] = []

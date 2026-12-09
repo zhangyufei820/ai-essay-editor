@@ -1000,6 +1000,17 @@ def sql_quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
+def canonical_image_token_join() -> str:
+    # Match Go's First lookup by owner and name. A disabled token still owns
+    # the managed slot, and a newer token with the same name is left alone.
+    name = sql_quote(TOKEN_PROFILES["image"][0])
+    return (
+        "JOIN (SELECT MIN(id) AS id FROM tokens "
+        f"WHERE deleted_at IS NULL AND name = {name} GROUP BY user_id) AS canonical_image_tokens "
+        "ON canonical_image_tokens.id = tokens.id"
+    )
+
+
 def claude_completion_route_conditions(tag: str, alias: str = "c") -> str:
     mapping = CLAUDE_COMPLETION_CHANNEL_MODELS[tag]
     model = next(iter(mapping))
@@ -3009,12 +3020,14 @@ def sync_tokens(
     # This profile has an independent model-specific Claude route alongside its GPT group chain.
     expected_models_by_name[CODEX_AUTO_TOKEN_NAME] = ",".join(profiles["codex"])
     managed_names = tuple(expected_models_by_name)
+    image_name = TOKEN_PROFILES["image"][0]
+    image_join = canonical_image_token_join()
     token_rows = mysql(
-        "SELECT id, COALESCE(`key`, ''), name, COALESCE(model_limits, ''), "
-        "COALESCE(model_limits_enabled, 0), COALESCE(`group`, '') FROM tokens "
+        "SELECT tokens.id, COALESCE(`key`, ''), name, COALESCE(model_limits, ''), "
+        f"COALESCE(model_limits_enabled, 0), COALESCE(`group`, '') FROM tokens LEFT {image_join} "
         "WHERE deleted_at IS NULL AND name IN ("
         + ", ".join(sql_quote(name) for name in managed_names)
-        + ");"
+        + f") AND (name <> {sql_quote(image_name)} OR canonical_image_tokens.id IS NOT NULL);"
     )
     codex_claude_models = [
         model for model in active_codex_claude_models(routable_by_group or {})
@@ -3050,11 +3063,13 @@ def sync_tokens(
         group_sql = ""
         if expected_group is not None:
             group_sql = ", `group` = " + sql_quote(expected_group) + ", cross_group_retry = 0"
+        update_target = f"tokens {image_join}" if name == image_name else "tokens"
+        id_column = "tokens.id" if name == image_name else "id"
         statements.append(
-            "UPDATE tokens SET model_limits_enabled = 1, model_limits = "
+            f"UPDATE {update_target} SET model_limits_enabled = 1, model_limits = "
             + sql_quote(expected_models)
             + group_sql
-            + " WHERE id = "
+            + f" WHERE {id_column} = "
             + sql_quote(token_id)
             + " AND deleted_at IS NULL AND BINARY name = BINARY " + sql_quote(name)
             + " AND COALESCE(`group`, '') = " + sql_quote(raw_group)
@@ -3324,14 +3339,11 @@ def sync_user_video_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
 
 def sync_user_image_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
     image_models = ",".join(sanitize_token_models(profiles["image"]))
-    token_names = TOKEN_PROFILES["image"]
+    image_join = canonical_image_token_join()
     token_rows = mysql(
-        "SELECT id, COALESCE(`key`, ''), COALESCE(model_limits, ''), COALESCE(model_limits_enabled, 0) FROM tokens "
-        "WHERE deleted_at IS NULL AND name IN ("
-        + ", ".join(sql_quote(name) for name in token_names)
-        + ") AND user_id <> "
-        + str(ADMIN_SYSTEM_TOKEN_USER_ID)
-        + ";"
+        "SELECT tokens.id, COALESCE(`key`, ''), COALESCE(model_limits, ''), "
+        f"COALESCE(model_limits_enabled, 0) FROM tokens {image_join} "
+        f"WHERE user_id <> {ADMIN_SYSTEM_TOKEN_USER_ID};"
     )
     token_updates: list[tuple[str, str]] = []
     for token_id, token_key, raw_limits, raw_enabled in token_rows:
@@ -3341,11 +3353,11 @@ def sync_user_image_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
     statements = ["START TRANSACTION;"]
     for token_id, _token_key in token_updates:
         statements.append(
-            "UPDATE tokens SET model_limits_enabled = 1, model_limits = "
+            f"UPDATE tokens {image_join} SET model_limits_enabled = 1, model_limits = "
             + sql_quote(image_models)
-            + " WHERE id = "
+            + " WHERE tokens.id = "
             + sql_quote(token_id)
-            + ";"
+            + f" AND user_id <> {ADMIN_SYSTEM_TOKEN_USER_ID};"
         )
     statements.append("COMMIT;")
     caches_deleted = commit_token_updates(statements, [token_key for _token_id, token_key in token_updates])
