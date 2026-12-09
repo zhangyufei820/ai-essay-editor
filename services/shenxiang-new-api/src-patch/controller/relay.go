@@ -1263,6 +1263,14 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return channel, nil
 	}
 	if shouldReuseInitialSelectedChannel(c, info, retryParam) {
+		if dto.IsNanoBanana3Model(info.OriginModelName) {
+			// The lightweight channel below lacks the settings used by the route guard.
+			channel, err := model.GetChannelById(c.GetInt("channel_id"), false)
+			if err != nil || channel.Status != common.ChannelStatusEnabled {
+				return nil, types.NewErrorWithStatusCode(errors.New("Nano Banana 3 渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			}
+			return channel, nil
+		}
 		autoBan := c.GetBool("auto_ban")
 		autoBanInt := 1
 		if !autoBan {

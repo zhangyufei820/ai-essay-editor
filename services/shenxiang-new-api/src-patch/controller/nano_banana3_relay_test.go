@@ -4,10 +4,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -44,4 +48,18 @@ func TestNanoBanana3MediaUploadPolicyMatchesAdapter(t *testing.T) {
 	require.Equal(t, dto.NanoBanana3MaxImages, policy.MaxImages)
 	require.EqualValues(t, dto.NanoBanana3ReferenceBytes, policy.MaxImageBytes)
 	require.EqualValues(t, dto.NanoBanana3ReferenceBytes, policy.MaxTotalBytes)
+}
+
+func TestNanoBanana3KeepsSelectedChannelContract(t *testing.T) {
+	setupSystemTokenControllerTestDB(t)
+	base := "https://api.tu-zi.com"
+	tag := "xingren-banana3-image"
+	staged := &model.Channel{Type: constant.ChannelTypeGemini, Status: common.ChannelStatusEnabled, BaseURL: &base, Tag: &tag}
+	require.NoError(t, model.DB.Create(staged).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("channel_id", staged.Id)
+	info := &relaycommon.RelayInfo{OriginModelName: dto.NanoBanana3Model}
+	channel, relayErr := getChannel(c, info, &service.RetryParam{Ctx: c, Retry: common.GetPointer(0)})
+	require.Nil(t, relayErr)
+	require.True(t, isNanoBanana3RelayChannel(channel))
 }
