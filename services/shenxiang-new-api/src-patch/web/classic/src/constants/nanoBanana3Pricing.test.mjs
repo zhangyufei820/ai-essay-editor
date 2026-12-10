@@ -8,7 +8,11 @@ import {
 } from './nanoBanana3Pricing.js';
 import * as tuziMediaPricing from './tuziMediaPricing.js';
 
-import { banana3EightKError, banana3ImageConfig } from '../pages/MediaPlayground/banana3.js';
+import {
+  banana3EightKError,
+  banana3ImageConfig,
+  banana3ModelCardDetails,
+} from '../pages/MediaPlayground/banana3.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -135,4 +139,23 @@ test('8K workshop submission requires a square opaque JPEG generation', () => {
     aspectRatio: '1:1',
     imageOutputOptions: { mimeType: 'image/jpeg' },
   });
+});
+
+test('workshop model card shows the published 8K price and output limits', () => {
+  const details = banana3ModelCardDetails(true);
+
+  assert.equal(details.badge, '8K');
+  assert.equal(
+    details.priceLabel,
+    '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231 / 8K ¥0.253',
+  );
+  assert.match(details.hint, /8192×8192、1:1 非透明 JPEG 文生图/);
+});
+
+test('workshop model card keeps 8K marked unavailable before publication', () => {
+  const details = banana3ModelCardDetails(false);
+
+  assert.equal(details.badge, '4K');
+  assert.equal(details.priceLabel, '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231');
+  assert.match(details.hint, /8K 暂未开放/);
 });

@@ -60,6 +60,7 @@ import {
   BANANA_3_8K_REQUIREMENTS,
   BANANA_3_MODEL,
   BANANA_3_REFERENCE_LIMIT,
+  banana3ModelCardDetails,
   banana3CustomSize,
   banana3EightKError,
   banana3ImageConfig,
@@ -3890,6 +3891,7 @@ const MediaPlayground = () => {
   const banana3EightKEnabled =
     banana3EightKStatus === true ||
     (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
+  const banana3CardDetails = banana3ModelCardDetails(banana3EightKEnabled);
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
     ? banana3TierPrice(resolution, customImageSize)
@@ -6015,7 +6017,11 @@ const MediaPlayground = () => {
     }
   }
 
-  const modelOptions = (mode === 'image' ? IMAGE_MODELS : VIDEO_MODELS).filter(
+  const modelOptions = (mode === 'image'
+    ? IMAGE_MODELS.map((item) => item.value === BANANA_3_MODEL
+      ? { ...item, ...banana3CardDetails }
+      : item)
+    : VIDEO_MODELS).filter(
     (item) =>
       (!item.private || models.some((model) => model === item.value)) &&
       (mode !== 'image' || imageModelSupportsWorkflow(item, imageWorkflow)) &&
@@ -6401,7 +6407,11 @@ const MediaPlayground = () => {
             {isSeedream ? (
               <div className='mp-sidebar-card'><SectionTitle>豆包绘图 5.5</SectionTitle><p>可以从一句话画图，上传参考图改图，或把海报拆成可单独使用的图层。</p></div>
             ) : creativeTask === 'upscale' ? <div className='mp-sidebar-card'><SectionTitle>高清放大</SectionTitle><p>精准还原原图，或用创意模式增强纹理和细节。</p><a href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>查看放大使用说明 ↗</a></div> : <div className='mp-sidebar-card mp-sidebar-model-card'>
-              <SectionTitle meta={activeModel.badge}>当前模型</SectionTitle>
+              <SectionTitle
+                meta={activeModel.value === BANANA_3_MODEL
+                  ? banana3CardDetails.badge
+                  : activeModel.badge}
+              >当前模型</SectionTitle>
               <ModelSelector
                 models={modelOptions}
                 selectedModel={currentModelId}
