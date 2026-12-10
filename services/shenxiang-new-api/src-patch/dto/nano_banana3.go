@@ -11,8 +11,10 @@ import (
 
 const NanoBanana3Model = "gemini-nano-banana-3"
 const NanoBanana3PriceVersion = "banana3-cny-20261209"
+const NanoBanana3EightKPriceVersion = "banana3-8k-cny-20261210"
 const NanoBanana3MaxImages = 14
 const NanoBanana3ReferenceBytes = 14 * 1024 * 1024
+const NanoBanana3EightKPixels = 8192
 
 type NanoBanana3OutputOptions struct {
 	MimeType           string `json:"mimeType,omitempty"`
@@ -45,7 +47,7 @@ func NanoBanana3PriceCNY(resolution string) (float64, error) {
 	case "4K":
 		return 0.231, nil
 	case "8K":
-		return 0, fmt.Errorf("Nano Banana 3 的 8K 暂未开放")
+		return 0.253, nil
 	default:
 		return 0, fmt.Errorf("Nano Banana 3 不支持该分辨率")
 	}
@@ -139,6 +141,11 @@ func ParseNanoBanana3ImageOptions(request *ImageRequest) (NanoBanana3ImageOption
 	if err := normalizeNanoBanana3OutputOptions(&result.ImageConfig, request.OutputFormat); err != nil {
 		return result, err
 	}
+	if result.BillingSize == "8K" {
+		if err := validateNanoBanana3EightK(request, result.ImageConfig); err != nil {
+			return result, err
+		}
+	}
 	if generation.ThinkingConfig != nil {
 		config := generation.ThinkingConfig
 		if config.IncludeThoughts || config.ThinkingBudget != nil {
@@ -152,6 +159,32 @@ func ParseNanoBanana3ImageOptions(request *ImageRequest) (NanoBanana3ImageOption
 		}
 	}
 	return result, nil
+}
+
+func validateNanoBanana3EightK(request *ImageRequest, config NanoBanana3ImageConfig) error {
+	if config.AspectRatio != "1:1" || config.Background == "TRANSPARENT" ||
+		config.ImageOutputOptions == nil || config.ImageOutputOptions.MimeType != "image/jpeg" {
+		return fmt.Errorf("Nano Banana 3 的 8K 仅支持 1:1 非透明 JPEG 文生图")
+	}
+	if len(request.Background) > 0 {
+		var background string
+		if err := json.Unmarshal(request.Background, &background); err != nil {
+			return fmt.Errorf("Nano Banana 3 的 8K 仅支持非透明背景")
+		}
+		switch strings.ToLower(strings.TrimSpace(background)) {
+		case "", "auto", "opaque":
+		default:
+			return fmt.Errorf("Nano Banana 3 的 8K 仅支持非透明背景")
+		}
+	}
+	for _, references := range []json.RawMessage{request.Image, request.Images} {
+		switch strings.TrimSpace(string(references)) {
+		case "", "null", `""`, "[]":
+		default:
+			return fmt.Errorf("Nano Banana 3 的 8K 暂不支持参考图")
+		}
+	}
+	return nil
 }
 
 func singleNanoBanana3Option(label string, values ...string) (string, error) {

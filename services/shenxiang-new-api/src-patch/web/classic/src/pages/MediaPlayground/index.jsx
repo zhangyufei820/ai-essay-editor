@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banner,
   Button,
@@ -44,6 +44,8 @@ import {
 } from '@douyinfe/semi-icons';
 import { useNavigate } from 'react-router-dom';
 import { API, copy } from '../../helpers';
+import { StatusContext } from '../../context/Status';
+import { UserContext } from '../../context/User';
 import './MediaPlayground.css';
 import '../../styles/media-tokens.css';
 import {
@@ -54,7 +56,15 @@ import {
 import { closestSupportedImageAspectRatio } from './image-aspect-ratio';
 import { webBuildEntryFromHtml } from './web-build-entry';
 import { planImageUploadTargets } from './image-upload-budget';
-import { BANANA_3_MODEL, BANANA_3_REFERENCE_LIMIT, banana3CustomSize, banana3ImageConfig, banana3TierPrice } from './banana3.js';
+import {
+  BANANA_3_8K_REQUIREMENTS,
+  BANANA_3_MODEL,
+  BANANA_3_REFERENCE_LIMIT,
+  banana3CustomSize,
+  banana3EightKError,
+  banana3ImageConfig,
+  banana3TierPrice,
+} from './banana3.js';
 import UpscalePanel from './UpscalePanel';
 import SeedreamPanel from './SeedreamPanel';
 import { buildSeedreamRequest, SEEDREAM_MODEL, seedreamLayers, seedreamLayerText } from './seedream.js';
@@ -1051,6 +1061,9 @@ function imagePixelSizeForModel(
   imageSize,
   customSize = '',
 ) {
+  if (modelValue === BANANA_3_MODEL && imageSize === '8K') {
+    return aspectRatio === '1:1' ? '8192×8192' : '';
+  }
   if (modelValue === BANANA_3_MODEL && imageSize === 'custom') {
     return banana3CustomSize(customSize) || '自定义尺寸待输入';
   }
@@ -3585,6 +3598,8 @@ function ResultCard({
 
 const MediaPlayground = () => {
   const navigate = useNavigate();
+  const [statusState] = useContext(StatusContext);
+  const [userState] = useContext(UserContext);
   const [mode, setMode] = useState('image');
   const [creativeTask, setCreativeTask] = useState('image-generate');
   const isSeedream = creativeTask === 'seedream';
@@ -3807,8 +3822,33 @@ const MediaPlayground = () => {
     ? BANANA_3_REFERENCE_LIMIT
     : IMAGE_EDIT_REFERENCE_LIMIT;
   const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
-  const banana3Price = banana3Selected ? banana3TierPrice(resolution, customImageSize) : '';
+  const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
+  const banana3EightKEnabled =
+    banana3EightKStatus === true ||
+    (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
+  const banana3EightKSelected = banana3Selected && resolution === '8K';
+  const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
+    ? banana3TierPrice(resolution, customImageSize)
+    : '';
   const effectiveBanana3Format = background === 'transparent' ? 'png' : format;
+  const banana3EightKSubmitError = banana3EightKSelected
+    ? banana3EightKError({
+        enabled: banana3EightKEnabled,
+        workflow: imageWorkflow,
+        aspectRatio,
+        format: effectiveBanana3Format,
+        background,
+      })
+    : '';
+
+  function selectImageResolution(value) {
+    setResolution(value);
+    if (banana3Selected && value === '8K') {
+      setAspectRatio('1:1');
+      setFormat('jpeg');
+      setBackground('auto');
+    }
+  }
   const imageRatioOptions = activeImageModel.aspectRatios?.length
     ? activeImageModel.aspectRatios
     : activeImageModel.sizes || [];
@@ -5531,6 +5571,7 @@ const MediaPlayground = () => {
         '当前模型仅支持文生图，请切换到文生图或更换支持图片编辑的模型。',
       );
     }
+    if (banana3EightKSubmitError) return Toast.error(banana3EightKSubmitError);
     if (!prompt.trim()) return Toast.error('请先写一句你想生成什么。');
     if (banana3Selected && !banana3Price) {
       return Toast.error(resolution === 'custom'
@@ -6585,10 +6626,14 @@ const MediaPlayground = () => {
                       options={[
                         ...toResolutionSelectOptions(activeImageModel.resolutions),
                         ...(banana3Selected
-                          ? [{ value: '8K', label: '8K · 待开放', disabled: true }]
+                          ? [{
+                              value: '8K',
+                              label: banana3EightKEnabled ? '8K · 1:1 JPEG' : '8K · 待开放',
+                              disabled: !banana3EightKEnabled,
+                            }]
                           : []),
                       ]}
-                      onChange={setResolution}
+                      onChange={selectImageResolution}
                       agentKey='media-resolution'
                       className='mp-param-control'
                     />
@@ -6710,7 +6755,7 @@ const MediaPlayground = () => {
                     disabled={
                       creativeTask === 'reverse'
                         ? reversePromptRunning || !reversePromptFile
-                        : !modelAllowed
+                        : !modelAllowed || Boolean(banana3EightKSubmitError)
                     }
                     className='mp-generate-main-button mp-btn-primary'
                     onClick={
@@ -6727,6 +6772,13 @@ const MediaPlayground = () => {
                   </Button>
                 </div>
               </div>
+              {banana3EightKSelected && (
+                <Banner
+                  type={banana3EightKSubmitError ? 'warning' : 'info'}
+                  description={banana3EightKSubmitError || BANANA_3_8K_REQUIREMENTS}
+                  closeIcon={null}
+                />
+              )}
               {showAdvancedParams || showImageCustomSize ? (
                 <div className='mp-advanced-params mp-advanced-params-drawer'>
                   {mode === 'video' &&

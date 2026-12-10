@@ -41,7 +41,6 @@ const PRICING_DISPLAY_OVERRIDES = {
         label: size,
         value: `¥${cny.toFixed(3)}`,
       })),
-      { key: '8K', label: '8K', value: '预留，暂未开放', unavailable: true },
     ],
     price_unit_label: '',
     billing_label: '按图片张数与尺寸计费',
@@ -931,7 +930,15 @@ export const calculateModelPrice = ({
 
   if (displayOverride?.price_components) {
     return {
-      priceComponents: displayOverride.price_components,
+      priceComponents:
+        record.model_name === NANO_BANANA_3_MODEL &&
+        record.nano_banana3_8k_enabled !== true
+          ? displayOverride.price_components.map((component) =>
+              component.key === '8K'
+                ? { ...component, value: '预留，暂未开放', unavailable: true }
+                : component,
+            )
+          : displayOverride.price_components,
       usedGroup,
       usedGroupRatio: displayOverride.fixed_group_ratio ?? usedGroupRatio,
     };

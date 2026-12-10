@@ -7,6 +7,8 @@ import {
   NANO_BANANA_3_OUTPUT_CNY,
 } from './nanoBanana3Pricing.js';
 
+import { banana3EightKError, banana3ImageConfig } from '../pages/MediaPlayground/banana3.js';
+
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 test('Nano Banana 3 displays the same CNY tiers as server settlement', () => {
@@ -21,10 +23,10 @@ test('Nano Banana 3 displays the same CNY tiers as server settlement', () => {
   );
   assert.equal(NANO_BANANA_3_MODEL, serverModel);
   assert.deepEqual(NANO_BANANA_3_OUTPUT_CNY, serverRates);
-  assert.deepEqual(Object.keys(serverRates), ['1K', '2K', '4K']);
+  assert.deepEqual(Object.keys(serverRates), ['1K', '2K', '4K', '8K']);
 });
 
-test('model plaza prices stay fixed across groups and 8K carries no price', () => {
+test('model plaza keeps fixed prices across groups and gates the 8K price on publication', () => {
   const source = read('../helpers/utils.jsx');
   const displayOverrides = source.slice(
     source.indexOf('const PRICING_DISPLAY_OVERRIDES ='),
@@ -41,21 +43,53 @@ test('model plaza prices stay fixed across groups and 8K carries no price', () =
   );
   const groupRatio = { default: 1, discount: 0.25, plus: 0.5, pro: 2 };
   for (const selectedGroup of ['all', ...Object.keys(groupRatio)]) {
-    const result = calculateModelPrice({
-      record: {
-        model_name: NANO_BANANA_3_MODEL,
-        enable_groups: Object.keys(groupRatio),
-      },
-      selectedGroup,
-      groupRatio,
-    });
-    assert.equal(result.usedGroupRatio, 1);
-    const items = getModelPriceItems(result, (label) => label);
-    assert.deepEqual(
-      Array.from(items, ({ value, suffix }) => value + suffix),
-      ['¥0.132 / 张', '¥0.176 / 张', '¥0.231 / 张', '预留，暂未开放'],
-    );
-    assert.equal(items[3].label, '8K');
-    assert.equal(items[3].unavailable, true);
+    for (const enabled of [undefined, false, true]) {
+      const result = calculateModelPrice({
+        record: {
+          model_name: NANO_BANANA_3_MODEL,
+          enable_groups: Object.keys(groupRatio),
+          nano_banana3_8k_enabled: enabled,
+        },
+        selectedGroup,
+        groupRatio,
+      });
+      assert.equal(result.usedGroupRatio, 1);
+      const items = getModelPriceItems(result, (label) => label);
+      assert.deepEqual(
+        Array.from(items, ({ value, suffix }) => value + suffix),
+        ['¥0.132 / 张', '¥0.176 / 张', '¥0.231 / 张', enabled ? '¥0.253 / 张' : '预留，暂未开放'],
+      );
+      assert.equal(items[3].label, '8K');
+      assert.equal(Boolean(items[3].unavailable), !enabled);
+    }
   }
+});
+
+test('8K workshop submission requires a square opaque JPEG generation', () => {
+  const input = {
+    enabled: true,
+    workflow: 'generate',
+    aspectRatio: '1:1',
+    format: 'jpeg',
+    background: 'auto',
+    resolution: '8K',
+    quality: 'MEDIUM',
+  };
+  assert.equal(banana3EightKError(input), '');
+  for (const change of [
+    { enabled: false },
+    { workflow: 'edit' },
+    { aspectRatio: '3:2' },
+    { format: 'png' },
+    { background: 'transparent' },
+  ]) {
+    assert.notEqual(banana3EightKError({ ...input, ...change }), '');
+  }
+  const payload = banana3ImageConfig(input);
+  assert.equal(payload.image_size, '8K');
+  assert.deepEqual(payload.generationConfig.imageConfig, {
+    imageSize: '8K',
+    aspectRatio: '1:1',
+    imageOutputOptions: { mimeType: 'image/jpeg' },
+  });
 });

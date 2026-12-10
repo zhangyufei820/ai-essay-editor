@@ -26,6 +26,8 @@ OUTPUT_CNY = permissions.BANANA3_OUTPUT_CNY
 ADMIN_USER = permissions.ADMIN_SYSTEM_TOKEN_USER_ID
 TOKEN_NAME = permissions.TOKEN_PROFILES["image"][0]
 PRICE_VERSION = "banana3-cny-20261209"
+EIGHT_K_PRICE_VERSION = "banana3-8k-cny-20261210"
+EIGHT_K_PUBLIC_OPTION = "NanoBanana3Public8K"
 q = permissions.sql_quote
 
 ENDPOINTS = {
@@ -47,6 +49,11 @@ DESCRIPTION = (
     "Gemini Nano Banana 3：支持图片生成和编辑。按实际交付图片张数和请求分辨率计费，"
     "1K ¥0.132／张，2K ¥0.176／张，4K ¥0.231／张。"
     "8K 预留，开通前需验证渠道能力和价格。"
+)
+EIGHT_K_DESCRIPTION = (
+    "Gemini Nano Banana 3：支持图片生成和编辑。按实际交付图片张数和请求分辨率计费，"
+    "1K ¥0.132／张，2K ¥0.176／张，4K ¥0.231／张，8K ¥0.253／张。"
+    "8K 支持 8192×8192、1:1 非透明 JPEG 文生图。"
 )
 
 
@@ -127,30 +134,64 @@ def parse_receipts(values: list[str]) -> dict[str, int]:
 def check_receipts(channel_id: int, receipts: dict[str, int]) -> None:
     if set(receipts) != set(RECEIPTS) or len(set(receipts.values())) != len(receipts):
         raise ConfigurationError("管理员验收流水不完整")
-    quota_per_cny = Decimal(permissions.option_value("QuotaPerUnit") or "500000") / permissions.usd_exchange_rate()
     for name, (endpoint, resolution) in RECEIPTS.items():
-        rows = permissions.mysql_raw(
-            "SELECT l.quota,l.other FROM logs l JOIN channels c ON c.id=l.channel_id "
-            "JOIN tokens t ON t.id=l.token_id "
-            f"WHERE l.id={int(receipts[name])} AND l.channel_id={channel_id} AND l.model_name={q(MODEL)} "
-            f"AND l.user_id={ADMIN_USER} AND l.type=2 AND t.user_id={ADMIN_USER} AND t.name={q(TOKEN_NAME)} "
-            "AND t.status=1 AND t.deleted_at IS NULL AND l.created_at>=c.created_time"
-        )
-        if len(rows) != 1:
-            raise ConfigurationError(f"没有找到对应的管理员验收流水（{name}）")
-        raw_quota, raw_other = rows[0]
-        other = json.loads(raw_other)
-        expected = int((OUTPUT_CNY[resolution] * quota_per_cny).quantize(Decimal("1"), ROUND_HALF_UP))
-        audit = {
-            "request_path": ENDPOINTS[endpoint],
-            "billing_source": "wallet",
-            "banana3_price_version": PRICE_VERSION,
-            "image_resolution": resolution,
-            "image_output_count": 1,
-            "charged_quota": expected,
-        }
-        if int(raw_quota) != expected or any(other.get(key) != value for key, value in audit.items()):
-            raise ConfigurationError(f"接口、分辨率、输出张数或结算不匹配（{name}）")
+        check_receipt(channel_id, receipts[name], name, endpoint, resolution)
+
+
+def check_receipt(channel_id: int, log_id: int, name: str, endpoint: str, resolution: str) -> None:
+    rows = permissions.mysql_raw(
+        "SELECT l.quota,l.other FROM logs l JOIN channels c ON c.id=l.channel_id "
+        "JOIN tokens t ON t.id=l.token_id "
+        f"WHERE l.id={log_id} AND l.channel_id={channel_id} AND l.model_name={q(MODEL)} "
+        f"AND l.user_id={ADMIN_USER} AND l.type=2 AND t.user_id={ADMIN_USER} AND t.name={q(TOKEN_NAME)} "
+        "AND t.status=1 AND t.deleted_at IS NULL AND l.created_at>=c.created_time"
+    )
+    if len(rows) != 1:
+        raise ConfigurationError(f"没有找到对应的管理员验收流水（{name}）")
+    raw_quota, raw_other = rows[0]
+    other = json.loads(raw_other)
+    quota_per_unit = Decimal(permissions.option_value("QuotaPerUnit") or "500000")
+    expected = int((OUTPUT_CNY[resolution] * quota_per_unit / permissions.usd_exchange_rate())
+                   .quantize(Decimal("1"), ROUND_HALF_UP))
+    audit = {
+        "request_path": ENDPOINTS[endpoint],
+        "billing_source": "wallet",
+        "banana3_price_version": PRICE_VERSION,
+        "image_resolution": resolution,
+        "image_output_count": 1,
+        "charged_quota": expected,
+    }
+    if resolution == "8K":
+        audit.update(banana3_price_version=EIGHT_K_PRICE_VERSION, image_width=8192, image_height=8192,
+                     image_format="jpeg")
+    if int(raw_quota) != expected or any(other.get(key) != value for key, value in audit.items()):
+        raise ConfigurationError(f"接口、图片产物或结算不匹配（{name}）")
+
+
+def publish_eight_k(values: list[str]) -> dict[str, str]:
+    receipt = re.fullmatch(r"generate-8k=([1-9][0-9]{0,17})", values[0]) if len(values) == 1 else None
+    if receipt is None:
+        raise ConfigurationError("需要提供 8K 管理员验收流水")
+    channel_id, state = permissions.banana3_channel_state()
+    if state != "published":
+        raise ConfigurationError("需要先上架 Banana 3 渠道")
+    ensure_isolated(channel_id, staged=False)
+    if permissions.mysql(
+        f"SELECT COUNT(*) FROM models WHERE model_name={q(MODEL)} AND status=1 AND deleted_at IS NULL"
+    ) != [["1"]]:
+        raise ConfigurationError("未找到唯一启用的 Banana 3 模型条目")
+    check_receipt(channel_id, int(receipt[1]), "generate-8k", "image-generation", "8K")
+    permissions.mysql_exec(
+        "START TRANSACTION;\n"
+        f"UPDATE models SET description={q(EIGHT_K_DESCRIPTION)},updated_time=UNIX_TIMESTAMP() "
+        f"WHERE model_name={q(MODEL)} AND status=1 AND deleted_at IS NULL;\n"
+        "INSERT INTO options (`key`,`value`) "
+        f"VALUES ({q(EIGHT_K_PUBLIC_OPTION)},'true') ON DUPLICATE KEY UPDATE `value`='true';\n"
+        "COMMIT;"
+    )
+    if permissions.option_value(EIGHT_K_PUBLIC_OPTION) != "true":
+        raise ConfigurationError("未能确认 Banana 3 8K 开关")
+    return {"state": "published", "eight_k": "enabled"}
 
 
 def publish_statements(channel_id: int) -> list[str]:
@@ -213,6 +254,7 @@ def main() -> int:
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--stage", action="store_true", help="read upstream credential on stdin")
     actions.add_argument("--publish", action="store_true")
+    actions.add_argument("--publish-8k", action="store_true")
     actions.add_argument("--status", action="store_true")
     parser.add_argument("--receipt", action="append", default=[], metavar="CAPABILITY=LOG_ID")
     parser.add_argument("--compatibility-scope", choices=("generate-content",))
@@ -227,6 +269,8 @@ def main() -> int:
                 if args.compatibility_scope != "generate-content":
                     raise ConfigurationError("请明确批准仅上架已验收的 GenerateContent 兼容功能")
                 result = publish(parse_receipts(args.receipt))
+            elif args.publish_8k:
+                result = publish_eight_k(args.receipt)
             else:
                 result = {"state": permissions.banana3_channel_state()[1]}
         print(json.dumps(result, ensure_ascii=False))

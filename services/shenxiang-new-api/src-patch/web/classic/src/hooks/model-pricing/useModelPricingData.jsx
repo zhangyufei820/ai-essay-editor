@@ -35,6 +35,7 @@ import {
 import { Modal } from '@douyinfe/semi-ui';
 import { UserContext } from '../../context/User';
 import { StatusContext } from '../../context/Status';
+import { NANO_BANANA_3_MODEL } from '../../constants/nanoBanana3Pricing.js';
 
 export const useModelPricingData = () => {
   const { t } = useTranslation();
@@ -56,7 +57,7 @@ export const useModelPricingData = () => {
   const [currency, setCurrency] = useState('CNY');
   const [showWithRecharge, setShowWithRecharge] = useState(false);
   const [tokenUnit, setTokenUnit] = useState('M');
-  const [models, setModels] = useState([]);
+  const [pricingModels, setModels] = useState([]);
   const [vendorsMap, setVendorsMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [groupRatio, setGroupRatio] = useState({});
@@ -65,6 +66,15 @@ export const useModelPricingData = () => {
   const [autoGroups, setAutoGroups] = useState([]);
 
   const [statusState] = useContext(StatusContext);
+  const banana3EightKEnabled = statusState?.status?.nano_banana3_8k_enabled === true;
+  const models = useMemo(
+    () => pricingModels.map((model) =>
+      model.model_name === NANO_BANANA_3_MODEL
+        ? { ...model, nano_banana3_8k_enabled: banana3EightKEnabled }
+        : model,
+    ),
+    [pricingModels, banana3EightKEnabled],
+  );
   const [userState] = useContext(UserContext);
 
   // 充值汇率（price）与美元兑人民币汇率（usd_exchange_rate）
@@ -371,7 +381,9 @@ export const useModelPricingData = () => {
     setSelectedGroup,
     showModelDetail,
     setShowModelDetail,
-    selectedModel,
+    selectedModel: selectedModel?.model_name === NANO_BANANA_3_MODEL
+      ? { ...selectedModel, nano_banana3_8k_enabled: banana3EightKEnabled }
+      : selectedModel,
     setSelectedModel,
     filterGroup,
     setFilterGroup,

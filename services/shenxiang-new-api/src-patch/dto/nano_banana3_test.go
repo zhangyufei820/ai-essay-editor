@@ -42,3 +42,33 @@ func TestNanoBanana3PriceAndImageOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestNanoBanana3EightKOptionsAndRetailQuota(t *testing.T) {
+	request := ImageRequest{
+		Model: NanoBanana3Model, ImageSize: "8K", AspectRatio: "1:1",
+		OutputFormat: json.RawMessage(`"jpeg"`),
+	}
+	size, err := NanoBanana3ImageSize(&request)
+	require.NoError(t, err)
+	require.Equal(t, "8K", size)
+	price, err := NanoBanana3PriceCNY(size)
+	require.NoError(t, err)
+	require.Equal(t, 0.253, price)
+	require.Equal(t, 17329, NanoBanana3Quota(price, 7.3, 500000))
+	require.Equal(t, price, request.GetTokenCountMeta().ImagePriceCNY)
+
+	for label, update := range map[string]func(*ImageRequest){
+		"aspect ratio":  func(r *ImageRequest) { r.AspectRatio = "16:9" },
+		"PNG":           func(r *ImageRequest) { r.OutputFormat = json.RawMessage(`"png"`) },
+		"transparency":  func(r *ImageRequest) { r.Background = json.RawMessage(`"transparent"`) },
+		"reference":     func(r *ImageRequest) { r.Images = json.RawMessage(`["reference"]`) },
+		"single source": func(r *ImageRequest) { r.Image = json.RawMessage(`"reference"`) },
+	} {
+		t.Run(label, func(t *testing.T) {
+			invalid := request
+			update(&invalid)
+			_, err := NanoBanana3ImageSize(&invalid)
+			require.ErrorContains(t, err, "8K")
+		})
+	}
+}

@@ -29,4 +29,11 @@ func injectNanoBanana3BillingAudit(output nanoBanana3Output, other map[string]in
 	other["image_resolution"] = output.resolution
 	other["image_output_count"] = output.count
 	other["charged_quota"] = chargedQuota
+	if output.resolution == "8K" {
+		// The relay records an 8K output only after decoding the exact JPEG size.
+		other["banana3_price_version"] = dto.NanoBanana3EightKPriceVersion
+		other["image_width"] = dto.NanoBanana3EightKPixels
+		other["image_height"] = dto.NanoBanana3EightKPixels
+		other["image_format"] = "jpeg"
+	}
 }

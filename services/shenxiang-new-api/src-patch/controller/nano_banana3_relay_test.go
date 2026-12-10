@@ -1,7 +1,14 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -41,6 +48,69 @@ func TestNanoBanana3NativeNormalizesQuoteAndRejectsUnverifiedModes(t *testing.T)
 	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "不支持")
 	info.IsStream = true
 	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "非流式")
+}
+
+func TestNanoBanana3EightKAdmissionAndStatus(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/images/generations", nil)
+	request := &dto.ImageRequest{
+		ImageSize: "8K", AspectRatio: "1:1", OutputFormat: json.RawMessage(`"jpeg"`),
+	}
+	info := &relaycommon.RelayInfo{Request: request, UserId: 1, RelayMode: relayconstant.RelayModeImagesGenerations}
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		common.OptionMap = previous
+	})
+	statusFlag := func() bool {
+		response := httptest.NewRecorder()
+		status, _ := gin.CreateTestContext(response)
+		status.Request = httptest.NewRequest("GET", "/api/status", nil)
+		GetStatus(status)
+		var result struct {
+			Data map[string]interface{} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+		flag, exists := result.Data["nano_banana3_8k_enabled"].(bool)
+		require.True(t, exists)
+		return flag
+	}
+	require.False(t, statusFlag())
+	require.NoError(t, prepareNanoBanana3Relay(c, info))
+	info.UserId = 2
+	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "暂未开放")
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[nanoBanana3Public8KOption] = "true"
+	common.OptionMapRWMutex.Unlock()
+	require.True(t, statusFlag())
+	require.NoError(t, prepareNanoBanana3Relay(c, info))
+	info.RelayMode = relayconstant.RelayModeImagesEdits
+	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "文生图")
+}
+
+func TestNanoBanana3MediaCacheKeepsJPEGExtension(t *testing.T) {
+	cacheRoot := setupPlaygroundServeMediaTest(t)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/pg/images/generations", nil)
+	c.Set("id", 1)
+	var encoded bytes.Buffer
+	require.NoError(t, jpeg.Encode(&encoded, image.NewGray(image.Rect(0, 0, 32, 32)), nil))
+	item, err := cachePlaygroundImageTaskData(c, &model.Task{TaskID: "banana3-cache-test"},
+		&playgroundImageTaskPayload{Model: dto.NanoBanana3Model},
+		dto.ImageData{B64Json: base64.StdEncoding.EncodeToString(encoded.Bytes())})
+	require.NoError(t, err)
+	require.Equal(t, ".jpg", filepath.Ext(item.Filename))
+	require.FileExists(t, filepath.Join(cacheRoot, "u-1", item.Filename))
+	require.Equal(t, "32x32", item.Metadata["actual_size"])
+	response := requestPlaygroundServeMedia(t, 1, 0, "/pg/media/files/u-1/"+item.Filename+"?download=1")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, "image/jpeg", response.Header().Get("Content-Type"))
+	require.Equal(t, `attachment; filename="`+item.Filename+`"`, response.Header().Get("Content-Disposition"))
+	require.Equal(t, encoded.Bytes(), response.Body.Bytes())
 }
 
 func TestNanoBanana3MediaUploadPolicyMatchesAdapter(t *testing.T) {

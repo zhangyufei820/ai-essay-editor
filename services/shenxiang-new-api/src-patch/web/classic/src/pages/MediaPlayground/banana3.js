@@ -5,6 +5,16 @@ import {
 
 export const BANANA_3_MODEL = NANO_BANANA_3_MODEL;
 export const BANANA_3_REFERENCE_LIMIT = 14;
+export const BANANA_3_8K_REQUIREMENTS = '8K 仅支持 1:1、非透明 JPEG 文生图。';
+
+export function banana3EightKError({ enabled, workflow, aspectRatio, format, background }) {
+  if (!enabled) return '8K 尚未开放。';
+  if (workflow !== 'generate' || aspectRatio !== '1:1' ||
+      format !== 'jpeg' || background === 'transparent') {
+    return BANANA_3_8K_REQUIREMENTS;
+  }
+  return '';
+}
 
 export function banana3CustomSize(value) {
   const match = /^(\d{1,4})\s*[x×]\s*(\d{1,4})$/i.exec(String(value).trim());

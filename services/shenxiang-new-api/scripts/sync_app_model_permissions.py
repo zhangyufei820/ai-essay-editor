@@ -133,6 +133,7 @@ BANANA3_OUTPUT_CNY = {
     "1K": Decimal("0.132"),
     "2K": Decimal("0.176"),
     "4K": Decimal("0.231"),
+    "8K": Decimal("0.253"),
 }
 GPT_IMAGE25_PUBLIC_CHANNEL_GROUPS = "default,standard,pro,code,internal"
 GPT_IMAGE25_ENDPOINTS = '{"image-generation":"/v1/images/generations","image-edit":"/v1/images/edits"}'

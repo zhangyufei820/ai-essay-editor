@@ -42,6 +42,9 @@ func configureNanoBanana3ImageRequest(request *dto.GeminiChatRequest, options dt
 			if part.InlineData == nil {
 				continue
 			}
+			if options.BillingSize == "8K" {
+				return errors.New("Nano Banana 3 的 8K 暂不支持参考图")
+			}
 			inline := part.InlineData
 			if !strings.HasPrefix(inline.MimeType, "image/") {
 				return errors.New("Nano Banana 3 图像接口只接受图片素材")
@@ -114,6 +117,15 @@ func validateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, res
 		}
 		images[0].B64Json = pngData
 	}
+	if options.BillingSize == "8K" {
+		data, err := base64.StdEncoding.DecodeString(images[0].B64Json)
+		if err != nil {
+			return nil, errors.New("Nano Banana 3 返回的 8K JPEG 图片不完整")
+		}
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			return nil, errors.New("Nano Banana 3 返回的 8K JPEG 图片不完整")
+		}
+	}
 	service.RecordNanoBanana3ImageOutput(c, options.BillingSize, len(images))
 	return images, nil
 }
@@ -151,6 +163,8 @@ func nanoBanana3OutputFitsRequest(config image.Config, options dto.NanoBanana3Im
 		return pixels >= 3*1024*1024 && pixels <= 5*1024*1024
 	case "4K":
 		return pixels >= 12*1024*1024 && pixels <= 17*1024*1024
+	case "8K":
+		return config.Width == dto.NanoBanana3EightKPixels && config.Height == dto.NanoBanana3EightKPixels
 	}
 	return false
 }

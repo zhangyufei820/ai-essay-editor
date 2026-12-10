@@ -18,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const nanoBanana3Public8KOption = "NanoBanana3Public8K"
+
 func isNanoBanana3RelayChannel(channel *model.Channel) bool {
 	// Keep quoted options authoritative even if a channel is edited in the UI.
 	if channel == nil || channel.Type != constant.ChannelTypeGemini ||
@@ -35,7 +37,10 @@ func prepareNanoBanana3Relay(c *gin.Context, info *relaycommon.RelayInfo) error 
 	switch request := info.Request.(type) {
 	case *dto.ImageRequest:
 		if info.RelayMode == relayconstant.RelayModeImagesGenerations || info.RelayMode == relayconstant.RelayModeImagesEdits {
-			return nil
+			if err := helper.HydrateNanoBanana3Multipart(c, request); err != nil {
+				return err
+			}
+			return prepareNanoBanana3Image(c, request, info.UserId, info.RelayMode == relayconstant.RelayModeImagesGenerations)
 		}
 	case *dto.GeminiChatRequest:
 		if info.IsStream || !strings.HasSuffix(c.Request.URL.Path, ":generateContent") {
@@ -49,6 +54,23 @@ func prepareNanoBanana3Relay(c *gin.Context, info *relaycommon.RelayInfo) error 
 		return prepareNanoBanana3Chat(c, request)
 	}
 	return errors.New("Nano Banana 3 不支持此接口")
+}
+
+func prepareNanoBanana3Image(c *gin.Context, request *dto.ImageRequest, userID int, isGeneration bool) error {
+	size, err := dto.NanoBanana3ImageSize(request)
+	if err != nil || size != "8K" {
+		return err
+	}
+	if !isGeneration || strings.Contains(c.ContentType(), gin.MIMEMultipartPOSTForm) {
+		return errors.New("Nano Banana 3 的 8K 仅支持 JSON 文生图接口")
+	}
+	common.OptionMapRWMutex.RLock()
+	public := common.OptionMap[nanoBanana3Public8KOption] == "true"
+	common.OptionMapRWMutex.RUnlock()
+	if userID <= 0 || (userID != 1 && !public) {
+		return errors.New("Nano Banana 3 的 8K 暂未开放")
+	}
+	return nil
 }
 
 func prepareNanoBanana3Native(c *gin.Context, request *dto.GeminiChatRequest) error {
@@ -137,6 +159,9 @@ func setNanoBanana3RelayConfig(c *gin.Context, config *dto.GeminiChatGenerationC
 	options, err := dto.ParseNanoBanana3ImageOptions(request)
 	if err != nil {
 		return err
+	}
+	if options.BillingSize == "8K" {
+		return errors.New("Nano Banana 3 的 8K 仅支持图片生成接口")
 	}
 	if config != nil {
 		config.ImageConfig, err = json.Marshal(options.ImageConfig)

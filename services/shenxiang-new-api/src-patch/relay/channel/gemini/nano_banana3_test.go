@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -19,6 +20,53 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+type squareGrayNanoBanana3Image struct{ size int }
+
+func (squareGrayNanoBanana3Image) ColorModel() color.Model { return color.GrayModel }
+func (img squareGrayNanoBanana3Image) Bounds() image.Rectangle {
+	return image.Rect(0, 0, img.size, img.size)
+}
+func (squareGrayNanoBanana3Image) At(_, _ int) color.Color { return color.Gray{Y: 128} }
+
+func TestNanoBanana3EightKRequiresFullSizeDecodableJPEG(t *testing.T) {
+	var buffer bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buffer, squareGrayNanoBanana3Image{dto.NanoBanana3EightKPixels}, nil))
+	fullSize := bytes.Clone(buffer.Bytes())
+	buffer.Reset()
+	require.NoError(t, jpeg.Encode(&buffer, image.NewGray(image.Rect(0, 0, 128, 128)), nil))
+	request := &dto.ImageRequest{
+		ImageSize: "8K", AspectRatio: "1:1", OutputFormat: json.RawMessage(`"jpeg"`),
+	}
+	for _, test := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"full size", fullSize, ""},
+		{"downgrade", buffer.Bytes(), "尺寸与请求不符"},
+		{"truncated after the JPEG header", fullSize[:len(fullSize)/2], "JPEG 图片不完整"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			part := dto.GeminiPart{InlineData: &dto.GeminiInlineData{
+				MimeType: "image/jpeg", Data: base64.StdEncoding.EncodeToString(test.data),
+			}}
+			response := dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{
+				{Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{part}}},
+			}}
+			images, err := ValidateNanoBanana3ImageData(ctx, request, response)
+			if test.want != "" {
+				require.ErrorContains(t, err, test.want)
+				require.Empty(t, images)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, images, 1)
+			require.Equal(t, part.InlineData.Data, images[0].B64Json)
+		})
+	}
+}
 
 func TestNanoBanana3ReusesNativeGeminiImageRelay(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())

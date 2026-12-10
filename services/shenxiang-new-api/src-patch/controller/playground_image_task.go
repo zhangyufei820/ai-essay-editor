@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -440,6 +441,12 @@ func createImageTask(c *gin.Context, openAICompat bool) {
 		bodyBytes = normalizedBody
 		if err := replacePlaygroundRequestBody(c, bodyBytes, c.Request.Header.Get("Content-Type")); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "failed to prepare image request"})
+			return
+		}
+	}
+	if dto.IsNanoBanana3Model(imageReq.Model) {
+		if err := prepareNanoBanana3Image(c, &imageReq, c.GetInt("id"), path == "/pg/images/generations"); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 			return
 		}
 	}
@@ -1923,7 +1930,17 @@ func cacheFirstPlaygroundImageTaskResult(c *gin.Context, task *model.Task, paylo
 func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *playgroundImageTaskPayload, first dto.ImageData) (*playgroundMediaItem, error) {
 	rawURL := strings.TrimSpace(first.Url)
 	if rawURL == "" && strings.TrimSpace(first.B64Json) != "" {
-		rawURL = "data:image/png;base64," + strings.TrimSpace(first.B64Json)
+		encoded := strings.TrimSpace(first.B64Json)
+		mimeType := "image/png"
+		if dto.IsNanoBanana3Model(payload.Model) {
+			// The relay has verified the image. Match the saved extension and HTTP
+			// content type to the bytes it returned, without decoding them twice.
+			var header [3]byte
+			if n, err := base64.StdEncoding.Decode(header[:], []byte(encoded[:min(len(encoded), 4)])); err == nil && n == len(header) && header == [3]byte{0xff, 0xd8, 0xff} {
+				mimeType = "image/jpeg"
+			}
+		}
+		rawURL = "data:" + mimeType + ";base64," + encoded
 	}
 	if rawURL == "" {
 		return nil, errors.New("image task returned no image url")

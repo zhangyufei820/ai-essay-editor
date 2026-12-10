@@ -76,6 +76,39 @@ class Banana3CatalogTests(unittest.TestCase):
         self.assertNotIn("subscription", sql)
         self.assertNotIn("'special'", sql)
 
+    def test_publish_eight_k_requires_verified_output_and_wallet_receipt(self):
+        audit = {
+            "request_path": cfg.ENDPOINTS["image-generation"],
+            "billing_source": "wallet",
+            "banana3_price_version": cfg.EIGHT_K_PRICE_VERSION,
+            "image_resolution": "8K",
+            "image_output_count": 1,
+            "charged_quota": 17329,
+            "image_width": 8192,
+            "image_height": 8192,
+            "image_format": "jpeg",
+        }
+        with (
+            mock.patch.object(cfg.permissions, "banana3_channel_state", return_value=(90, "published")),
+            mock.patch.object(cfg.permissions, "mysql", side_effect=[[["0"]], [["0"]], [["1"]]] * 2),
+            mock.patch.object(cfg.permissions, "option_value", side_effect=lambda key: (
+                "true" if key == cfg.EIGHT_K_PUBLIC_OPTION else "500000"
+            )),
+            mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=Decimal("7.3")),
+            mock.patch.object(cfg.permissions, "mysql_raw", side_effect=[
+                [["17329", json.dumps({**audit, "image_width": 4096})]],
+                [["17329", json.dumps(audit)]],
+            ]) as read,
+            mock.patch.object(cfg.permissions, "mysql_exec") as write,
+        ):
+            with self.assertRaisesRegex(cfg.ConfigurationError, "产物"):
+                cfg.publish_eight_k(["generate-8k=123"])
+            write.assert_not_called()
+            self.assertEqual(cfg.publish_eight_k(["generate-8k=124"]), {"state": "published", "eight_k": "enabled"})
+        self.assertIn("l.id=124 AND l.channel_id=90", read.call_args.args[0])
+        self.assertIn("t.user_id=1", read.call_args.args[0])
+        self.assertIn("'NanoBanana3Public8K','true'", write.call_args.args[0])
+
     def test_publish_cache_invalidation_uses_same_token_selection_as_update(self):
         receipts = {name: index for index, name in enumerate(cfg.RECEIPTS, 1)}
         with (

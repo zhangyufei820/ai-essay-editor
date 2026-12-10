@@ -38,3 +38,4 @@ sd-framing
 seedream-aspect-ratio
 gemini-nano-banana-3
 8K · 待开放
+8K · 1:1 JPEG
