@@ -5,11 +5,33 @@ from unittest import mock
 import configure_magi2_channel as cfg
 
 
+def matching_catalog_row():
+    return [
+        cfg.DESCRIPTION,
+        "",
+        "video,magi",
+        "13",
+        '{"openai-video":"/v1/videos"}',
+        "1",
+        "0",
+        "0",
+    ]
+
+
+def isolation_results(catalog_rows):
+    return [[ ["0"] ], [["0"]], [["0"]], catalog_rows]
+
+
 class Magi2ChannelTests(unittest.TestCase):
     def test_stage_keeps_channel_private_and_only_extends_admin_video_token(self):
+        def mysql_rows(query):
+            if "FROM models" in query:
+                return [matching_catalog_row()]
+            return [["0"]]
+
         with (
             mock.patch.object(cfg.permissions, "magi2_video_channel_state", side_effect=[(0, "absent"), (92, "staged")]),
-            mock.patch.object(cfg.permissions, "mysql", return_value=[["0"]]),
+            mock.patch.object(cfg.permissions, "mysql", side_effect=mysql_rows),
             mock.patch.object(cfg.permissions, "mysql_exec") as channel_write,
             mock.patch.object(cfg.permissions, "ensure_admin_staged_token_models", return_value=1) as token_write,
         ):
@@ -19,6 +41,40 @@ class Magi2ChannelTests(unittest.TestCase):
         self.assertNotIn("INSERT INTO models", channel_write.call_args.args[0])
         self.assertNotIn("INSERT INTO abilities", channel_write.call_args.args[0])
         token_write.assert_called_once_with("video", [cfg.MODEL])
+
+    def test_isolation_reuses_exact_catalog_entry_or_allows_missing_entry(self):
+        for catalog_rows in ([matching_catalog_row()], []):
+            with self.subTest(catalog_rows=bool(catalog_rows)):
+                with mock.patch.object(
+                    cfg.permissions, "mysql", side_effect=isolation_results(catalog_rows),
+                ):
+                    cfg.ensure_isolated(92, staged=True)
+
+    def test_isolation_rejects_mismatched_or_duplicate_catalog_rows(self):
+        for index, replacement in ((0, "unexpected description"), (3, "99"), (4, "{}"), (5, "0")):
+            row = matching_catalog_row()
+            row[index] = replacement
+            with self.subTest(field=index):
+                with mock.patch.object(
+                    cfg.permissions, "mysql", side_effect=isolation_results([row]),
+                ):
+                    with self.assertRaises(cfg.ConfigurationError):
+                        cfg.ensure_isolated(92, staged=True)
+
+        duplicate_rows = [matching_catalog_row(), matching_catalog_row()]
+        with mock.patch.object(
+            cfg.permissions, "mysql", side_effect=isolation_results(duplicate_rows),
+        ):
+            with self.assertRaises(cfg.ConfigurationError):
+                cfg.ensure_isolated(92, staged=True)
+
+    def test_isolation_rejects_channel_and_ability_conflicts(self):
+        for query_index in range(3):
+            responses = [[["0"]] for _ in range(query_index)] + [[ ["1"] ]]
+            with self.subTest(query_index=query_index):
+                with mock.patch.object(cfg.permissions, "mysql", side_effect=responses):
+                    with self.assertRaises(cfg.ConfigurationError):
+                        cfg.ensure_isolated(92, staged=True)
 
     def test_receipt_requires_exact_price_and_verified_mp4_metadata(self):
         quota = "168767"

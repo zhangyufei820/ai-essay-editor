@@ -43,11 +43,28 @@ def ensure_isolated(channel_id: int, staged: bool) -> None:
     ]
     if staged:
         queries += [
-            f"SELECT COUNT(*) FROM models WHERE model_name={q(MODEL)} AND deleted_at IS NULL",
             f"SELECT COUNT(*) FROM abilities WHERE channel_id={channel_id} AND enabled=1",
         ]
     if any(permissions.mysql(query) != [["0"]] for query in queries):
         raise ConfigurationError("Magi-2 已有冲突的模型或路由")
+    if staged:
+        catalog_rows = permissions.mysql(
+            "SELECT description,icon,tags,vendor_id,endpoints,status,sync_official,name_rule "
+            f"FROM models WHERE model_name={q(MODEL)} AND deleted_at IS NULL"
+        )
+        expected_catalog_row = [
+            DESCRIPTION,
+            "",
+            "video,magi",
+            "13",
+            '{"openai-video":"/v1/videos"}',
+            "1",
+            "0",
+            "0",
+        ]
+        # The release registers this gated catalog row before publication. Reuse only an exact match.
+        if len(catalog_rows) > 1 or (catalog_rows and catalog_rows[0] != expected_catalog_row):
+            raise ConfigurationError("Magi-2 已有冲突的模型或路由")
 
 
 def stage(credential: str) -> dict[str, object]:
