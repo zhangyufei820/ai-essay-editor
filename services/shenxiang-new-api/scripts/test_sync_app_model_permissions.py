@@ -112,6 +112,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 "happywan_video_channel_state",
                 side_effect=[(42, "staged"), (43, "published")],
             ),
+            mock.patch.object(self.module, "magi2_video_channel_state", return_value=(44, "absent")),
             mock.patch.object(self.module, "ensure_admin_staged_token_models", side_effect=extend),
         ):
             result = self.module.ensure_admin_staged_media_access()
@@ -121,6 +122,23 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             ("video", ["happywan"]),
         ])
         self.assertEqual(result, {"image": 1, "video": 1})
+
+    def test_periodic_permission_sync_reextends_staged_magi_admin_token(self) -> None:
+        with (
+            mock.patch.object(self.module, "flux31_channel_state", return_value=(41, "absent")),
+            mock.patch.object(self.module, "happywan_video_channel_state", return_value=(0, "published")),
+            mock.patch.object(self.module, "magi2_video_channel_state", return_value=(44, "staged")),
+            mock.patch.object(
+                self.module,
+                "ensure_admin_staged_token_models",
+                return_value=2,
+            ) as ensure,
+        ):
+            self.assertEqual(
+                self.module.ensure_admin_staged_media_access(),
+                {"video": 2},
+            )
+        ensure.assert_called_once_with("video", [self.module.MAGI2_VIDEO_MODEL])
 
     def test_retry_token_cache_invalidation_after_committed_write(self) -> None:
         calls = []
@@ -332,6 +350,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 "grok-video-1.5",
                 "grok-video-1.5-1080p",
                 "grok4.6视频",
+                "magi-2",
             ),
         )
         self.assertTrue(
