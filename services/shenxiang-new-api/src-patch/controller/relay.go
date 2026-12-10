@@ -393,6 +393,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 	}
+	if relayInfo.OriginModelName == dto.Flux31Model {
+		request, _ := relayInfo.Request.(*dto.ImageRequest)
+		if err := validateFlux31Generation(c, request, relayInfo.RelayMode == relayconstant.RelayModeImagesGenerations); err != nil {
+			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			return
+		}
+	}
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
@@ -498,6 +505,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = types.NewErrorWithStatusCode(errors.New("Nano Banana 3 渠道暂不可用"), types.ErrorCodeInvalidRequest, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 			break
 		}
+		if relayInfo.OriginModelName == dto.Flux31Model && !isFlux31RelayChannel(channel) {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("FLUX 3.1 渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			break
+		}
 		if fallbackBillingErr := prepareTokenGroupFallbackBilling(c, relayInfo, meta); fallbackBillingErr != nil {
 			newAPIError = fallbackBillingErr
 			relayInfo.LastError = fallbackBillingErr
@@ -547,7 +558,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 		// A failed image POST may have been accepted and billed upstream.
-		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) {
+		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) || relayInfo.OriginModelName == dto.Flux31Model {
 			c.Header("X-AIPHUI-Retryable", "false")
 			break
 		}
@@ -1263,11 +1274,11 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return channel, nil
 	}
 	if shouldReuseInitialSelectedChannel(c, info, retryParam) {
-		if dto.IsNanoBanana3Model(info.OriginModelName) {
+		if dto.IsNanoBanana3Model(info.OriginModelName) || info.OriginModelName == dto.Flux31Model {
 			// The lightweight channel below lacks the settings used by the route guard.
 			channel, err := model.GetChannelById(c.GetInt("channel_id"), false)
 			if err != nil || channel.Status != common.ChannelStatusEnabled {
-				return nil, types.NewErrorWithStatusCode(errors.New("Nano Banana 3 渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+				return nil, types.NewErrorWithStatusCode(errors.New("图像渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 			}
 			return channel, nil
 		}

@@ -51,7 +51,8 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 		logger.LogDebug(ctx, "final group: %s", autoGroup)
 		relayInfo.UsingGroup = autoGroup.(string)
 	}
-	if relayInfo.OriginModelName == dto.Seedream55Model || dto.IsNanoBanana3Model(relayInfo.OriginModelName) || service.IsZwacaGeminiModel(relayInfo.OriginModelName) {
+	if relayInfo.OriginModelName == dto.Seedream55Model || dto.IsNanoBanana3Model(relayInfo.OriginModelName) ||
+		relayInfo.OriginModelName == dto.Flux31Model || service.IsZwacaGeminiModel(relayInfo.OriginModelName) {
 		return groupRatioInfo
 	}
 	// GPT-6 models keep the selected group for channel routing, but their Model
@@ -93,6 +94,18 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
+	if info.OriginModelName == dto.Flux31Model {
+		exchange := usdExchangeRateForBilling()
+		info.ForcePreConsume = true
+		info.UserSetting.BillingPreference = "wallet_only"
+		info.PriceData = types.PriceData{
+			UsePrice:          true,
+			GroupRatioInfo:    HandleGroupRatio(c, info),
+			ModelPrice:        dto.Flux31PriceCNY / exchange,
+			QuotaToPreConsume: dto.NanoBanana3Quota(dto.Flux31PriceCNY, exchange, common.QuotaPerUnit),
+		}
+		return info.PriceData, nil
+	}
 	if dto.IsNanoBanana3Model(info.OriginModelName) {
 		request, ok := NanoBanana3PricingRequest(c, info.Request)
 		if !ok {
@@ -268,6 +281,9 @@ func usdExchangeRateForBilling() float64 {
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
+	if info.OriginModelName == dto.Flux31Model {
+		return types.PriceData{}, fmt.Errorf("FLUX 3.1 当前仅支持图片生成接口")
+	}
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)

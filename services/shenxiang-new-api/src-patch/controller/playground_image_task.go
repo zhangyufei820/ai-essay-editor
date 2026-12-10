@@ -450,6 +450,12 @@ func createImageTask(c *gin.Context, openAICompat bool) {
 			return
 		}
 	}
+	if imageReq.Model == dto.Flux31Model {
+		if err := validateFlux31Generation(c, &imageReq, path == "/pg/images/generations"); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
+		}
+	}
 	if path == "/pg/images/edits" {
 		materializedBody, contentType, changed, status, materializeErr := materializePlaygroundStoredImageEdit(c, bodyBytes)
 		if materializeErr != nil {
@@ -1932,7 +1938,7 @@ func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *pla
 	if rawURL == "" && strings.TrimSpace(first.B64Json) != "" {
 		encoded := strings.TrimSpace(first.B64Json)
 		mimeType := "image/png"
-		if dto.IsNanoBanana3Model(payload.Model) {
+		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model {
 			// The relay has verified the image. Match the saved extension and HTTP
 			// content type to the bytes it returned, without decoding them twice.
 			var header [3]byte

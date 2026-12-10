@@ -274,5 +274,17 @@
   {
     "package": "./service",
     "run": "^Test(SystemTokenBanana3RequiresPublishedImageRoute|NanoBanana3SettlesReservedPriceOnlyForVerifiedOutput)$"
+  },
+  {
+    "package": "./relay",
+    "run": "^TestFlux31"
+  },
+  {
+    "package": "./relay/helper",
+    "run": "^TestFlux31"
+  },
+  {
+    "package": "./service",
+    "run": "^TestFlux31"
   }
 ]

@@ -407,10 +407,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	isNanoBanana3 := dto.IsNanoBanana3Model(relayInfo.OriginModelName)
 	banana3Output, banana3Delivered := getNanoBanana3Output(ctx)
+	isFlux31 := relayInfo.OriginModelName == dto.Flux31Model
+	flux31Delivered := ctx.GetBool(flux31OutputKey)
 
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
-	if originUsage != nil && !isNanoBanana3 {
+	if originUsage != nil && !isNanoBanana3 && !isFlux31 {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
 			tieredUsedVars = billingexpr.UsedVars(snap.ExprString)
@@ -434,6 +436,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			// amount reserved before the upstream request.
 			summary.Quota = relayInfo.PriceData.QuotaToPreConsume
 		}
+	case isFlux31:
+		summary.Quota = 0
+		if flux31Delivered {
+			summary.Quota = relayInfo.PriceData.QuotaToPreConsume
+		}
 	default:
 		summary.Quota, upstreamCostBilling = ApplyUpstreamCostBilling(relayInfo, usage, summary.Quota)
 	}
@@ -449,7 +456,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			MonthlyCardTextValueMultiplierForRelayInfo(relayInfo),
 		))
 	}
-	missingBillableUsage := seedreamBill == nil && (isNanoBanana3 && !banana3Delivered || !isNanoBanana3 && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied))
+	missingBillableUsage := seedreamBill == nil && (isNanoBanana3 && !banana3Delivered || isFlux31 && !flux31Delivered ||
+		!isNanoBanana3 && !isFlux31 && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied))
 	missingUsageAfterOutput := missingBillableUsage && responseStreamOutputSent
 	settledBillingQuota := billingQuota
 
@@ -491,7 +499,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if settleErr != nil {
 		logger.LogError(ctx, "error settling billing: "+settleErr.Error())
-		if seedreamBill != nil {
+		if seedreamBill != nil || isFlux31 {
 			return settleErr
 		}
 	}
@@ -537,6 +545,13 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if isNanoBanana3 && banana3Delivered && settleErr == nil {
 		injectNanoBanana3BillingAudit(banana3Output, other, settledBillingQuota)
+	}
+	if isFlux31 && flux31Delivered && settleErr == nil {
+		other["flux31_price_version"] = dto.Flux31PriceVersion
+		other["image_output_count"] = 1
+		other["image_width"] = 1024
+		other["image_height"] = 1024
+		other["charged_quota"] = settledBillingQuota
 	}
 	if seedreamBill != nil {
 		seedreamBill.Audit(other)

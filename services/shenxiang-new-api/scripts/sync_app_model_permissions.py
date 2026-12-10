@@ -136,6 +136,12 @@ BANANA3_OUTPUT_CNY = {
     "8K": Decimal("0.253"),
 }
 GPT_IMAGE25_PUBLIC_CHANNEL_GROUPS = "default,standard,pro,code,internal"
+FLUX31_MODEL = "flux-3.1-image"
+FLUX31_CHANNEL_TAG = "xingren-flux31-image"
+FLUX31_CHANNEL_TYPE = 1
+FLUX31_BASE_URL = "https://api.tu-zi.com"
+FLUX31_PUBLIC_GROUPS = ("default", "standard", "pro", "code", "internal")
+FLUX31_PRICE_CNY = Decimal("0.165")
 GPT_IMAGE25_ENDPOINTS = '{"image-generation":"/v1/images/generations","image-edit":"/v1/images/edits"}'
 GPT_IMAGE25_BASE_URL = "https://api.smile-ai-studio.com"
 GPT_IMAGE25_CHANNEL_TAG = "xingren-gpt-image25"
@@ -1948,6 +1954,7 @@ def model_lists() -> dict[str, list[str]]:
     gemini_ddpapi_state = gemini_ddpapi_release_state()
     gpt_image25_state = gpt_image25_release_state()
     banana3_state = banana3_channel_state()[1]
+    flux31_state = flux31_channel_state()[1]
     rows = mysql(
         """
         SELECT id, model_name, COALESCE(tags, '')
@@ -1975,6 +1982,8 @@ def model_lists() -> dict[str, list[str]]:
         if "internal-hidden" in tags:
             continue
         if model == BANANA3_MODEL and ("image" not in tags or banana3_state != "published"):
+            continue
+        if model == FLUX31_MODEL and ("image" not in tags or flux31_state != "published"):
             continue
         if "video" in tags:
             if model == PUBLIC_MOON25_VIDEO_MODEL and moon25_state != "published":
@@ -2209,25 +2218,48 @@ def gpt_image25_release_state() -> str:
     return "invalid"
 
 
-def banana3_channel_state() -> tuple[int, str]:
+def isolated_image_channel_state(tag: str, channel_type: int, base_url: str, public_model: str, public_groups: tuple[str, ...]) -> tuple[int, str]:
     rows = mysql(
         "SELECT id,type,status,COALESCE(base_url,''),COALESCE(models,''),"
         "COALESCE(`group`,''),CHAR_LENGTH(COALESCE(`key`,'')),COALESCE(model_mapping,'') "
-        "FROM channels WHERE tag=" + sql_quote(BANANA3_CHANNEL_TAG)
+        "FROM channels WHERE tag=" + sql_quote(tag)
     )
     if not rows:
         return 0, "absent"
     if len(rows) != 1 or len(rows[0]) != 8:
         return 0, "invalid"
     channel_id, kind, status, base, models, groups, key_length, mapping = rows[0]
-    if (kind != str(BANANA3_CHANNEL_TYPE) or status != "1" or base != BANANA3_BASE_URL
+    if (kind != str(channel_type) or status != "1" or base != base_url
             or int(key_length or "0") < 20 or mapping != "{}"):
         return int(channel_id), "invalid"
     if (models, groups) == ("", "internal"):
         return int(channel_id), "staged"
-    if (models, groups) == (BANANA3_MODEL, ",".join(BANANA3_PUBLIC_GROUPS)):
+    if (models, groups) == (public_model, ",".join(public_groups)):
         return int(channel_id), "published"
     return int(channel_id), "invalid"
+
+
+def banana3_channel_state() -> tuple[int, str]:
+    return isolated_image_channel_state(BANANA3_CHANNEL_TAG, BANANA3_CHANNEL_TYPE, BANANA3_BASE_URL,
+                                        BANANA3_MODEL, BANANA3_PUBLIC_GROUPS)
+
+
+def flux31_channel_state() -> tuple[int, str]:
+    return isolated_image_channel_state(FLUX31_CHANNEL_TAG, FLUX31_CHANNEL_TYPE, FLUX31_BASE_URL,
+                                        FLUX31_MODEL, FLUX31_PUBLIC_GROUPS)
+
+
+def flux31_public_route_conditions(alias: str) -> str:
+    return " AND ".join((
+        f"{alias}.status = 1",
+        f"{alias}.type = {FLUX31_CHANNEL_TYPE}",
+        f"{alias}.tag = {sql_quote(FLUX31_CHANNEL_TAG)}",
+        f"{alias}.base_url = {sql_quote(FLUX31_BASE_URL)}",
+        f"{alias}.models = {sql_quote(FLUX31_MODEL)}",
+        f"{alias}.`group` = {sql_quote(','.join(FLUX31_PUBLIC_GROUPS))}",
+        f"CHAR_LENGTH(COALESCE({alias}.`key`, '')) >= 20",
+        f"{alias}.model_mapping = '{{}}'",
+    ))
 
 
 def banana3_public_route_conditions(alias: str) -> str:
@@ -2985,6 +3017,10 @@ def sync_public_image_pricing() -> None:
         model_prices[BANANA3_MODEL] = decimal_to_float(BANANA3_OUTPUT_CNY["1K"] / exchange_rate)
         model_ratios.pop(BANANA3_MODEL, None)
         completion_ratios.pop(BANANA3_MODEL, None)
+    if flux31_channel_state()[1] in {"staged", "published"}:
+        model_prices[FLUX31_MODEL] = decimal_to_float(FLUX31_PRICE_CNY / exchange_rate)
+        model_ratios.pop(FLUX31_MODEL, None)
+        completion_ratios.pop(FLUX31_MODEL, None)
 
     upsert_json_option("ModelRatio", model_ratios)
     upsert_json_option("CompletionRatio", completion_ratios)
@@ -3636,6 +3672,17 @@ def sync_abilities() -> None:
         " AND FIND_IN_SET(a.`group`, c.`group`) > 0);"
     )
     banana3_id, banana3_state = banana3_channel_state()
+    flux31_id, flux31_state = flux31_channel_state()
+    flux31_route = (
+        f"c.id = {flux31_id} AND {flux31_public_route_conditions('c')}"
+        if flux31_state == "published" else "FALSE"
+    )
+    statements.append(
+        "UPDATE abilities AS a JOIN channels AS c ON c.id = a.channel_id SET a.enabled = 0 "
+        f"WHERE (a.model = {sql_quote(FLUX31_MODEL)} OR c.tag = {sql_quote(FLUX31_CHANNEL_TAG)}) "
+        f"AND NOT ({flux31_route} AND a.model = {sql_quote(FLUX31_MODEL)} "
+        f"AND FIND_IN_SET(a.`group`, {sql_quote(','.join(FLUX31_PUBLIC_GROUPS))}) > 0);"
+    )
     banana3_route = (
         f"c.id = {banana3_id} AND {banana3_public_route_conditions('c')}"
         if banana3_state == "published" else "FALSE"
@@ -3695,6 +3742,10 @@ def sync_abilities() -> None:
         elif tag == BANANA3_CHANNEL_TAG:
             sync_groups = list(BANANA3_PUBLIC_GROUPS) if (
                 banana3_state == "published" and int(channel_id) == banana3_id
+            ) else []
+        elif tag == FLUX31_CHANNEL_TAG:
+            sync_groups = list(FLUX31_PUBLIC_GROUPS) if (
+                flux31_state == "published" and int(channel_id) == flux31_id
             ) else []
         elif tag in upscale_model_by_tag:
             expected = upscale_model_by_tag[tag]
@@ -3901,6 +3952,8 @@ def sync_abilities() -> None:
                 and group not in ISOLATED_CLAUDE_GROUPS
             ]
         for model in channel_models:
+            if model == FLUX31_MODEL and tag != FLUX31_CHANNEL_TAG:
+                continue
             if model in ZWACA_GEMINI_MODELS or model in completion_only_models:
                 continue
             if (model == SEEDREAM55_MODEL) != (tag == SEEDREAM55_CHANNEL_TAG):

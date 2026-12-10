@@ -217,6 +217,9 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if info.OriginModelName == dto.Seedream55Model {
 		return relaySeedream55Image(c, info, request)
 	}
+	if info.OriginModelName == dto.Flux31Model {
+		return relayFlux31Image(c, info, request)
+	}
 	useGeminiAdaptorForNativeImageModel(info)
 	if dto.IsNanoBanana3Model(info.OriginModelName) {
 		// The vendor does not expose an idempotency key for image submission.
