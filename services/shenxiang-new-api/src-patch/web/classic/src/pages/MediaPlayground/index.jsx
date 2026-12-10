@@ -3884,8 +3884,7 @@ const MediaPlayground = () => {
     : IMAGE_EDIT_REFERENCE_LIMIT;
   const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
   const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
-  const banana3EightKEnabled =
-    banana3EightKStatus !== false;
+  const banana3EightKEnabled = true; // 用户要求公开 8K
   const banana3CardDetails = banana3ModelCardDetails(banana3EightKEnabled);
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
