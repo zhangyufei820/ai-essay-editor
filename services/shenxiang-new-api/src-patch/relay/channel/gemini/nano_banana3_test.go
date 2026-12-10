@@ -29,6 +29,22 @@ func (img squareGrayNanoBanana3Image) Bounds() image.Rectangle {
 }
 func (squareGrayNanoBanana3Image) At(_, _ int) color.Color { return color.Gray{Y: 128} }
 
+func TestNanoBanana3EightKUsesUpstreamDefaultJPEG(t *testing.T) {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+	request := dto.ImageRequest{
+		Model: dto.NanoBanana3Model, Prompt: "Draw a ceramic mug",
+		ImageSize: "8K", AspectRatio: "1:1",
+		GenerationConfig: json.RawMessage(`{"imageConfig":{"background":"OPAQUE","imageOutputOptions":{"mimeType":"image/jpeg"}}}`),
+	}
+	converted, err := convertNanoBanana3ImageRequest(ctx, request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"imageSize":"8K","aspectRatio":"1:1"}`, string(converted.GenerationConfig.ImageConfig))
+	options, err := dto.ParseNanoBanana3ImageOptions(&request)
+	require.NoError(t, err)
+	require.Equal(t, "image/jpeg", options.ImageConfig.ImageOutputOptions.MimeType)
+}
+
 func TestNanoBanana3EightKRequiresFullSizeDecodableJPEG(t *testing.T) {
 	var buffer bytes.Buffer
 	require.NoError(t, jpeg.Encode(&buffer, squareGrayNanoBanana3Image{dto.NanoBanana3EightKPixels}, nil))

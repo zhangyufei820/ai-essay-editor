@@ -60,6 +60,12 @@ func configureNanoBanana3ImageRequest(request *dto.GeminiChatRequest, options dt
 	if options.ImageConfig.ImageSize == "" {
 		options.ImageConfig.ImageSize = options.BillingSize
 	}
+	if options.BillingSize == "8K" {
+		// This upstream expects only the size and aspect ratio for 8K.
+		// The original request still governs validation of the returned JPEG.
+		options.ImageConfig.ImageOutputOptions = nil
+		options.ImageConfig.Background = ""
+	}
 	imageConfig, err := common.Marshal(options.ImageConfig)
 	if err != nil {
 		return err
