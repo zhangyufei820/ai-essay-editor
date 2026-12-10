@@ -532,6 +532,37 @@ PUBLIC_MOON25_VIDEO_CHANNEL_TAG = "xingren-moon25-video-480p"
 PUBLIC_MOON25_B720_VIDEO_MODEL = "moon-video-2.5-720p"
 UPSTREAM_MOON25_B720_VIDEO_MODEL = "moon-2.5-ac-b-720p"
 PUBLIC_MOON25_B720_VIDEO_CHANNEL_TAG = "xingren-moon25-video-720p"
+HAPPYWAN_VIDEO_MODELS = ("happywan", "happywan-prime")
+HAPPYWAN_VIDEO_GROUPS = ("default", "standard", "pro", "code", "internal")
+HAPPYWAN_VIDEO_BASE_URL = "https://api.tu-zi.com"
+
+
+def happywan_video_tag(model: str) -> str:
+    return f"xingren-tuzi-{model}-video"
+
+
+def happywan_video_channel_state(model: str) -> tuple[int, str]:
+    if model not in HAPPYWAN_VIDEO_MODELS:
+        raise ValueError("unknown HappyWan model")
+    rows = mysql(
+        "SELECT id,type,status,COALESCE(base_url,''),COALESCE(models,''),"
+        "COALESCE(`group`,''),CHAR_LENGTH(COALESCE(`key`,'')),COALESCE(model_mapping,'') "
+        "FROM channels WHERE tag=" + sql_quote(happywan_video_tag(model))
+    )
+    if not rows:
+        return 0, "absent"
+    if len(rows) != 1 or len(rows[0]) != 8:
+        return 0, "invalid"
+    channel_id, channel_type, status, origin, models, groups, key_length, mapping = rows[0]
+    if (channel_type, status, origin, mapping) != ("55", "1", HAPPYWAN_VIDEO_BASE_URL, "{}") or int(key_length) < 20:
+        return int(channel_id), "invalid"
+    if (models, groups) == ("", "internal"):
+        return int(channel_id), "staged"
+    if (models, groups) == (model, ",".join(HAPPYWAN_VIDEO_GROUPS)):
+        return int(channel_id), "published"
+    return int(channel_id), "invalid"
+
+
 PUBLIC_VIDEO_MODEL_CONFIGS = {
     PUBLIC_MOON25_VIDEO_MODEL: {
         "description": "Moon Video 2.5 480P｜人民币 ¥0.50/秒｜4-30秒，最多30图，参考图片支持2K，标注不卡真人，提示词最多15000字｜原标注10音频（每段≤15秒），当前接口不支持，暂未开放",
@@ -1986,6 +2017,8 @@ def model_lists() -> dict[str, list[str]]:
         if model == FLUX31_MODEL and ("image" not in tags or flux31_state != "published"):
             continue
         if "video" in tags:
+            if model in HAPPYWAN_VIDEO_MODELS and happywan_video_channel_state(model)[1] != "published":
+                continue
             if model == PUBLIC_MOON25_VIDEO_MODEL and moon25_state != "published":
                 continue
             if model == PUBLIC_MOON25_B720_VIDEO_MODEL and moon25_b720_state != "published":
@@ -3464,6 +3497,7 @@ def sync_abilities() -> None:
             *CLAUDE_CHANNEL_GROUPS,
             SEEDREAM55_CHANNEL_TAG,
             BANANA3_CHANNEL_TAG,
+            *(happywan_video_tag(model) for model in HAPPYWAN_VIDEO_MODELS),
             *DISCOUNT_IMAGE2_CHANNEL_TAGS,
             *STABLE_IMAGE2_CHANNEL_TAGS,
             *(spec["tag"] for spec in UPSCALE_MODEL_CONFIGS.values()),

@@ -719,6 +719,10 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if taskResult.Status == string(model.TaskStatusFailure) {
 		taskResult.Reason = "视频生成失败，请稍后重试。"
 	}
+	if taskResult.Status == model.TaskStatusSuccess && dto.IsHappyWanModel(task.Properties.OriginModelName) &&
+		!happyWanCompletedOutputMatches(task, responseBody, taskResult.Url) {
+		taskResult = relaycommon.FailTaskInfo("视频输出规格不符，请稍后重试。")
+	}
 
 	shouldRefund := false
 	shouldSettle := false

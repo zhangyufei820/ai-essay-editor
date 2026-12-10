@@ -286,5 +286,13 @@
   {
     "package": "./service",
     "run": "^TestFlux31"
+  },
+  {
+    "package": "./controller",
+    "run": "^TestHappyWanRequiresDedicatedPublishedOrAdminStagedRoute$"
+  },
+  {
+    "package": "./service",
+    "run": "^TestHappyWanChecksCompletedOutputAgainstBilledRequest$"
   }
 ]

@@ -257,6 +257,9 @@ func validateRemixRequest(c *gin.Context) *dto.TaskError {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
+	if dto.IsHappyWanModel(info.OriginModelName) {
+		return validateHappyWanRequest(c, info)
+	}
 	if info.Action == constant.TaskActionRemix {
 		return validateRemixRequest(c)
 	}
@@ -531,6 +534,9 @@ func firstFormValue(form *multipart.Form, key string) string {
 
 // EstimateBilling 根据用户请求的 seconds 和 size 计算 OtherRatios。
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
+	if dto.IsHappyWanModel(info.OriginModelName) {
+		return nil
+	}
 	// remix 路径的 OtherRatios 已在 ResolveOriginTask 中设置
 	if info.Action == constant.TaskActionRemix {
 		return nil
@@ -597,6 +603,9 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 }
 
 func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if dto.IsHappyWanModel(info.OriginModelName) {
+		return buildHappyWanRequestBody(c, info)
+	}
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		return nil, errors.Wrap(err, "get_request_body_failed")

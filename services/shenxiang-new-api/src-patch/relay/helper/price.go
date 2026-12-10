@@ -284,6 +284,9 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 	if info.OriginModelName == dto.Flux31Model {
 		return types.PriceData{}, fmt.Errorf("FLUX 3.1 当前仅支持图片生成接口")
 	}
+	if dto.IsHappyWanModel(info.OriginModelName) {
+		return happyWanTaskPrice(c, info)
+	}
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)

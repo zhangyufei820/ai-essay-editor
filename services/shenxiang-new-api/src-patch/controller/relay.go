@@ -1821,6 +1821,10 @@ func RelayTask(c *gin.Context) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if dto.IsHappyWanModel(relayInfo.OriginModelName) && !isHappyWanVideoRoute(c, relayInfo, channel) {
+			taskErr = service.TaskErrorWrapperLocal(errors.New("该视频模型暂未开放或不支持此接口"), "model_not_available", http.StatusBadRequest)
+			break
+		}
 
 		result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
 		if taskErr == nil {
@@ -1834,7 +1838,8 @@ func RelayTask(c *gin.Context) {
 				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
 		}
 
-		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
+		if dto.IsHappyWanModel(relayInfo.OriginModelName) ||
+			!shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}
 	}
@@ -1865,6 +1870,13 @@ func RelayTask(c *gin.Context) {
 			OtherRatios:     relayInfo.PriceData.OtherRatios(),
 			OriginModelName: relayInfo.OriginModelName,
 			PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+		}
+		if dto.IsHappyWanModel(relayInfo.OriginModelName) {
+			request, _ := relaycommon.GetTaskRequest(c)
+			task.PrivateData.BillingContext.OtherRatios = map[string]float64{
+				dto.HappyWanBillingSeconds: float64(request.Duration),
+				dto.HappyWanBillingHeight:  float64(dto.HappyWanOutputHeight(request.Size)),
+			}
 		}
 		task.Quota = result.Quota
 		task.Data = result.TaskData
