@@ -475,6 +475,7 @@ class Release:
             "test_release_new_api.py",
             "test_configure_gpt6_astra_channel.py",
             "test_configure_gpt6_sol_channel.py",
+            "test_configure_magi2_channel.py",
         )
         for name in required_tests:
             if not (scripts_dir / name).is_file():

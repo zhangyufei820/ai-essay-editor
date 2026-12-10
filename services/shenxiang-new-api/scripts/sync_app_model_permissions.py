@@ -535,6 +535,10 @@ PUBLIC_MOON25_B720_VIDEO_CHANNEL_TAG = "xingren-moon25-video-720p"
 HAPPYWAN_VIDEO_MODELS = ("happywan", "happywan-prime")
 HAPPYWAN_VIDEO_GROUPS = ("default", "standard", "pro", "code", "internal")
 HAPPYWAN_VIDEO_BASE_URL = "https://api.tu-zi.com"
+MAGI2_VIDEO_MODEL = "magi-2"
+MAGI2_VIDEO_CHANNEL_TAG = "xingren-tuzi-magi-2-video"
+MAGI2_VIDEO_GROUPS = HAPPYWAN_VIDEO_GROUPS
+MAGI2_VIDEO_BASE_URL = HAPPYWAN_VIDEO_BASE_URL
 
 
 def happywan_video_tag(model: str) -> str:
@@ -559,6 +563,26 @@ def happywan_video_channel_state(model: str) -> tuple[int, str]:
     if (models, groups) == ("", "internal"):
         return int(channel_id), "staged"
     if (models, groups) == (model, ",".join(HAPPYWAN_VIDEO_GROUPS)):
+        return int(channel_id), "published"
+    return int(channel_id), "invalid"
+
+
+def magi2_video_channel_state() -> tuple[int, str]:
+    rows = mysql(
+        "SELECT id,type,status,COALESCE(base_url,''),COALESCE(models,''),"
+        "COALESCE(`group`,''),CHAR_LENGTH(COALESCE(`key`,'')),COALESCE(model_mapping,'') "
+        "FROM channels WHERE tag=" + sql_quote(MAGI2_VIDEO_CHANNEL_TAG)
+    )
+    if not rows:
+        return 0, "absent"
+    if len(rows) != 1 or len(rows[0]) != 8:
+        return 0, "invalid"
+    channel_id, channel_type, status, origin, models, groups, key_length, mapping = rows[0]
+    if (channel_type, status, origin, mapping) != ("55", "1", MAGI2_VIDEO_BASE_URL, "{}") or int(key_length) < 20:
+        return int(channel_id), "invalid"
+    if (models, groups) == ("", "internal"):
+        return int(channel_id), "staged"
+    if (models, groups) == (MAGI2_VIDEO_MODEL, ",".join(MAGI2_VIDEO_GROUPS)):
         return int(channel_id), "published"
     return int(channel_id), "invalid"
 
@@ -611,6 +635,12 @@ PUBLIC_VIDEO_MODEL_CONFIGS = {
         "icon": "Grok",
         "tags": "video,grok",
         "vendor_id": 3,
+    },
+    MAGI2_VIDEO_MODEL: {
+        "description": "Magi-2 1080P 参考生视频｜人民币 ¥2.464/次｜必须上传 1 张参考图片；固定 4 秒、16:9、1080P H.264 MP4",
+        "icon": "",
+        "tags": "video,magi",
+        "vendor_id": 13,
     },
 }
 PUBLIC_VIDEO_MODELS = tuple(PUBLIC_VIDEO_MODEL_CONFIGS)
@@ -1102,10 +1132,8 @@ def ensure_admin_staged_media_access() -> dict[str, int]:
     for model in HAPPYWAN_VIDEO_MODELS:
         if happywan_video_channel_state(model)[1] == "staged":
             staged_models["video"].append(model)
-    magi_model = globals().get("MAGI2_MODEL")
-    magi_channel_state = globals().get("magi2_channel_state")
-    if magi_model and magi_channel_state and magi_channel_state()[1] == "staged":
-        staged_models["video"].append(magi_model)
+    if magi2_video_channel_state()[1] == "staged":
+        staged_models["video"].append(MAGI2_VIDEO_MODEL)
 
     cache_deletions = {}
     for profile, models in staged_models.items():
@@ -2084,6 +2112,8 @@ def model_lists() -> dict[str, list[str]]:
         if "video" in tags:
             if model in HAPPYWAN_VIDEO_MODELS and happywan_video_channel_state(model)[1] != "published":
                 continue
+            if model == MAGI2_VIDEO_MODEL and magi2_video_channel_state()[1] != "published":
+                continue
             if model == PUBLIC_MOON25_VIDEO_MODEL and moon25_state != "published":
                 continue
             if model == PUBLIC_MOON25_B720_VIDEO_MODEL and moon25_b720_state != "published":
@@ -2130,6 +2160,8 @@ def model_lists() -> dict[str, list[str]]:
         if model == PUBLIC_GROK15_1080_VIDEO_MODEL and grok1080_state != "published":
             continue
         if model == PUBLIC_GROK46_VIDEO_MODEL and grok46_video_state != "published":
+            continue
+        if model == MAGI2_VIDEO_MODEL and magi2_video_channel_state()[1] != "published":
             continue
         if model not in profiles["video"]:
             profiles["video"].append(model)
@@ -3563,6 +3595,7 @@ def sync_abilities() -> None:
             SEEDREAM55_CHANNEL_TAG,
             BANANA3_CHANNEL_TAG,
             *(happywan_video_tag(model) for model in HAPPYWAN_VIDEO_MODELS),
+            MAGI2_VIDEO_CHANNEL_TAG,
             *DISCOUNT_IMAGE2_CHANNEL_TAGS,
             *STABLE_IMAGE2_CHANNEL_TAGS,
             *(spec["tag"] for spec in UPSCALE_MODEL_CONFIGS.values()),

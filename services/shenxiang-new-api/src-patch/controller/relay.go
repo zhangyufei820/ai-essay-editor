@@ -1821,6 +1821,10 @@ func RelayTask(c *gin.Context) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if dto.IsMagi2Model(relayInfo.OriginModelName) && !isMagi2VideoRoute(c, relayInfo, channel) {
+			taskErr = service.TaskErrorWrapperLocal(errors.New("该视频模型暂未开放或不支持此接口"), "model_not_available", http.StatusBadRequest)
+			break
+		}
 		if dto.IsHappyWanModel(relayInfo.OriginModelName) && !isHappyWanVideoRoute(c, relayInfo, channel) {
 			taskErr = service.TaskErrorWrapperLocal(errors.New("该视频模型暂未开放或不支持此接口"), "model_not_available", http.StatusBadRequest)
 			break
@@ -1838,7 +1842,7 @@ func RelayTask(c *gin.Context) {
 				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
 		}
 
-		if dto.IsHappyWanModel(relayInfo.OriginModelName) ||
+		if dto.IsMagi2Model(relayInfo.OriginModelName) || dto.IsHappyWanModel(relayInfo.OriginModelName) ||
 			!shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}
@@ -1876,6 +1880,13 @@ func RelayTask(c *gin.Context) {
 			task.PrivateData.BillingContext.OtherRatios = map[string]float64{
 				dto.HappyWanBillingSeconds: float64(request.Duration),
 				dto.HappyWanBillingHeight:  float64(dto.HappyWanOutputHeight(request.Size)),
+			}
+		}
+		if dto.IsMagi2Model(relayInfo.OriginModelName) {
+			task.PrivateData.BillingContext.OtherRatios = map[string]float64{
+				dto.Magi2BillingSeconds: float64(4),
+				dto.Magi2BillingWidth:   float64(1920),
+				dto.Magi2BillingHeight:  float64(1080),
 			}
 		}
 		task.Quota = result.Quota

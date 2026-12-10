@@ -257,6 +257,9 @@ func validateRemixRequest(c *gin.Context) *dto.TaskError {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
+	if dto.IsMagi2Model(info.OriginModelName) {
+		return validateMagi2VideoRequest(c, info)
+	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
 		return validateHappyWanRequest(c, info)
 	}
@@ -625,7 +628,15 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		var bodyMap map[string]interface{}
 		if err := common.Unmarshal(cachedBody, &bodyMap); err == nil {
 			bodyMap["model"] = info.UpstreamModelName
-			if isMoon25VideoModel(info.UpstreamModelName) {
+			if dto.IsMagi2Model(info.OriginModelName) || dto.IsMagi2Model(info.UpstreamModelName) {
+				if normalized, ok := c.Get("magi2_request"); ok {
+					if request, valid := normalized.(map[string]interface{}); valid {
+						bodyMap = request
+					}
+				} else {
+					bodyMap = normalizeMagi2VideoRequestBody(bodyMap)
+				}
+			} else if isMoon25VideoModel(info.UpstreamModelName) {
 				bodyMap = normalizeMoon25VideoRequestBody(bodyMap)
 			} else if isMoon25B720VideoModel(info.UpstreamModelName) {
 				bodyMap = normalizeMoon25B720VideoRequestBody(bodyMap)

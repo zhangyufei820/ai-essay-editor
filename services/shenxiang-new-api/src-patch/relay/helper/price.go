@@ -281,11 +281,14 @@ func usdExchangeRateForBilling() float64 {
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
-	if info.OriginModelName == dto.Flux31Model {
-		return types.PriceData{}, fmt.Errorf("FLUX 3.1 当前仅支持图片生成接口")
+	if dto.IsMagi2Model(info.OriginModelName) {
+		return magi2TaskPrice(c, info)
 	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
 		return happyWanTaskPrice(c, info)
+	}
+	if info.OriginModelName == dto.Flux31Model {
+		return types.PriceData{}, fmt.Errorf("FLUX 3.1 当前仅支持图片生成接口")
 	}
 	groupRatioInfo := HandleGroupRatio(c, info)
 

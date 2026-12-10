@@ -768,6 +768,18 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 				if err != nil {
 					logger.LogError(ctx, fmt.Sprintf("cache video task %s failed: %s", task.TaskID, err.Error()))
 					videoMarker.Error = err.Error()
+					if dto.IsMagi2Model(task.Properties.OriginModelName) {
+						taskResult = relaycommon.FailTaskInfo("视频输出规格校验失败，请稍后重试。")
+						taskResult.Url = ""
+						task.Status = model.TaskStatusFailure
+						task.Progress = taskcommon.ProgressComplete
+						task.FailReason = taskResult.Reason
+						task.PrivateData.ResultURL = ""
+						shouldSettle = false
+						if quota != 0 {
+							shouldRefund = true
+						}
+					}
 				} else if item != nil {
 					videoMarker.CachedURL = item.URL
 					videoMarker.Item = item
@@ -793,11 +805,17 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			if task.PrivateData.TokenId > 0 {
 				extra["token_id"] = task.PrivateData.TokenId
 			}
-			if err := model.UpdatePlaygroundVideoTaskConsumeLogResult(task.UserId, task.TaskID, task.GetResultURL(), task.FinishTime, string(model.TaskStatusSuccess), extra); err != nil {
+			resultURL := task.GetResultURL()
+			if taskResult.Status != string(model.TaskStatusSuccess) {
+				resultURL = ""
+				extra["fail_reason"] = task.FailReason
+				extra["billing_settlement"] = "refund_scheduled"
+			}
+			if err := model.UpdatePlaygroundVideoTaskConsumeLogResult(task.UserId, task.TaskID, resultURL, task.FinishTime, taskResult.Status, extra); err != nil {
 				logger.LogError(ctx, fmt.Sprintf("failed to update playground video task log %s: %s", task.TaskID, err.Error()))
 			}
 		}
-		shouldSettle = true
+		shouldSettle = shouldSettle && taskResult.Status == string(model.TaskStatusSuccess)
 	case model.TaskStatusFailure:
 		logger.LogJson(ctx, fmt.Sprintf("Task %s failed", taskId), task)
 		task.Status = model.TaskStatusFailure
@@ -972,6 +990,15 @@ func taskVideoMediaMarker(task *model.Task) *playgroundVideoMediaMarker {
 			"task_id":    task.TaskID,
 			"media_kind": "video",
 		},
+	}
+	if dto.IsMagi2Model(modelName) {
+		marker.Size = "1920x1080"
+		marker.Duration = 4
+		marker.Seconds = "4"
+		marker.Metadata["resolution"] = "1080p"
+		marker.Metadata["width"] = 1920
+		marker.Metadata["height"] = 1080
+		marker.Metadata["duration"] = 4.0
 	}
 	if task.Action != "" {
 		marker.Metadata["action"] = task.Action
@@ -1156,10 +1183,20 @@ func writePlaygroundVideoMedia(task *model.Task, marker *playgroundVideoMediaMar
 		_ = os.Remove(cleanPath)
 		return nil, errors.New("generated video exceeds cache size limit")
 	}
-
+	if dto.IsMagi2Model(marker.Model) && !validateMagi2VideoFile(cleanPath) {
+		_ = os.Remove(cleanPath)
+		return nil, errors.New("Magi-2 output did not match its verified MP4 dimensions and duration")
+	}
 	metadata := normalizePlaygroundVideoMetadata(marker.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
+	}
+	if dto.IsMagi2Model(marker.Model) {
+		metadata["width"] = 1920
+		metadata["height"] = 1080
+		metadata["resolution"] = "1080p"
+		metadata["duration"] = 4.0
+		metadata["output_verified"] = true
 	}
 	metadata["actual_bytes"] = written
 	metadata["task_id"] = task.TaskID

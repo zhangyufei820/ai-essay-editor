@@ -294,5 +294,21 @@
   {
     "package": "./service",
     "run": "^TestHappyWanChecksCompletedOutputAgainstBilledRequest$"
+  },
+  {
+    "package": "./dto",
+    "run": "^TestMagi2"
+  },
+  {
+    "package": "./relay/channel/task/sora",
+    "run": "^TestMagi2"
+  },
+  {
+    "package": "./controller",
+    "run": "^TestMagi2"
+  },
+  {
+    "package": "./service",
+    "run": "^TestMagi2"
   }
 ]

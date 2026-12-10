@@ -77,6 +77,13 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 			other["billing_source"] = info.BillingSource
 		}
 	}
+	if dto.IsMagi2Model(info.OriginModelName) {
+		other["magi2_price_version"] = dto.Magi2PriceVersion
+		other["video_resolution"] = "1080P"
+		other["video_seconds"] = 4
+		other["group_ratio"] = 1
+		other["billing_source"] = info.BillingSource
+	}
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other["user_group_ratio"] = info.PriceData.GroupRatioInfo.GroupSpecialRatio
 	}

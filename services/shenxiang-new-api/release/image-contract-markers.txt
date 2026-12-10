@@ -41,3 +41,7 @@ gemini-nano-banana-3
 8K · 1:1 JPEG
 FLUX 3.1 当前仅支持图片生成接口
 HappyWan 当前仅开放 480P、16:9。
+magi-2
+Magi-2 1080P 参考生视频
+xingren-tuzi-magi-2-video
+Magi-2 output did not match its verified MP4 dimensions and duration
