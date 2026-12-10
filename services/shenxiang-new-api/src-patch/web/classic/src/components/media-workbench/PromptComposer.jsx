@@ -11,6 +11,7 @@ export function PromptComposer({
   prompt,
   onPromptChange,
   promptMaxLength = 10000,
+  supportsNegativePrompt = true,
   negativePrompt,
   onNegativePromptChange,
   negativePromptEnabled = false,
@@ -217,7 +218,7 @@ export function PromptComposer({
         </div>
       </div>
 
-      <div className={negativeExpanded ? 'mp-negative-prompt-field is-expanded' : 'mp-negative-prompt-field'}>
+      {supportsNegativePrompt ? <div className={negativeExpanded ? 'mp-negative-prompt-field is-expanded' : 'mp-negative-prompt-field'}>
         <div className="mp-negative-toggle">
           <button
             type="button"
@@ -245,7 +246,7 @@ export function PromptComposer({
             data-xr-agent="media-negative-prompt"
           />
         ) : null}
-      </div>
+      </div> : null}
     </div>
   );
 }

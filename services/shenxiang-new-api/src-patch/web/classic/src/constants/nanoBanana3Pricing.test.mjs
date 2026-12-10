@@ -6,6 +6,7 @@ import {
   NANO_BANANA_3_MODEL,
   NANO_BANANA_3_OUTPUT_CNY,
 } from './nanoBanana3Pricing.js';
+import * as tuziMediaPricing from './tuziMediaPricing.js';
 
 import { banana3EightKError, banana3ImageConfig } from '../pages/MediaPlayground/banana3.js';
 
@@ -39,7 +40,7 @@ test('model plaza keeps fixed prices across groups and gates the 8K price on pub
   const { calculateModelPrice, getModelPriceItems } = runInNewContext(
     `${displayOverrides}${calculators}
     ({ calculateModelPrice, getModelPriceItems })`.replace(/^export /gm, ''),
-    { NANO_BANANA_3_MODEL, NANO_BANANA_3_OUTPUT_CNY },
+    { NANO_BANANA_3_MODEL, NANO_BANANA_3_OUTPUT_CNY, ...tuziMediaPricing },
   );
   const groupRatio = { default: 1, discount: 0.25, plus: 0.5, pro: 2 };
   for (const selectedGroup of ['all', ...Object.keys(groupRatio)]) {
@@ -61,6 +62,48 @@ test('model plaza keeps fixed prices across groups and gates the 8K price on pub
       );
       assert.equal(items[3].label, '8K');
       assert.equal(Boolean(items[3].unavailable), !enabled);
+    }
+  }
+});
+
+test('Tuzi media prices are fixed CNY retail values across every group', () => {
+  const source = read('../helpers/utils.jsx');
+  const displayOverrides = source.slice(
+    source.indexOf('const PRICING_DISPLAY_OVERRIDES ='),
+    source.indexOf('export function applyPricingDisplayOverrides('),
+  );
+  const calculators = source.slice(
+    source.indexOf('export const calculateModelPrice ='),
+    source.indexOf('export const formatDynamicPriceSummary ='),
+  );
+  const { calculateModelPrice, getModelPriceItems } = runInNewContext(
+    `${displayOverrides}${calculators}\n({ calculateModelPrice, getModelPriceItems })`.replace(/^export /gm, ''),
+    {
+      NANO_BANANA_3_MODEL,
+      NANO_BANANA_3_OUTPUT_CNY,
+      ...tuziMediaPricing,
+    },
+  );
+  for (const [model, price, unit] of [
+    [tuziMediaPricing.FLUX_31_MODEL, '¥0.165', '张'],
+    [tuziMediaPricing.MAGI_2_MODEL, '¥2.464', '次'],
+    ['happywan', '¥0.33', '秒'],
+    ['happywan-prime', '¥0.495', '秒'],
+  ]) {
+    for (const selectedGroup of ['all', 'default', 'discount', 'pro']) {
+      const result = calculateModelPrice({
+        record: {
+          model_name: model,
+          enable_groups: ['default', 'discount', 'pro'],
+        },
+        selectedGroup,
+        groupRatio: { default: 1, discount: 0.25, pro: 2 },
+      });
+      assert.equal(result.price, price);
+      assert.equal(result.usedGroupRatio, 1);
+      const [item] = getModelPriceItems(result, (label) => label);
+      assert.equal(item.value, price);
+      assert.equal(item.suffix, ` / ${unit}`);
     }
   }
 });

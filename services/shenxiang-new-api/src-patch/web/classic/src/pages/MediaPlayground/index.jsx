@@ -65,6 +65,13 @@ import {
   banana3ImageConfig,
   banana3TierPrice,
 } from './banana3.js';
+import {
+  FLUX_31_MODEL,
+  FLUX_31_PRICE_CNY,
+  HAPPYWAN_OUTPUT_CNY_PER_SECOND,
+  MAGI_2_MODEL,
+  MAGI_2_PRICE_CNY,
+} from '../../constants/tuziMediaPricing.js';
 import UpscalePanel from './UpscalePanel';
 import SeedreamPanel from './SeedreamPanel';
 import { buildSeedreamRequest, SEEDREAM_MODEL, seedreamLayers, seedreamLayerText } from './seedream.js';
@@ -295,6 +302,20 @@ const IMAGE_MODELS = [
     priceLabel: '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231',
     billingLabel: '按张计费',
     hint: '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图。8K、精准遮罩、原生放大、图层拆分和 SVG 待验证。',
+  },
+  {
+    value: FLUX_31_MODEL,
+    label: 'FLUX 3.1 Image',
+    vendor: 'Black Forest Labs',
+    private: true,
+    sizes: ['1024x1024'],
+    formats: ['jpeg'],
+    defaultSize: '1024x1024',
+    maxCount: 1,
+    edit: false,
+    priceLabel: `¥${FLUX_31_PRICE_CNY}/张`,
+    billingLabel: '按张计费',
+    hint: '文生图，每次生成一张 1024 × 1024 JPEG。',
   },
   {
     value: 'gemini-3-pro-image-preview',
@@ -1170,6 +1191,40 @@ const VIDEO_MODELS = [
     billingLabel: '按秒计费',
     priceLabel: '¥0.50/秒',
     hint: '¥0.50/秒；480P，4-30秒；最多30图，参考图片支持2K，标注不卡真人；提示词最多15000字。原标注10音频（每段≤15秒），当前接口不支持，暂未开放。',
+  },
+  ...[
+    { value: 'happywan', label: 'HappyWan' },
+    { value: 'happywan-prime', label: 'HappyWan Prime' },
+  ].map((model) => ({
+    ...model,
+    vendor: '阿里云百炼',
+    private: true,
+    sizes: ['16:9'],
+    durations: Array.from({ length: 44 }, (_, index) => index + 2),
+    defaultDuration: 2,
+    resolutions: ['480P'],
+    workflows: ['text'],
+    referenceLimits: { image: 0, video: 0, audio: 0 },
+    supportsAdvancedVideoParams: false,
+    billingLabel: '按秒计费',
+    priceLabel: `¥${HAPPYWAN_OUTPUT_CNY_PER_SECOND[model.value]}/秒`,
+    hint: '480P、16:9 文生视频，支持 2–45 秒，按成功输出时长计费。',
+  })),
+  {
+    value: MAGI_2_MODEL,
+    label: 'MAGI-2',
+    vendor: 'Sand.ai',
+    private: true,
+    sizes: ['16:9'],
+    durations: [4],
+    defaultDuration: 4,
+    resolutions: ['1080p'],
+    workflows: ['image'],
+    referenceLimits: { image: 1, video: 0, audio: 0 },
+    supportsAdvancedVideoParams: false,
+    billingLabel: '按次计费',
+    priceLabel: `¥${MAGI_2_PRICE_CNY}/次`,
+    hint: '上传一张参考图，生成 1080P、16:9、4 秒视频。',
   },
   {
     value: 'grok-video-super-720p',
@@ -3724,11 +3779,20 @@ const MediaPlayground = () => {
     [videoModel],
   );
   const isImageModelAllowed = (modelValue) =>
-    (modelValue !== BANANA_3_MODEL && models.length === 0) ||
+    (!imageModelConfig(modelValue)?.private && models.length === 0) ||
     models.some((item) => item === modelValue);
   const isVideoModelAllowed = (modelValue) =>
-    models.length === 0 || models.some((item) => item === modelValue);
+    (!videoModelConfig(modelValue)?.private && models.length === 0) ||
+    models.some((item) => item === modelValue);
   const activeModel = mode === 'image' ? activeImageModel : activeVideoModel;
+  const flux31Selected = mode === 'image' && imageModel === FLUX_31_MODEL;
+  const happyWanSelected =
+    mode === 'video' && Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
+  const magi2Selected = mode === 'video' && videoModel === MAGI_2_MODEL;
+  const fixedMediaParameters = flux31Selected || happyWanSelected || magi2Selected;
+  const happyWanEstimatedCost = happyWanSelected
+    ? Number(HAPPYWAN_OUTPUT_CNY_PER_SECOND[videoModel]) * duration
+    : null;
   const currentModelId = mode === 'image' ? imageModel : videoModel;
   const modelAllowed =
     mode === 'image'
@@ -3740,7 +3804,7 @@ const MediaPlayground = () => {
   const visibleGroupOptions =
     mode === 'image' ? [IMAGE_GENERATION_GROUP] : groups;
   const defaultNegativePrompt = defaultNegativePromptForMode(mode);
-  const activeNegativePrompt = negativePromptEnabled
+  const activeNegativePrompt = negativePromptEnabled && !fixedMediaParameters
     ? negativePrompt.trim()
     : '';
   const visibleResults = useMemo(() => {
@@ -3885,6 +3949,7 @@ const MediaPlayground = () => {
   const showImageRatioOptions =
     mode === 'image' &&
     imageRatioSelectOptions.length > 0 &&
+    !flux31Selected &&
     !((banana3Selected || isFlexibleGptImageSizeModel(imageModel)) && resolution === 'custom');
   const showImageCustomSize =
     mode === 'image' &&
@@ -4388,6 +4453,9 @@ const MediaPlayground = () => {
         group: effectiveGroup,
         prompt,
       };
+      if (imageModel === FLUX_31_MODEL) {
+        return { ...payload, n: 1, size: '1024x1024', response_format: 'b64_json' };
+      }
       if (isGrokImageModel(imageModel)) {
         payload.n = effectiveCount;
         if (effectiveAspectRatio) payload.aspect_ratio = effectiveAspectRatio;
@@ -4499,6 +4567,18 @@ const MediaPlayground = () => {
       return payload;
     }
 
+    if (happyWanSelected) {
+      return { model: videoModel, prompt: prompt.trim(), duration, resolution: '480P', ratio: '16:9' };
+    }
+    if (magi2Selected) {
+      return {
+        model: videoModel,
+        prompt: prompt.trim(),
+        duration: 4,
+        resolution: '1080p',
+        aspect_ratio: '16:9',
+      };
+    }
     if (
       videoModel === 'moon-video-2.5-720p' ||
       videoModel === 'moon-video-2.5-480p'
@@ -4578,9 +4658,11 @@ const MediaPlayground = () => {
     enhancePrompt,
     format,
     fps,
+    happyWanSelected,
     imageModel,
     imageWorkflow,
     inputFidelity,
+    magi2Selected,
     mode,
     activeNegativePrompt,
     referenceImageAspectRatio,
@@ -4774,6 +4856,14 @@ const MediaPlayground = () => {
   }
 
   async function applyVideoReferences(payload) {
+    if (magi2Selected) {
+      const reference = referenceFiles.find(
+        (item) => referenceMediaTypeOf(item) === 'image',
+      );
+      if (!reference) throw new Error('MAGI-2 需要上传一张参考图。');
+      const url = await cacheReferenceMedia(reference, 'image', 'reference_image', 0);
+      return { ...payload, ref: [{ type: 'image', url }] };
+    }
     if (videoWorkflow !== 'image' && videoWorkflow !== 'first-last')
       return payload;
 
@@ -5589,6 +5679,7 @@ const MediaPlayground = () => {
     if (
       mode === 'image' &&
       !banana3Selected &&
+      activeImageModel.backgroundOptions?.includes('transparent') &&
       background === 'transparent' &&
       format !== 'png' &&
       format !== 'webp'
@@ -6056,6 +6147,12 @@ const MediaPlayground = () => {
   const outputSpec =
     creativeTask === 'upscale'
       ? '原图直传 · 最高 16 倍'
+      : flux31Selected
+      ? '1024 × 1024 · JPEG'
+      : happyWanSelected
+      ? `16:9 · 480P · ${duration} 秒`
+      : magi2Selected
+      ? '16:9 · 1080P · 4 秒'
       : mode === 'image'
       ? [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
           .filter(Boolean)
@@ -6421,6 +6518,7 @@ const MediaPlayground = () => {
               <PromptComposer
                 prompt={prompt}
                 onPromptChange={handlePromptChange}
+                supportsNegativePrompt={!fixedMediaParameters}
                 promptMaxLength={
                   mode === 'video'
                     ? activeVideoModel.promptMaxLength ||
@@ -6593,6 +6691,10 @@ const MediaPlayground = () => {
                   <span>
                     {workflowLabel} · {outputSpec}
                     {banana3Price ? ` · ¥${banana3Price}/张` : ''}
+                    {flux31Selected || magi2Selected ? ` · ${activeModel.priceLabel}` : ''}
+                    {happyWanEstimatedCost !== null
+                      ? ` · 预计 ¥${Number(happyWanEstimatedCost.toFixed(3))}`
+                      : ''}
                   </span>
                 </div>
                 <div className='mp-control-grid'>
@@ -6688,7 +6790,7 @@ const MediaPlayground = () => {
                       agentKey='media-duration'
                     />
                   )}
-                  {mode === 'image' ? (
+                  {fixedMediaParameters ? null : mode === 'image' ? (
                     <NativeSelect
                       label={banana3Selected ? '思考档位' : '清晰度'}
                       value={quality}
@@ -6697,7 +6799,7 @@ const MediaPlayground = () => {
                       agentKey='media-quality'
                       className='mp-param-control'
                     />
-                  ) : (
+                  ) : happyWanSelected || magi2Selected ? null : (
                     <NativeSelect
                       label='帧率'
                       value={fps}
@@ -6737,14 +6839,16 @@ const MediaPlayground = () => {
                       <strong>{formatLabel}</strong>
                     </div>
                   )}
-                  <Button
-                    theme='borderless'
-                    type='tertiary'
-                    className='mp-advanced-toggle mp-btn-ghost'
-                    onClick={() => setShowAdvancedParams((value) => !value)}
-                  >
-                    {showAdvancedParams ? '收起高级' : '高级设置'}
-                  </Button>
+                  {!fixedMediaParameters && (
+                    <Button
+                      theme='borderless'
+                      type='tertiary'
+                      className='mp-advanced-toggle mp-btn-ghost'
+                      onClick={() => setShowAdvancedParams((value) => !value)}
+                    >
+                      {showAdvancedParams ? '收起高级' : '高级设置'}
+                    </Button>
+                  )}
                 </div>
                 <div className='mp-control-submit'>
                   <Button
@@ -6779,7 +6883,7 @@ const MediaPlayground = () => {
                   closeIcon={null}
                 />
               )}
-              {showAdvancedParams || showImageCustomSize ? (
+              {!fixedMediaParameters && (showAdvancedParams || showImageCustomSize) ? (
                 <div className='mp-advanced-params mp-advanced-params-drawer'>
                   {mode === 'video' &&
                   activeVideoModel.supportsAdvancedVideoParams !== false ? (
@@ -6844,7 +6948,7 @@ const MediaPlayground = () => {
                       />
                     </div>
                   ) : null}
-                  {mode === 'video' ? (
+                  {mode === 'video' && !fixedMediaParameters ? (
                     <>
                       <label className='mp-field'>
                         <span>Seed</span>

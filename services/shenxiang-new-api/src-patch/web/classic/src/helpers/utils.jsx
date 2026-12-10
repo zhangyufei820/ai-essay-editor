@@ -31,6 +31,13 @@ import {
   NANO_BANANA_3_MODEL,
   NANO_BANANA_3_OUTPUT_CNY,
 } from '../constants/nanoBanana3Pricing';
+import {
+  FLUX_31_MODEL,
+  FLUX_31_PRICE_CNY,
+  HAPPYWAN_OUTPUT_CNY_PER_SECOND,
+  MAGI_2_MODEL,
+  MAGI_2_PRICE_CNY,
+} from '../constants/tuziMediaPricing';
 
 const PRICING_DISPLAY_OVERRIDES = {
   [NANO_BANANA_3_MODEL]: {
@@ -45,6 +52,35 @@ const PRICING_DISPLAY_OVERRIDES = {
     price_unit_label: '',
     billing_label: '按图片张数与尺寸计费',
   },
+  [FLUX_31_MODEL]: {
+    fixed_group_ratio: 1,
+    fixed_price_label: `¥${FLUX_31_PRICE_CNY}`,
+    price_unit_label: '张',
+    billing_label: '按张计费',
+    description: 'FLUX 3.1 Image 文生图，单次生成一张 1024×1024 JPEG，¥0.165/张。',
+  },
+  [MAGI_2_MODEL]: {
+    fixed_group_ratio: 1,
+    fixed_price_label: `¥${MAGI_2_PRICE_CNY}`,
+    price_unit_label: '次',
+    billing_label: '按次计费',
+    description: 'MAGI-2 单张参考图转视频，1080P、16:9、4 秒，¥2.464/次。',
+  },
+  ...Object.fromEntries(
+    Object.entries(HAPPYWAN_OUTPUT_CNY_PER_SECOND).map(([model, price]) => [
+      model,
+      {
+        fixed_group_ratio: 1,
+        fixed_price_label: `¥${price}`,
+        price_unit_label: '秒',
+        billing_label: '按秒计费',
+        description:
+          model === 'happywan'
+            ? 'HappyWan 480P、16:9 文生视频，按成功输出秒数计费，¥0.33/秒。'
+            : 'HappyWan Prime 480P、16:9 文生视频，按成功输出秒数计费，¥0.495/秒。',
+      },
+    ]),
+  ),
   'doubao-seedream-5-5-261028': {
     price_components: [
       { key: 'reference', label: '参考图', value: '¥0.042' },
@@ -952,7 +988,7 @@ export const calculateModelPrice = ({
       isPerToken: false,
       isTokensDisplay: false,
       usedGroup,
-      usedGroupRatio,
+      usedGroupRatio: displayOverride.fixed_group_ratio ?? usedGroupRatio,
     };
   }
 
