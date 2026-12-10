@@ -6,7 +6,6 @@ import (
 	"errors"
 	"image"
 	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"net/http"
 	"strings"
@@ -40,7 +39,7 @@ func flux31ImageResult(body []byte) (*dto.ImageResponse, error) {
 	if err != nil || cfg.Width != 1024 || cfg.Height != 1024 {
 		return nil, errors.New("FLUX 3.1 返回了无效图片或尺寸不符")
 	}
-	if _, format, err := image.Decode(bytes.NewReader(imageData)); err != nil || format != "jpeg" && format != "png" {
+	if _, format, err := image.Decode(bytes.NewReader(imageData)); err != nil || format != "jpeg" {
 		return nil, errors.New("FLUX 3.1 返回了无效图片")
 	}
 	return &dto.ImageResponse{

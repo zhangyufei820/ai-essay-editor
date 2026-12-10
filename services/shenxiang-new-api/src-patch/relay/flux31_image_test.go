@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/png"
 	"image/jpeg"
 	"testing"
 
@@ -20,12 +21,15 @@ func TestFlux31RequiresOneCompleteSquareImage(t *testing.T) {
 	}
 	square := makeJPEG(1024, 1024)
 	valid := dto.ImageData{B64Json: base64.StdEncoding.EncodeToString(square)}
+	var pngImage bytes.Buffer
+	require.NoError(t, png.Encode(&pngImage, image.NewGray(image.Rect(0, 0, 1024, 1024))))
 	for _, tc := range []struct {
 		name  string
 		items []dto.ImageData
 		ok    bool
 	}{
 		{"valid", []dto.ImageData{valid}, true},
+		{"PNG format", []dto.ImageData{{B64Json: base64.StdEncoding.EncodeToString(pngImage.Bytes())}}, false},
 		{"empty", nil, false},
 		{"two", []dto.ImageData{valid, valid}, false},
 		{"url only", []dto.ImageData{{Url: "https://example.org/image.jpg"}}, false},

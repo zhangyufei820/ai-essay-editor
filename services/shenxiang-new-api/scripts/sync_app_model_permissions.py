@@ -1095,6 +1095,25 @@ def ensure_admin_staged_token_models(profile: str, models: list[str]) -> int:
     return caches_deleted
 
 
+def ensure_admin_staged_media_access() -> dict[str, int]:
+    staged_models = {"image": [], "video": []}
+    if flux31_channel_state()[1] == "staged":
+        staged_models["image"].append(FLUX31_MODEL)
+    for model in HAPPYWAN_VIDEO_MODELS:
+        if happywan_video_channel_state(model)[1] == "staged":
+            staged_models["video"].append(model)
+    magi_model = globals().get("MAGI2_MODEL")
+    magi_channel_state = globals().get("magi2_channel_state")
+    if magi_model and magi_channel_state and magi_channel_state()[1] == "staged":
+        staged_models["video"].append(magi_model)
+
+    cache_deletions = {}
+    for profile, models in staged_models.items():
+        if models:
+            cache_deletions[profile] = ensure_admin_staged_token_models(profile, models)
+    return cache_deletions
+
+
 def claude_completion_route_conditions(tag: str, alias: str = "c") -> str:
     mapping = CLAUDE_COMPLETION_CHANNEL_MODELS[tag]
     model = next(iter(mapping))
@@ -4823,6 +4842,7 @@ def main() -> int:
     if not routable_codex_models:
         raise RuntimeError("no routable Codex models found after ability sync")
     system_token_result = sync_tokens(system_token_profiles(profiles), routable_codex_models)
+    staged_media_token_result = ensure_admin_staged_media_access()
     codex_token_result = sync_user_codex_tokens(profiles, routable_codex_models)
     astra_token_result = sync_astra_access_for_target_user_tokens(routable_codex_models)
     codex_alias_token_result = sync_controlled_codex_alias_tokens(routable_codex_models)
@@ -4836,7 +4856,7 @@ def main() -> int:
     print(
         "synced model permissions: "
         + ", ".join(f"{name}={len(values)}" for name, values in profiles.items())
-        + f", codex_env_changed={env_changed}, system_token_sync={system_token_result}, codex_token_sync={codex_token_result}, astra_token_sync={astra_token_result}, codex_alias_token_sync={codex_alias_token_result}, claude_token_sync={claude_token_result}, image_token_sync={image_token_result}, video_token_sync={video_token_result}, gpt_image2_guard={guard_result}"
+        + f", codex_env_changed={env_changed}, system_token_sync={system_token_result}, staged_media_token_sync={staged_media_token_result}, codex_token_sync={codex_token_result}, astra_token_sync={astra_token_result}, codex_alias_token_sync={codex_alias_token_result}, claude_token_sync={claude_token_result}, image_token_sync={image_token_result}, video_token_sync={video_token_result}, gpt_image2_guard={guard_result}"
         + f", supplier_safe_metadata={metadata_result}, codex_text_channel={codex_text_channel_result}"
         + f", retired_codex_text={retired_codex_text_result}"
         + f", retired_claude={retired_claude_result}"

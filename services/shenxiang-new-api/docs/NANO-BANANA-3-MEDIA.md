@@ -24,10 +24,10 @@
 
 ## 发布边界
 
-按 RELEASE-GOVERNANCE 发布。原有接口通过独立的六条管理员结算流水上架并同步托管图像令牌。8K 需单独验收，部署后先用管理员托管图像令牌从 `/v1/images/generations` 验证产物和钱包实扣，再通过已发布版本的脚本开启公开选项。
+已通过 RELEASE-GOVERNANCE 发布。原有接口通过六条独立的管理员结算流水上架并同步托管图像令牌。8K 通过独立的管理员托管图像令牌在 `/v1/images/generations` 完成生产实测后公开。现行线上选项 `NanoBanana3Public8K` 为 `true`。
 
 ```bash
 python3 scripts/configure_banana3_channel.py --publish-8k --receipt generate-8k=日志ID
 ```
 
-公开前普通用户的菜单显示灰显的 8K。开关生效后，复核模型广场、媒体工坊及下载文件。
+公开前普通用户的菜单显示灰显的 8K。生产验收返回一张完整解码的 8192×8192 JPEG，钱包扣费 17329 quota，按生产换算反算 ¥0.2530034。生产模型广场标价 ¥0.253/张。已核实 123 枚启用的托管图像令牌全部取得该模型权限。

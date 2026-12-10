@@ -98,6 +98,30 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 self.module.ensure_admin_staged_token_models("image", ["flux-3.1-image"])
         commit.assert_not_called()
 
+    def test_periodic_permission_sync_reextends_only_staged_admin_media_tokens(self) -> None:
+        models = []
+
+        def extend(profile, staged):
+            models.append((profile, staged))
+            return 1
+
+        with (
+            mock.patch.object(self.module, "flux31_channel_state", return_value=(41, "staged")),
+            mock.patch.object(
+                self.module,
+                "happywan_video_channel_state",
+                side_effect=[(42, "staged"), (43, "published")],
+            ),
+            mock.patch.object(self.module, "ensure_admin_staged_token_models", side_effect=extend),
+        ):
+            result = self.module.ensure_admin_staged_media_access()
+
+        self.assertEqual(models, [
+            ("image", [self.module.FLUX31_MODEL]),
+            ("video", ["happywan"]),
+        ])
+        self.assertEqual(result, {"image": 1, "video": 1})
+
     def test_retry_token_cache_invalidation_after_committed_write(self) -> None:
         calls = []
         secret_key = "synthetic-test-token-key"
@@ -2469,6 +2493,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         )
         no_result = mock.Mock()
         empty_result = mock.Mock(return_value={})
+        staged_media_sync = mock.Mock(return_value={})
         output = io.StringIO()
         errors = io.StringIO()
 
@@ -2500,6 +2525,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             load_routable_codex_models_by_group=mock.Mock(return_value=routable_models),
             system_token_profiles=mock.Mock(return_value=profiles),
             sync_tokens=empty_result,
+            ensure_admin_staged_media_access=staged_media_sync,
             sync_user_codex_tokens=sync_user_codex_tokens,
             sync_astra_access_for_target_user_tokens=sync_astra_access_for_target_user_tokens,
             sync_controlled_codex_alias_tokens=empty_result,
@@ -2514,6 +2540,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertEqual(0, result)
         sync_abilities.assert_called_once_with()
         prefer_aihub_routes.assert_called_once_with(apply=True)
+        staged_media_sync.assert_called_once_with()
         sync_user_codex_tokens.assert_called_once_with(profiles, routable_models)
         sync_astra_access_for_target_user_tokens.assert_called_once_with(routable_models)
         self.assertIn("optional model reconcile failed step=claude_opus5_stable_model", errors.getvalue())
