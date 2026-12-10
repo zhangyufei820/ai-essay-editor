@@ -77,7 +77,8 @@ def stage(credential):
         if state != "staged":
             raise ConfigurationError(f"未能确认 {model} 暂存渠道")
         channels[model] = channel_id
-    return {"state": "staged", "channels": channels}
+    token_caches_deleted = permissions.ensure_admin_staged_token_models("video", list(MODELS))
+    return {"state": "staged", "channels": channels, "token_caches_deleted": token_caches_deleted}
 
 
 def parse_receipts(values):

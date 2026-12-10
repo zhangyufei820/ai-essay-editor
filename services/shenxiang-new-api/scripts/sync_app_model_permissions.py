@@ -1049,6 +1049,52 @@ def canonical_image_token_join() -> str:
     )
 
 
+def ensure_admin_staged_token_models(profile: str, models: list[str]) -> int:
+    """Temporarily allow a staged model on its admin-owned system token."""
+    if profile not in {"image", "video"} or not models or any(not model for model in models):
+        raise ValueError("staged access requires an image or video system-token profile")
+    token_name = TOKEN_PROFILES[profile][0]
+    rows = mysql_raw(
+        "SELECT id, `key`, COALESCE(model_limits, ''), COALESCE(model_limits_enabled, 0), status "
+        "FROM tokens WHERE user_id = " + str(ADMIN_SYSTEM_TOKEN_USER_ID)
+        + " AND name = " + sql_quote(token_name) + " AND deleted_at IS NULL"
+    )
+    if len(rows) != 1:
+        raise RuntimeError("exactly one admin-owned staged test token is required")
+    token_id, token_key, raw_limits, enabled, status = rows[0]
+    if status != "1" or enabled != "1" or not token_key:
+        raise RuntimeError("admin-owned staged test token must be enabled and model-limited")
+
+    allowed_models = [model.strip() for model in raw_limits.split(",") if model.strip()]
+    next_models = list(allowed_models)
+    for model in models:
+        if model not in next_models:
+            next_models.append(model)
+    if next_models == allowed_models:
+        return 0
+
+    next_limits = ",".join(next_models)
+    statements = [
+        "START TRANSACTION;",
+        "UPDATE tokens SET model_limits = " + sql_quote(next_limits)
+        + " WHERE id = " + sql_quote(token_id)
+        + " AND user_id = " + str(ADMIN_SYSTEM_TOKEN_USER_ID)
+        + " AND status = 1 AND model_limits_enabled = 1 AND deleted_at IS NULL"
+        + " AND BINARY COALESCE(model_limits, '') = BINARY " + sql_quote(raw_limits) + ";",
+        "COMMIT;",
+    ]
+    caches_deleted = commit_token_updates(statements, [token_key])
+    verified = mysql(
+        "SELECT COALESCE(model_limits, ''), COALESCE(model_limits_enabled, 0) FROM tokens "
+        "WHERE id = " + sql_quote(token_id)
+        + " AND user_id = " + str(ADMIN_SYSTEM_TOKEN_USER_ID)
+        + " AND status = 1 AND deleted_at IS NULL"
+    )
+    if verified != [[next_limits, "1"]]:
+        raise RuntimeError("admin staged model permissions did not persist")
+    return caches_deleted
+
+
 def claude_completion_route_conditions(tag: str, alias: str = "c") -> str:
     mapping = CLAUDE_COMPLETION_CHANNEL_MODELS[tag]
     model = next(iter(mapping))

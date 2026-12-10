@@ -69,6 +69,7 @@ def stage(key):
         rows = permissions.mysql(f"SELECT SHA2(`key`,256) FROM channels WHERE id={channel_id}")
         if len(rows) != 1 or not hmac.compare_digest(rows[0][0], digest):
             raise ValueError("暂存渠道已经使用其他凭据")
+        permissions.ensure_admin_staged_token_models("image", [MODEL])
         return {"state": state, "channel_id": channel_id}
     statements = [
         "START TRANSACTION;",
@@ -83,6 +84,7 @@ def stage(key):
     channel_id, state = permissions.flux31_channel_state()
     if state != "staged":
         raise ValueError("未能确认 FLUX 3.1 暂存渠道")
+    permissions.ensure_admin_staged_token_models("image", [MODEL])
     return {"state": state, "channel_id": channel_id}
 
 

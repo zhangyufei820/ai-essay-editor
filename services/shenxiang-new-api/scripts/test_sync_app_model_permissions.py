@@ -60,6 +60,44 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.monitor_state_reader = self.module.monitor_disabled_ability_pairs
         self.module.monitor_disabled_ability_pairs = lambda: set()
 
+    def test_staged_model_access_only_extends_admin_system_token_and_invalidates_cache(self) -> None:
+        token_key = "sk-test-token-key-not-for-output"
+        raw_limits = "existing-image-model"
+        updated_limits = raw_limits + ",flux-3.1-image"
+        queries = []
+        self.module.mysql = lambda query: queries.append(query) or [[updated_limits, "1"]]
+        with (
+            mock.patch.object(
+                self.module,
+                "mysql_raw",
+                return_value=[["54", token_key, raw_limits, "1", "1"]],
+            ),
+            mock.patch.object(self.module, "commit_token_updates", return_value=1) as commit,
+        ):
+            self.assertEqual(
+                self.module.ensure_admin_staged_token_models("image", ["flux-3.1-image"]),
+                1,
+            )
+
+        self.assertIn("user_id = 1", commit.call_args.args[0][1])
+        self.assertIn("model_limits_enabled = 1", commit.call_args.args[0][1])
+        self.assertNotIn(token_key, "\n".join(commit.call_args.args[0]))
+        self.assertEqual(commit.call_args.args[1], [token_key])
+        self.assertIn("user_id = 1", queries[0])
+
+    def test_staged_model_access_rejects_disabled_admin_system_token(self) -> None:
+        with (
+            mock.patch.object(
+                self.module,
+                "mysql_raw",
+                return_value=[["54", "synthetic-token-key", "existing-model", "0", "1"]],
+            ),
+            mock.patch.object(self.module, "commit_token_updates") as commit,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "must be enabled"):
+                self.module.ensure_admin_staged_token_models("image", ["flux-3.1-image"])
+        commit.assert_not_called()
+
     def test_retry_token_cache_invalidation_after_committed_write(self) -> None:
         calls = []
         secret_key = "synthetic-test-token-key"

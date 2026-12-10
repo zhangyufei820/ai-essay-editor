@@ -14,9 +14,15 @@ class HappyWanChannelTests(unittest.TestCase):
             ]),
             mock.patch.object(cfg.permissions, "mysql", return_value=[["0"]]),
             mock.patch.object(cfg.permissions, "mysql_exec") as write,
+            mock.patch.object(cfg.permissions, "ensure_admin_staged_token_models", return_value=3) as access,
         ):
             result = cfg.stage("sk-test-only-placeholder-credential")
-        self.assertEqual(result, {"state": "staged", "channels": {"happywan": 101, "happywan-prime": 102}})
+        self.assertEqual(result, {
+            "state": "staged",
+            "channels": {"happywan": 101, "happywan-prime": 102},
+            "token_caches_deleted": 3,
+        })
+        access.assert_called_once_with("video", list(cfg.MODELS))
         sql = write.call_args.args[0]
         self.assertEqual(sql.count("INSERT INTO channels"), 2)
         self.assertIn(f"{cfg.q(cfg.BASE_URL)},'','internal'", sql)
