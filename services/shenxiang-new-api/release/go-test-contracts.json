@@ -289,7 +289,7 @@
   },
   {
     "package": "./controller",
-    "run": "^TestHappyWanRequiresDedicatedPublishedOrAdminStagedRoute$"
+    "run": "^TestHappyWan(RequiresDedicatedPublishedOrAdminStagedRoute|AndMagi2InitialChannelRetainsRouteConfiguration)$"
   },
   {
     "package": "./service",
