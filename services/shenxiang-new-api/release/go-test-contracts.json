@@ -308,6 +308,10 @@
     "run": "^TestMagi2"
   },
   {
+    "package": "./relay",
+    "run": "^TestMagi2FixedPriceDoesNotApplyDurationRatios$"
+  },
+  {
     "package": "./service",
     "run": "^TestMagi2"
   }

@@ -537,6 +537,9 @@ func firstFormValue(form *multipart.Form, key string) string {
 
 // EstimateBilling 根据用户请求的 seconds 和 size 计算 OtherRatios。
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
+	if info == nil || dto.IsMagi2Model(info.OriginModelName) {
+		return nil
+	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
 		return nil
 	}

@@ -30,6 +30,14 @@ func TestMagi2VideoRequestAcceptsOnlyVerifiedShape(t *testing.T) {
 	require.Len(t, upstream["ref"], 1)
 }
 
+func TestMagi2FixedPriceDoesNotExposeDurationRatios(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/videos", nil)
+	info := &relaycommon.RelayInfo{OriginModelName: dto.Magi2Model}
+	require.Empty(t, (&TaskAdaptor{}).EstimateBilling(c, info))
+}
+
 func TestMagi2VideoRequestRejectsUnsupportedOptionsAndMissingReferences(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, body := range []string{
