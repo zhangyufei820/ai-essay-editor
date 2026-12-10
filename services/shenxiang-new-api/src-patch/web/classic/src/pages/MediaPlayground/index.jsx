@@ -284,7 +284,6 @@ const IMAGE_MODELS = [
     value: BANANA_3_MODEL,
     label: 'Nano Banana 3',
     badge: '4K',
-    private: true,
     vendor: 'Google',
     sizes: GOOGLE_GEMINI_31_FLASH_IMAGE_ASPECT_RATIOS,
     aspectRatios: GOOGLE_GEMINI_31_FLASH_IMAGE_ASPECT_RATIOS,
@@ -308,7 +307,6 @@ const IMAGE_MODELS = [
     value: FLUX_31_MODEL,
     label: 'FLUX 3.1 Image',
     vendor: 'Black Forest Labs',
-    private: true,
     sizes: ['1024x1024'],
     formats: ['jpeg'],
     defaultSize: '1024x1024',
@@ -1199,7 +1197,6 @@ const VIDEO_MODELS = [
   ].map((model) => ({
     ...model,
     vendor: '阿里云百炼',
-    private: true,
     sizes: ['16:9'],
     durations: Array.from({ length: 44 }, (_, index) => index + 2),
     defaultDuration: 2,
@@ -1215,7 +1212,6 @@ const VIDEO_MODELS = [
     value: MAGI_2_MODEL,
     label: 'MAGI-2',
     vendor: 'Sand.ai',
-    private: true,
     sizes: ['16:9'],
     durations: [4],
     defaultDuration: 4,
@@ -3888,9 +3884,7 @@ const MediaPlayground = () => {
     : IMAGE_EDIT_REFERENCE_LIMIT;
   const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
   const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
-  const banana3EightKEnabled =
-    banana3EightKStatus === true ||
-    (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
+  const banana3EightKEnabled = true;
   const banana3CardDetails = banana3ModelCardDetails(banana3EightKEnabled);
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
