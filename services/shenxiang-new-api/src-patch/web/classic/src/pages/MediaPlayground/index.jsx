@@ -47,6 +47,7 @@ import { API, copy } from '../../helpers';
 import { StatusContext } from '../../context/Status';
 import { UserContext } from '../../context/User';
 import './MediaPlayground.css';
+import './MediaPlayground-design.css';
 import '../../styles/media-tokens.css';
 import {
   PromptComposer,
@@ -5778,10 +5779,16 @@ const MediaPlayground = () => {
     });
   };
 
+  function getWorkbenchScrollBehavior() {
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+  }
+
   function scrollWorkbenchTo(id) {
     window.requestAnimationFrame(() => {
       document.getElementById(id)?.scrollIntoView({
-        behavior: 'smooth',
+        behavior: getWorkbenchScrollBehavior(),
         block: 'start',
       });
     });
@@ -6160,47 +6167,13 @@ const MediaPlayground = () => {
       : `${ratioLabel} · ${qualityLabel}`;
   const seedreamTab = { key: 'seedream', label: '豆包绘图 5.5' };
   const creativeNavItems = [
-    ...(seedreamAllowed ? [{ ...seedreamTab, active: isSeedream, onClick: () => selectCreativeTask('seedream') }] : []),
-    {
-      key: 'upscale',
-      label: '高清放大',
-      active: creativeTask === 'upscale',
-      onClick: () => selectCreativeTask('upscale'),
-    },
-    {
-      key: 'video',
-      label: '视频生成',
-      active: creativeTask === 'video',
-      onClick: () => selectCreativeTask('video'),
-    },
-    {
-      key: 'image-generate',
-      label: '图片生成',
-      active: creativeTask === 'image-generate',
-      onClick: () => selectCreativeTask('image-generate'),
-    },
-    {
-      key: 'image-edit',
-      label: '图片编辑',
-      active: creativeTask === 'image-edit',
-      disabled: !activeImageModel.edit,
-      onClick: () => selectCreativeTask('image-edit'),
-    },
-    {
-      key: 'reverse',
-      label: '图像反推提示词',
-      active: creativeTask === 'reverse',
-      onClick: () => {
-        selectCreativeTask('reverse');
-      },
-    },
     {
       key: 'history',
       label: '历史任务',
       active: false,
       onClick: () =>
         document.getElementById('mp-results-workbench')?.scrollIntoView({
-          behavior: 'smooth',
+          behavior: getWorkbenchScrollBehavior(),
           block: 'start',
         }),
     },
@@ -6214,32 +6187,6 @@ const MediaPlayground = () => {
         }
         scrollWorkbenchTo('mp-assets-workbench');
       },
-    },
-  ];
-  const quickEntryItems = [
-    {
-      key: 'text-image',
-      label: '文生图',
-      active: creativeTask === 'image-generate',
-      onClick: () => selectCreativeTask('image-generate'),
-    },
-    {
-      key: 'image-image',
-      label: '图生图',
-      active: creativeTask === 'image-edit',
-      onClick: () => selectCreativeTask('image-edit'),
-    },
-    {
-      key: 'inpaint',
-      label: '局部重绘',
-      active: creativeTask === 'image-edit',
-      onClick: () => selectCreativeTask('image-edit'),
-    },
-    {
-      key: 'style',
-      label: '风格迁移',
-      active: creativeTask === 'image-edit',
-      onClick: () => selectCreativeTask('image-edit'),
     },
   ];
   const flowSteps = [
@@ -6322,37 +6269,23 @@ const MediaPlayground = () => {
             <div>
               <strong>媒体创作工作台</strong>
               <span>
-                {isSeedream ? '豆包绘图 5.5 · 图片创作' : creativeTask === 'upscale' ? '精准放大 / 创意放大' : `${workflowLabel} · ${activeModel.label}`}
+                {isSeedream
+                  ? '豆包绘图 5.5 · 图片创作'
+                  : creativeTask === 'upscale'
+                    ? '高清放大'
+                    : workflowLabel}
               </span>
             </div>
           </div>
           <div className='mp-topbar-summary' aria-label='当前任务摘要'>
-            <div className='mp-topbar-primary-spec'>
-              <span>当前模型 / 输出规格</span>
-              <strong>
-                {isSeedream ? '豆包绘图 5.5 · 按张计费' : `${creativeTask === 'upscale' ? '高清放大' : activeModel.label} · ${outputSpec}`}
-              </strong>
-            </div>
             <div className='mp-topbar-pills'>
               <span>作品 {results.length} 个</span>
               {!isSeedream && <span>素材 {referenceFiles.length} / {referenceFileLimit}</span>}
-              <span>保留 72 小时</span>
             </div>
           </div>
         </header>
         <section className='mp-workbench'>
           <aside className='mp-media-sidebar' aria-label='媒体工坊导航'>
-            <div className='mp-media-brand'>
-              <div className='mp-media-logo'>
-                <IconImage />
-              </div>
-              <div>
-                <strong>星人 Codex</strong>
-                <span>媒体工坊</span>
-              </div>
-              <Tag color='green'>Pro</Tag>
-            </div>
-
             <Button
               block
               type='primary'
@@ -6383,7 +6316,7 @@ const MediaPlayground = () => {
             </Button>
 
             <nav className='mp-creative-nav' aria-label='创作导航'>
-              <span>创作</span>
+              <span>工作区</span>
               {creativeNavItems.map((item) => (
                 <button
                   key={item.key}
@@ -6419,40 +6352,6 @@ const MediaPlayground = () => {
               />
             </div>}
 
-            <div className='mp-sidebar-card'>
-              <SectionTitle>快捷入口</SectionTitle>
-              <div className='mp-quick-grid'>
-                {quickEntryItems.map((item) => (
-                  <button
-                    key={item.key}
-                    type='button'
-                    className={item.active ? 'active' : ''}
-                    onClick={item.onClick}
-                  >
-                    <IconImage />
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className='mp-sidebar-card mp-resource-card'>
-              <SectionTitle>账户与资源</SectionTitle>
-              <div className='mp-resource-row'>
-                <span>本次方案</span>
-                <strong>{isSeedream ? '按张计费' : formatLabel}</strong>
-              </div>
-              <div className='mp-resource-row'>
-                <span>结果数量</span>
-                <strong>{results.length} 个</strong>
-              </div>
-              <div className='mp-resource-meter'>
-                <span
-                  style={{ width: `${Math.min(results.length * 12, 100)}%` }}
-                />
-              </div>
-              <p>临时预览保留 72 小时，请及时下载保存。</p>
-            </div>
           </aside>
 
           <main className='mp-canvas-panel'>
@@ -6500,6 +6399,23 @@ const MediaPlayground = () => {
                 ))}
               </div>
             </section>
+
+            {usesStandardForm ? (
+              <div className='mp-mobile-model-select'>
+                <NativeSelect
+                  label='模型'
+                  value={currentModelId}
+                  options={toModelSelectOptions(modelOptions)}
+                  onChange={(value) => {
+                    imageEditModelLockRef.current = '';
+                    mode === 'image'
+                      ? setImageModel(value)
+                      : setVideoModel(value);
+                  }}
+                  agentKey='media-mobile-model'
+                />
+              </div>
+            ) : null}
 
             <UpscalePanel
               active={creativeTask === 'upscale'}
@@ -6712,19 +6628,6 @@ const MediaPlayground = () => {
                       className='mp-param-control is-workflow'
                     />
                   ) : null}
-                  <NativeSelect
-                    label='模型'
-                    value={currentModelId}
-                    options={toModelSelectOptions(modelOptions)}
-                    onChange={(value) => {
-                      imageEditModelLockRef.current = '';
-                      mode === 'image'
-                        ? setImageModel(value)
-                        : setVideoModel(value);
-                    }}
-                    agentKey='media-inline-model'
-                    className='mp-param-control is-model'
-                  />
                   {mode === 'image' && activeImageModel.resolutions?.length ? (
                     <NativeSelect
                       label='尺寸'
@@ -7198,11 +7101,11 @@ const MediaPlayground = () => {
                   </div>
                 </div>
 
-                <div className='mp-queue-card is-current'>
-                  <div className='mp-queue-card-head'>
-                    <SectionTitle meta='当前'>当前生成任务</SectionTitle>
-                  </div>
-                  {activeQueueItem ? (
+                {activeQueueItem ? (
+                  <div className='mp-queue-card is-current'>
+                    <div className='mp-queue-card-head'>
+                      <SectionTitle meta='当前'>当前生成任务</SectionTitle>
+                    </div>
                     <div className='mp-current-queue-task'>
                       <div className='mp-queue-task-icon'>
                         {activeQueueItem.kind === 'video' ? (
@@ -7227,13 +7130,8 @@ const MediaPlayground = () => {
                         </em>
                       </div>
                     </div>
-                  ) : (
-                    <div className='mp-queue-empty'>
-                      <IconRefresh />
-                      <span>提交生成后，当前任务会在这里显示进度。</span>
-                    </div>
-                  )}
-                </div>
+                  </div>
+                ) : null}
 
                 <div className='mp-queue-card is-list'>
                   <div className='mp-queue-card-head'>
