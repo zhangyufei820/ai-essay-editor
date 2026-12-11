@@ -37,7 +37,6 @@ mp-seedream
 sd-framing
 seedream-aspect-ratio
 gemini-nano-banana-3
-8K · 待开放
 8K · 1:1 JPEG
 FLUX 3.1 当前仅支持图片生成接口
 HappyWan 当前仅开放 480P、16:9。
