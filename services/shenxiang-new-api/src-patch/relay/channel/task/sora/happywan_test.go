@@ -105,3 +105,25 @@ func TestHappyWanForwardsReferencesAndExplicitFalse(t *testing.T) {
 		require.NotNil(t, validateHappyWanRequest(happyWanTestContext(t, invalid), info))
 	}
 }
+
+func TestHappyWanPreservesSparseFrameRoles(t *testing.T) {
+	for _, frames := range []string{
+		`"first_frame":"https://example.org/first.png"`,
+		`"last_frame":"https://example.org/last.png"`,
+		`"first_frame":"https://example.org/first.png","last_frame":"https://example.org/last.png"`,
+	} {
+		body := `{"model":"happywan-prime","prompt":"A boat","duration":2,"resolution":"480P","ratio":"4:3",` + frames + `}`
+		ctx := happyWanTestContext(t, body)
+		info := &relaycommon.RelayInfo{
+			OriginModelName: dto.HappyWanPrimeModel,
+			TaskRelayInfo:   &relaycommon.TaskRelayInfo{},
+			ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: dto.HappyWanPrimeModel},
+		}
+		require.Nil(t, validateHappyWanRequest(ctx, info))
+		out, err := buildHappyWanRequestBody(ctx, info)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(out)
+		require.NoError(t, err)
+		require.JSONEq(t, body, string(raw))
+	}
+}

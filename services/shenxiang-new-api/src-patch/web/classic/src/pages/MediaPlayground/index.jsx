@@ -4951,7 +4951,8 @@ const MediaPlayground = () => {
     if (references.length === 0) return payload;
     if (happyWanSelected) {
       if (videoWorkflow === 'first-last') {
-        return { ...payload, first_frame: references[0].url, last_frame: references[1].url };
+        const frames = Object.fromEntries(references.map(({ role, url }) => [role, url]));
+        return { ...payload, ...frames };
       }
       return { ...payload, reference_images: references.map((item) => item.url) };
     }
@@ -5726,16 +5727,16 @@ const MediaPlayground = () => {
       referenceFiles.length === 0
     )
       return Toast.error('图像修改需要先上传参考图。');
-    if (
-      mode === 'video' &&
-      videoWorkflow !== 'text' &&
-      referenceFiles.length === 0
-    )
-      return Toast.error('图生视频需要先上传首帧或参考素材。');
     if (mode === 'video' && videoWorkflow !== 'text') {
       const counts = videoReferenceCounts(referenceFiles);
-      if (videoWorkflow === 'first-last' && counts.image === 0) {
-        return Toast.error('首尾帧视频需要先上传首帧图片。');
+      if (videoWorkflow === 'first-last') {
+        if (happyWanSelected) {
+          if (!counts.image && !lastFrameFile) return Toast.error('请上传首帧或尾帧图片。');
+        } else if (!counts.image || !lastFrameFile) {
+          return Toast.error('首尾帧视频需要同时上传首帧和尾帧。');
+        }
+      } else if (referenceFiles.length === 0) {
+        return Toast.error('图生视频需要先上传首帧或参考素材。');
       }
       if (videoModel === 'seedance-sd2-fast-720p' && counts.image === 0) {
         return Toast.error(
@@ -5757,8 +5758,6 @@ const MediaPlayground = () => {
         );
       }
     }
-    if (mode === 'video' && videoWorkflow === 'first-last' && !lastFrameFile)
-      return Toast.error('首尾帧视频需要同时上传首帧和尾帧。');
     const budgetError = referenceUploadBudgetError(
       [...referenceFiles, lastFrameFile, maskFile],
       mediaUploadPolicy,
@@ -6488,7 +6487,7 @@ const MediaPlayground = () => {
                       <div className='mp-material-zone-head'>
                         <strong>
                           {videoWorkflow === 'first-last'
-                            ? '首尾帧素材'
+                            ? (happyWanSelected ? '首帧或尾帧（至少一张）' : '首尾帧素材')
                             : '视频参考素材'}
                         </strong>
                       </div>
@@ -6496,7 +6495,7 @@ const MediaPlayground = () => {
                         <MultiFileDrop
                           label={
                             videoWorkflow === 'first-last'
-                              ? '首帧 / 参考素材'
+                              ? '上传首帧图片'
                               : '上传视频参考素材'
                           }
                           files={referenceFiles}
