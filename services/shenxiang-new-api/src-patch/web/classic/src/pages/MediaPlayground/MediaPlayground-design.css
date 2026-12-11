@@ -39,7 +39,7 @@ body.mp-route-active .mp-page {
     'Microsoft YaHei', sans-serif;
 
   width: 100%;
-  height: calc(100dvh - 64px);
+  height: 100dvh;
   min-height: 0;
   padding: 0;
   overflow: hidden;
@@ -171,7 +171,36 @@ body.mp-route-active .mp-topbar-title-block span {
 
 body.mp-route-active .mp-topbar-summary {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+}
+
+body.mp-route-active #xr-api-assistant-root {
+  display: none !important;
+}
+
+body.mp-route-active .mp-teacher-button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--mp-border-strong);
+  border-radius: 10px;
+  background: var(--mp-bg-card);
+  color: var(--mp-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+body.mp-route-active .mp-teacher-button:hover {
+  background: var(--mp-accent-soft);
+  color: var(--mp-accent-primary);
+}
+
+body.mp-route-active .mp-teacher-button:focus-visible {
+  outline: 2px solid var(--mp-accent-primary);
+  outline-offset: 2px;
 }
 
 body.mp-route-active .mp-topbar-pills {
@@ -492,16 +521,14 @@ body.mp-route-active .mp-control-bar-title .mp-section-title {
 
 body.mp-route-active .mp-control-bar-title > span {
   color: var(--mp-text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-body.mp-route-active .mp-control-grid .mp-param-control,
-body.mp-route-active .mp-control-grid .mp-static-param,
-body.mp-route-active .mp-control-grid .mp-advanced-toggle {
-  flex-basis: clamp(88px, 10vw, 126px) !important;
-}
-
-body.mp-route-active .mp-control-grid .mp-param-control.is-workflow {
-  flex-basis: clamp(108px, 11vw, 140px) !important;
+body.mp-route-active .mp-control-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  overflow: visible !important;
 }
 
 body.mp-route-active .mp-control-submit .mp-generate-main-button {
@@ -721,13 +748,13 @@ body[theme-mode='light'].mp-route-active .mp-negative-prompt-input textarea {
 @media (max-width: 1280px) {
   body.mp-route-active .mp-page {
     height: auto;
-    min-height: calc(100dvh - 64px);
+    min-height: 100dvh;
     overflow: visible;
   }
 
   body.mp-route-active .mp-shell {
     height: auto;
-    min-height: calc(100dvh - 64px);
+    min-height: 100dvh;
     display: block;
     overflow: visible;
     padding: 12px 14px 18px;
@@ -757,12 +784,7 @@ body[theme-mode='light'].mp-route-active .mp-negative-prompt-input textarea {
 }
 
 @media (max-width: 860px) {
-  body.mp-route-active .mp-page {
-    min-height: calc(100dvh - 56px);
-  }
-
   body.mp-route-active .mp-shell {
-    min-height: calc(100dvh - 56px);
     padding: 10px 10px 16px;
   }
 

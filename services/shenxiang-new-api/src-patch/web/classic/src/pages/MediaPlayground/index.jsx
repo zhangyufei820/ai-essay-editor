@@ -6277,11 +6277,22 @@ const MediaPlayground = () => {
               </span>
             </div>
           </div>
-          <div className='mp-topbar-summary' aria-label='当前任务摘要'>
-            <div className='mp-topbar-pills'>
+          <div className='mp-topbar-summary'>
+            <div className='mp-topbar-pills' role='group' aria-label='当前任务摘要'>
               <span>作品 {results.length} 个</span>
               {!isSeedream && <span>素材 {referenceFiles.length} / {referenceFileLimit}</span>}
             </div>
+            <button
+              type='button'
+              className='mp-teacher-button'
+              aria-haspopup='dialog'
+              onClick={(event) => window.dispatchEvent(new CustomEvent(
+                'aiphui:open-api-teacher',
+                { detail: { trigger: event.currentTarget } },
+              ))}
+            >
+              API 老师
+            </button>
           </div>
         </header>
         <section className='mp-workbench'>
@@ -6607,7 +6618,7 @@ const MediaPlayground = () => {
             <div id='mp-parameter-workbench' className='mp-parameter-panel'>
               <div className='mp-control-bar' aria-label='创作控制条'>
                 <div className='mp-control-bar-title'>
-                  <SectionTitle meta='Control'>创作控制条</SectionTitle>
+                  <SectionTitle>生成参数</SectionTitle>
                   <span>
                     {workflowLabel} · {outputSpec}
                     {banana3Price ? ` · ¥${banana3Price}/张` : ''}

@@ -2320,12 +2320,16 @@
     );
   }
 
-  function openAssistant() {
+  var assistantTrigger = null;
+
+  function openAssistant(event) {
     if (state.open) return;
+    assistantTrigger = event && (event.detail && event.detail.trigger || document.activeElement);
     state.open = true;
     document.documentElement.classList.add("xr-api-assistant-open");
     renderShell();
     starter();
+    if (event) document.querySelector("#xr-api-assistant-panel .xr-api-assistant-close")?.focus({ preventScroll: true });
   }
 
   function closeAssistant() {
@@ -2333,6 +2337,12 @@
     state.open = false;
     document.documentElement.classList.remove("xr-api-assistant-open");
     renderShell();
+    if (assistantTrigger && assistantTrigger !== document.body && assistantTrigger.isConnected) {
+      assistantTrigger.focus({ preventScroll: true });
+    } else if (assistantTrigger) {
+      document.querySelector("#xr-api-assistant-root .xr-api-assistant-launcher")?.focus({ preventScroll: true });
+    }
+    assistantTrigger = null;
   }
 
   function askCodexModel() {

@@ -7133,20 +7133,8 @@ body.mp-route-active .mp-parameter-panel {
 
 body.mp-route-active .mp-control-bar {
   grid-template-columns: minmax(0, 1fr) minmax(150px, 178px) !important;
-  grid-template-rows: minmax(42px, auto) !important;
   gap: 8px !important;
   align-items: center !important;
-}
-
-body.mp-route-active .mp-control-bar-title {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  overflow: hidden !important;
-  clip: rect(0 0 0 0) !important;
-  clip-path: inset(50%) !important;
-  white-space: nowrap !important;
 }
 
 body.mp-route-active .mp-control-grid {

@@ -377,7 +377,7 @@ func InjectXingrenAPIOnboardingAssistant() {
 		return
 	}
 
-	snippet := []byte("\n<script src=\"/assets/xingren-api-onboarding-assistant.js?v=api-teacher-panel-20260709\" defer></script>\n")
+	snippet := []byte("\n<script src=\"/assets/xingren-api-onboarding-assistant.js?v=api-teacher-panel-workbench-focus\" defer></script>\n")
 
 	indexPage = injectBeforeClosingBody(indexPage, snippet)
 	classicIndexPage = injectBeforeClosingBody(classicIndexPage, snippet)
