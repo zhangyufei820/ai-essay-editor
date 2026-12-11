@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
+
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -45,8 +45,8 @@ func TestHappyWanNormalizesAndPricesVideoRequests(t *testing.T) {
 	} {
 		t.Run(tc.model+"/"+tc.resolution, func(t *testing.T) {
 			c := happyWanTestContext(t, `{"model":"`+tc.model+`","prompt":"  A paper boat  ","duration":2,"resolution":"`+strings.ToLower(tc.resolution)+`","ratio":"16:9"}`)
-			common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, "90")
-			info := &relaycommon.RelayInfo{OriginModelName: tc.model, UserId: 1, TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{
+
+			info := &relaycommon.RelayInfo{OriginModelName: tc.model, UserId: 7, TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{
 				UpstreamModelName: tc.model,
 			}}
 			adaptor := &TaskAdaptor{}
@@ -66,7 +66,7 @@ func TestHappyWanNormalizesAndPricesVideoRequests(t *testing.T) {
 	}
 }
 
-func TestHappyWanRejectsUntestedInputs(t *testing.T) {
+func TestHappyWanRejectsInvalidOrUnpricedInputs(t *testing.T) {
 	valid := `{"model":"happywan","prompt":"A paper boat","duration":2,"resolution":"480P","ratio":"16:9"}`
 	for _, body := range []string{
 		strings.Replace(valid, `"duration":2`, `"duration":-1`, 1),
@@ -74,9 +74,9 @@ func TestHappyWanRejectsUntestedInputs(t *testing.T) {
 		strings.Replace(valid, `"duration":2`, `"duration":2.5`, 1),
 		strings.Replace(valid, `"duration":2,`, "", 1),
 		strings.Replace(valid, `"480P"`, `"4K"`, 1),
-		strings.Replace(valid, `"480P"`, `"720P"`, 1),
+
 		strings.Replace(valid, `"16:9"`, `"adaptive"`, 1),
-		strings.Replace(valid, `"16:9"`, `"9:16"`, 1),
+
 		strings.Replace(valid, `"A paper boat"`, `""`, 1),
 		strings.TrimSuffix(valid, "}") + `,"reference_videos":["https://example.org/reference.mp4"]}`,
 	} {
@@ -85,5 +85,23 @@ func TestHappyWanRejectsUntestedInputs(t *testing.T) {
 		rejected := (&TaskAdaptor{}).ValidateRequestAndSetAction(c, info)
 		require.NotNil(t, rejected, body)
 		require.Equal(t, http.StatusBadRequest, rejected.StatusCode)
+	}
+}
+
+func TestHappyWanForwardsReferencesAndExplicitFalse(t *testing.T) {
+	body := `{"model":"happywan","prompt":"A paper boat","duration":2,"resolution":"720P","ratio":"9:16","reference_images":["https://example.org/boat.png"],"watermark":false,"audio":false}`
+	ctx := happyWanTestContext(t, body)
+	info := &relaycommon.RelayInfo{OriginModelName: dto.HappyWanModel, TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: dto.HappyWanModel}}
+	require.Nil(t, validateHappyWanRequest(ctx, info))
+	out, err := buildHappyWanRequestBody(ctx, info)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(out)
+	require.NoError(t, err)
+	require.JSONEq(t, body, string(raw))
+	for _, invalid := range []string{
+		strings.Replace(body, "https://example.org/boat.png", "http://localhost/boat.png", 1),
+		strings.TrimSuffix(body, "}") + `,"first_frame":"https://example.org/boat.png"}`,
+	} {
+		require.NotNil(t, validateHappyWanRequest(happyWanTestContext(t, invalid), info))
 	}
 }

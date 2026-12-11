@@ -38,6 +38,17 @@ class Flux31ChannelTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 flux.check_receipt(42, 91)
 
+    def test_refresh_edit_requires_edit_receipt_and_only_changes_listing(self):
+        with mock.patch.object(flux.permissions, "flux31_channel_state", return_value=(42, "published")), \
+             mock.patch.object(flux, "ensure_isolated"), mock.patch.object(flux, "check_receipt") as receipt, \
+             mock.patch.object(flux.permissions, "mysql_exec") as write:
+            self.assertEqual(flux.refresh_edit(92)["verified_edit_receipt"], 92)
+        receipt.assert_called_once_with(42, 92, edit=True)
+        sql = write.call_args.args[0]
+        self.assertIn("UPDATE models", sql)
+        self.assertIn("/v1/images/edits", sql)
+        self.assertNotIn("UPDATE tokens", sql)
+
     def test_publish_changes_only_canonical_tokens_after_receipt(self):
         with mock.patch.object(flux.permissions, "flux31_channel_state", side_effect=[(42, "staged"), (42, "published")]), \
              mock.patch.object(flux, "ensure_isolated"), \

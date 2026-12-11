@@ -18,16 +18,6 @@ export function ModelSelector({
   const [searchQuery, setSearchQuery] = useState('');
 
   const currentModel = models.find(m => m.value === selectedModel) || models[0];
-  const currentHint = String(currentModel?.hint || '').split('。')[0].trim();
-  const capabilityLabel = mode === 'image'
-    ? currentModel?.edit
-      ? '图片生成 / 图片编辑'
-      : '图片生成'
-    : '视频生成';
-  const shortHint = currentHint || (mode === 'image'
-    ? '高质量图像模型，适合商业海报与产品图。'
-    : '视频生成模型，适合镜头化创意短片。');
-
   const filteredModels = models.filter(model =>
     model.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
     model.vendor?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -41,47 +31,14 @@ export function ModelSelector({
 
   return (
     <>
-      <div className="mp-model-selector">
-        <div className="mp-current-model-card">
-          <div className="mp-current-model-header">
-            <div className="mp-current-model-info">
-              <h4 className="mp-current-model-name">{currentModel.label}</h4>
-              <span className="mp-current-model-vendor">{currentModel.vendor}</span>
-            </div>
-            {currentModel.badge && (
-              <Tag color="blue" size="small">{currentModel.badge}</Tag>
-            )}
-          </div>
-
-          <div className="mp-current-model-meta">
-            {currentModel.statusLabel && (
-              <span className="mp-meta-tag">{currentModel.statusLabel}</span>
-            )}
-            <span className="mp-meta-tag">{capabilityLabel}</span>
-            {currentModel.priceLabel && (
-              <span className="mp-meta-tag">{currentModel.priceLabel}</span>
-            )}
-            {currentModel.upstreamMarkers?.map((marker) => (
-              <span key={marker} className="mp-meta-tag">{marker}</span>
-            ))}
-            {currentModel.sizes?.length && (
-              <span className="mp-meta-tag">{currentModel.sizes.length} 规格</span>
-            )}
-          </div>
-
-          {shortHint && (
-            <p className="mp-current-model-hint">{shortHint}。</p>
-          )}
-
-          <Button
-            block
-            theme="borderless"
-            onClick={() => setIsModalOpen(true)}
-            className="mp-change-model-btn"
-          >
+      <div className="mp-model-line">
+        <span>当前模型</span>
+        <strong>{currentModel?.label || '暂无可用模型'}</strong>
+        {currentModel && (
+          <Button theme="borderless" aria-haspopup="dialog" onClick={() => setIsModalOpen(true)}>
             更换模型
           </Button>
-        </div>
+        )}
       </div>
 
       <Modal
@@ -92,7 +49,7 @@ export function ModelSelector({
           setSearchQuery('');
         }}
         footer={null}
-        width={720}
+        width='min(720px, calc(100vw - 24px))'
         className="mp-model-selector-modal"
       >
         <Input
@@ -109,6 +66,7 @@ export function ModelSelector({
               key={model.value}
               type="button"
               className={`mp-model-option ${selectedModel === model.value ? 'active' : ''}`}
+              aria-pressed={selectedModel === model.value}
               onClick={() => handleSelectModel(model.value)}
             >
               <div className="mp-model-option-header">

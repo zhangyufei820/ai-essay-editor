@@ -6,17 +6,28 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/jpeg"
+	_ "image/jpeg"
 	"image/png"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
-const nanoBanana3ResponseBytes = 96 * 1024 * 1024
+// An 8K transparent PNG can exceed 96 MiB once wrapped in Gemini JSON/base64.
+func nanoBanana3ResponseLimit(c *gin.Context, request dto.Request) int64 {
+	if imageRequest, ok := helper.NanoBanana3PricingRequest(c, request); ok {
+		if size, err := dto.NanoBanana3ImageSize(imageRequest); err == nil && size == "8K" {
+			return 160 * 1024 * 1024
+		}
+	}
+	return 96 * 1024 * 1024
+}
 
 func convertNanoBanana3ImageRequest(c *gin.Context, request dto.ImageRequest) (*dto.GeminiChatRequest, error) {
 	options, err := dto.ParseNanoBanana3ImageOptions(&request)
@@ -42,9 +53,6 @@ func configureNanoBanana3ImageRequest(request *dto.GeminiChatRequest, options dt
 			if part.InlineData == nil {
 				continue
 			}
-			if options.BillingSize == "8K" {
-				return errors.New("Nano Banana 3 的 8K 暂不支持参考图")
-			}
 			inline := part.InlineData
 			if !strings.HasPrefix(inline.MimeType, "image/") {
 				return errors.New("Nano Banana 3 图像接口只接受图片素材")
@@ -59,12 +67,6 @@ func configureNanoBanana3ImageRequest(request *dto.GeminiChatRequest, options dt
 
 	if options.ImageConfig.ImageSize == "" {
 		options.ImageConfig.ImageSize = options.BillingSize
-	}
-	if options.BillingSize == "8K" {
-		// This upstream expects only the size and aspect ratio for 8K.
-		// The original request still governs validation of the returned JPEG.
-		options.ImageConfig.ImageOutputOptions = nil
-		options.ImageConfig.Background = ""
 	}
 	imageConfig, err := common.Marshal(options.ImageConfig)
 	if err != nil {
@@ -112,48 +114,52 @@ func validateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, res
 	if err != nil || !nanoBanana3OutputFitsRequest(config, options) {
 		return nil, errors.New("Nano Banana 3 返回的图片尺寸与请求不符")
 	}
-	if requested := options.ImageConfig.ImageOutputOptions; requested != nil && requested.MimeType != "" && requested.MimeType != "image/"+format {
-		if !allowPNGConversion || requested.MimeType != "image/png" || format != "jpeg" || options.ImageConfig.Background == "TRANSPARENT" {
-			return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
-		}
-		// The size gate above bounds decoding and prevents converting a downgraded image.
-		pngData, err := nanoBanana3JPEGToPNG(images[0].B64Json)
-		if err != nil {
-			return nil, err
-		}
-		images[0].B64Json = pngData
+	if format != "png" && format != "jpeg" {
+		return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
 	}
-	if options.BillingSize == "8K" {
-		data, err := base64.StdEncoding.DecodeString(images[0].B64Json)
+	requested := options.ImageConfig.ImageOutputOptions
+	transparent := options.ImageConfig.Background == "TRANSPARENT"
+	convertToPNG := requested != nil && requested.MimeType == "image/png" && format == "jpeg" && allowPNGConversion && !transparent
+	if requested != nil && requested.MimeType != "" && requested.MimeType != "image/"+format && !convertToPNG {
+		return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
+	}
+	if options.BillingSize == "8K" || transparent || convertToPNG {
+		decoded, _, err := image.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(images[0].B64Json)))
 		if err != nil {
-			return nil, errors.New("Nano Banana 3 返回的 8K JPEG 图片不完整")
+			return nil, errors.New("Nano Banana 3 返回的图片不完整")
 		}
-		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
-			return nil, errors.New("Nano Banana 3 返回的 8K JPEG 图片不完整")
+		if transparent {
+			alpha, ok := decoded.(interface{ Opaque() bool })
+			if !ok || alpha.Opaque() {
+				return nil, errors.New("Nano Banana 3 返回的图片缺少透明像素")
+			}
+		}
+		if convertToPNG {
+			images[0].B64Json, err = nanoBanana3EncodePNG(decoded, nanoBanana3ResponseLimit(c, request))
+			if err != nil {
+				return nil, err
+			}
+			format = "png"
 		}
 	}
-	service.RecordNanoBanana3ImageOutput(c, options.BillingSize, len(images))
+	service.RecordNanoBanana3ImageOutput(c, options.BillingSize, len(images), config.Width, config.Height, format)
 	return images, nil
 }
 
-func nanoBanana3JPEGToPNG(data string) (string, error) {
-	decoded, err := jpeg.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
-	if err != nil {
-		return "", errors.New("Nano Banana 3 返回的图片格式与请求不符")
-	}
+func nanoBanana3EncodePNG(decoded image.Image, responseLimit int64) (string, error) {
 	var output bytes.Buffer
 	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
 	if err := encoder.Encode(&output, decoded); err != nil {
 		return "", errors.New("Nano Banana 3 无法转换为 PNG")
 	}
-	if base64.StdEncoding.EncodedLen(output.Len()) > nanoBanana3ResponseBytes {
+	if int64(base64.StdEncoding.EncodedLen(output.Len())) > responseLimit {
 		return "", errors.New("Nano Banana 3 转换后的图片过大")
 	}
 	return base64.StdEncoding.EncodeToString(output.Bytes()), nil
 }
 
 func nanoBanana3OutputFitsRequest(config image.Config, options dto.NanoBanana3ImageOptions) bool {
-	if config.Width <= 0 || config.Height <= 0 || config.Width > 16384 || config.Height > 16384 {
+	if config.Width <= 0 || config.Height <= 0 || config.Width > 24576 || config.Height > 24576 {
 		return false
 	}
 	if strings.Contains(options.ImageConfig.ImageSize, "x") {
@@ -170,7 +176,21 @@ func nanoBanana3OutputFitsRequest(config image.Config, options dto.NanoBanana3Im
 	case "4K":
 		return pixels >= 12*1024*1024 && pixels <= 17*1024*1024
 	case "8K":
-		return config.Width == dto.NanoBanana3EightKPixels && config.Height == dto.NanoBanana3EightKPixels
+		// This provider targets 8192² pixels across presets. 8:1 produced
+		// 22528×2816, 16:9 produced 10880×6120, and a square was 8192×8192.
+		if pixels < 60*1024*1024 || pixels > 68*1024*1024 {
+			return false
+		}
+		if options.ImageConfig.AspectRatio == "" {
+			return true
+		}
+		w, h, _ := strings.Cut(options.ImageConfig.AspectRatio, ":")
+		numerator, _ := strconv.Atoi(w)
+		denominator, _ := strconv.Atoi(h)
+		// Some presets round dimensions to multiples of 16. Allow 1% drift.
+		expected := float64(numerator) / float64(denominator)
+		actual := float64(config.Width) / float64(config.Height)
+		return math.Abs(actual/expected-1) <= 0.01
 	}
 	return false
 }

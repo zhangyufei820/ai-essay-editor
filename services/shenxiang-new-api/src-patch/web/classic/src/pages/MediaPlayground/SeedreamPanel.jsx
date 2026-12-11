@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   defaultSeedreamForm,
+  SEEDREAM_INPUT_FORMATS,
   SEEDREAM_RATIOS,
   seedreamDimensions,
   seedreamQuote,
@@ -40,7 +41,7 @@ function limitsFor(mode, policy = {}) {
   const configured = (value, fallback) =>
     Number.isFinite(value) && value > 0 ? value : fallback;
   return {
-    perFile: Math.min(30 * MB, configured(policy?.max_image_bytes, 30 * MB), configured(policy?.max_file_bytes, 30 * MB)),
+    perFile: Math.min(30 * MB, configured(policy?.max_image_bytes, 30 * MB)),
     total: Math.min(configured(policy?.max_total_bytes, 60 * MB), configured(policy?.global_total_bytes, 60 * MB)),
     count: mode === 'split' ? 1 : Math.min(10, configured(policy?.max_images, 10)),
   };
@@ -139,6 +140,7 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
   const form = drafts[mode];
   const content = MODES[mode];
   const isSplit = mode === 'split';
+  const inputFormats = SEEDREAM_INPUT_FORMATS[mode];
   const files = sources[mode] || [];
   const limits = limitsFor(mode, uploadPolicy);
   const fileCount = files.length;
@@ -173,7 +175,7 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
     try {
       const base = isSplit ? [] : files;
       if (base.length + picked.length > limits.count) throw new Error('本次最多选择 ' + limits.count + ' 张图片，请减少张数。');
-      if (picked.some((file) => !['image/jpeg', 'image/png'].includes(file.type))) throw new Error('请选择 JPG 或 PNG 图片。');
+      if (picked.some((file) => !Object.hasOwn(inputFormats, file.type))) throw new Error('请选择 ' + Object.values(inputFormats).join('、') + ' 图片。');
       if (picked.some((file) => file.size > limits.perFile)) throw new Error('单张图片超过 ' + mb(limits.perFile) + ' MB，请缩小图片后重选。');
       if ([...base, ...picked].reduce((sum, file) => sum + file.size, 0) > limits.total) throw new Error('图片合计超过 ' + mb(limits.total) + ' MB，请减少张数或缩小图片。');
       const checked = [];
@@ -217,7 +219,6 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
     <section className='mp-seedream' aria-label='豆包 Seedream 5.5 创作设置'>
       <header className='sd-header'>
         <h2>豆包 Seedream 5.5</h2>
-        <p>选一种创作方式，填好要求后确认费用，再点生成。作品会出现在下方的历史任务中。</p>
       </header>
       <div className='sd-layout'>
         <div className='sd-main'>
@@ -235,9 +236,9 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
           {mode !== 'text' && (
             <section className='sd-card'>
               <h3>{isSplit ? '原始设计稿' : '参考图片'}</h3>
-              <p id='sd-file-hint'>{isSplit ? '选择 1 张要拆分的海报或设计稿，至少 262,144 像素。' : '选择 1 至 ' + limits.count + ' 张参考图，每张宽和高都须大于 14 像素。'} 支持 JPG、PNG，单张最多 {mb(limits.perFile)} MB、合计最多 {mb(limits.total)} MB；单张最多 3600 万像素，宽高比在 1:16 到 16:1 之间。</p>
+              <p id='sd-file-hint'>{isSplit ? '选择 1 张要拆分的海报或设计稿，至少 262,144 像素。' : '选择 1 至 ' + limits.count + ' 张参考图，每张宽和高都须大于 14 像素。'} 支持 {Object.values(inputFormats).join('、')}，单张最多 {mb(limits.perFile)} MB，合计最多 {mb(limits.total)} MB。单张最多 3600 万像素，宽高比在 1:16 到 16:1 之间。</p>
               <label className='sd-file'>选择{isSplit ? '原图' : '参考图'}
-                <input type='file' accept='image/jpeg,image/png' multiple={!isSplit} disabled={reading} aria-describedby='sd-file-hint' onChange={selectFiles} />
+                <input type='file' accept={Object.keys(inputFormats).join(',')} multiple={!isSplit} disabled={reading} aria-describedby='sd-file-hint' onChange={selectFiles} />
               </label>
               {reading && <p role='status'>正在本机检查图片尺寸…</p>}
               {fileError && <p className='sd-error' role='alert'>{fileError}</p>}
@@ -287,7 +288,7 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
                   <input type='number' min='1' step='1' value={form[key]} aria-describedby='sd-custom-hint' onChange={(e) => update({ [key]: e.target.value })} />
                 </label>)}
               </div>
-              <p id='sd-custom-hint'>宽 × 高须在 921,600 至 4,624,220 像素之间。宽高比可从 1:16 到 16:1。总像素超过 261 万时采用高档价格。</p>
+              <p id='sd-custom-hint'>宽 × 高须在 921,600 至 8,294,400 像素之间，支持 3840 × 2160。宽高比可从 1:16 到 16:1。总像素超过 261 万时采用高档价格。</p>
             </div>}
             {!isSplit && form.size !== 'custom' && <fieldset className='sd-ratios'>
               <legend>画幅比例</legend>
@@ -299,6 +300,10 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
               ))}</div>
               <small>1:1 适合方图，16:9 适合横屏，9:16 适合手机竖屏。</small>
             </fieldset>}
+            <div className='sd-check'>
+              <label><input type='checkbox' checked={form.watermark} onChange={(e) => update({ watermark: e.target.checked })} />显示「AI 生成」水印</label>
+              <small>开启后，模型会在成图右下角添加可见标识。</small>
+            </div>
             <FramingPreview form={form} source={files[sourceIndex]} sourceIndex={sourceIndex} />
             {isSplit && <div className='sd-check'>
               <label><input type='checkbox' checked={form.ocr} onChange={(e) => update({ ocr: e.target.checked })} />提取图层里的文字（OCR）</label>
@@ -321,10 +326,10 @@ export default function SeedreamPanel({ uploadPolicy, onSubmit, submitting, task
             <p>每张输入图从首张计费。{isSplit ? '底图也算一张，所有图层按本次选择的尺寸档位计价。如有预扣，先按上限预留，完成后按实际返回张数结算并退回差额。' : '普通生图只输出一张。'} 整次没有成功输出时，费用为 ¥0。</p>
           </section>
           <section className='sd-card'>
-            <h3>开始创作</h3>
-            <p>{invalid || '确认上方金额后点击提交。你可以在右侧查看进度，完成后到历史任务下载。'}</p>
+            {invalid && <p>{invalid}</p>}
             <button type='button' className='sd-copy' disabled={!!invalid || reading || submitting} onClick={generate}>
               {submitting ? '处理中…' : isSplit ? '开始拆图' : '生成图片'}
+              {!submitting && quote && ` · ${isSplit ? '最高 ' : ''}${money(quote.totalUnits)}`}
             </button>
             {submitting && <p role='status'>{taskMessage || '正在准备任务…'}</p>}
             {submitError && <p className='sd-error' role='alert'>{submitError}</p>}

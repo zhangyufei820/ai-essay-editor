@@ -26,17 +26,12 @@ func validateHappyWanRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto.T
 	decoder.DisallowUnknownFields()
 	var request dto.HappyWanRequest
 	if err := decoder.Decode(&request); err != nil || request.Model != info.OriginModelName {
-		return localVideoValidationError("HappyWan 目前接受 model、prompt、duration、resolution 和 ratio。")
+		return localVideoValidationError("HappyWan 请求含不支持的字段或参数类型。")
 	}
 	if err := request.Normalize(); err != nil {
 		return localVideoValidationError(err.Error())
 	}
-	if request.Resolution != "480P" || request.Ratio != "16:9" {
-		_, explicitChannel := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
-		if info.UserId != 1 || !explicitChannel {
-			return localVideoValidationError("HappyWan 当前仅开放 480P、16:9。")
-		}
-	}
+	c.Set("happywan_request", request)
 	info.Action = constant.TaskActionGenerate
 	c.Set("task_request", relaycommon.TaskSubmitReq{
 		Model: request.Model, Prompt: request.Prompt, Duration: request.Duration,
@@ -47,17 +42,12 @@ func validateHappyWanRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto.T
 }
 
 func buildHappyWanRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
-	request, err := relaycommon.GetTaskRequest(c)
-	if err != nil {
-		return nil, err
-	}
-	if request.Model != info.UpstreamModelName {
+	value, _ := c.Get("happywan_request")
+	request, ok := value.(dto.HappyWanRequest)
+	if !ok || request.Model != info.UpstreamModelName {
 		return nil, errors.New("invalid HappyWan channel model")
 	}
-	body, err := common.Marshal(dto.HappyWanRequest{
-		Model: request.Model, Prompt: request.Prompt, Duration: request.Duration,
-		Resolution: request.Size, Ratio: trimmedString(request.Metadata["ratio"]),
-	})
+	body, err := common.Marshal(request)
 	if err != nil {
 		return nil, err
 	}

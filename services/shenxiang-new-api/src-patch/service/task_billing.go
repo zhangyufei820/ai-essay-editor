@@ -80,7 +80,10 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	if dto.IsMagi2Model(info.OriginModelName) {
 		other["magi2_price_version"] = dto.Magi2PriceVersion
 		other["video_resolution"] = "1080P"
-		other["video_seconds"] = 4
+		if request, err := relaycommon.GetTaskRequest(c); err == nil {
+			other["video_seconds"] = request.Duration
+			other["video_aspect_ratio"] = request.Metadata["ratio"]
+		}
 		other["group_ratio"] = 1
 		other["billing_source"] = info.BillingSource
 	}

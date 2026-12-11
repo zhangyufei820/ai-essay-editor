@@ -42,7 +42,7 @@ type Seedream55LayerOptions struct {
 
 // All prices below are in ten-thousandths of a yuan. The output tier is
 // determined by the requested size and applies to every layer including the base.
-const Seedream55InputRate = 420
+const Seedream55InputRate = 385
 
 type Seedream55Quote struct {
 	InputCount int
@@ -59,7 +59,7 @@ func (q Seedream55Quote) TotalUnits(outputs int) int {
 }
 
 func Seedream55QuoteForRequest(r *ImageRequest) (Seedream55Quote, error) {
-	q := Seedream55Quote{OutputCap: 1, OutputRate: 1932, Tier: "high"}
+	q := Seedream55Quote{OutputCap: 1, OutputRate: 1771, Tier: "high"}
 	if r == nil || r.Model != Seedream55Model {
 		return q, errors.New("请选择豆包绘图 5.5 模型")
 	}
@@ -90,7 +90,7 @@ func Seedream55QuoteForRequest(r *ImageRequest) (Seedream55Quote, error) {
 	}
 	switch r.Size {
 	case "1K", "1.5K":
-		q.OutputRate, q.Tier = 1092, "low"
+		q.OutputRate, q.Tier = 1001, "low"
 	case "", "2K":
 	case "auto":
 		if !r.LayerDecomposition {
@@ -99,10 +99,10 @@ func Seedream55QuoteForRequest(r *ImageRequest) (Seedream55Quote, error) {
 	default:
 		width, height, ok := seedream55PixelSize(r.Size)
 		if r.LayerDecomposition || !ok {
-			return q, errors.New("请选择支持的尺寸；自定义宽高乘积须在 921600 到 4624220 之间，宽高比须在 1:16 到 16:1 之间")
+			return q, errors.New("自定义宽高乘积须在 921600 到 8294400 之间，宽高比须在 1:16 到 16:1 之间")
 		}
 		if width*height <= 2610000 {
-			q.OutputRate, q.Tier = 1092, "low"
+			q.OutputRate, q.Tier = 1001, "low"
 		}
 	}
 	var format, background string
@@ -129,7 +129,7 @@ func seedream55PixelSize(size string) (int, int, bool) {
 	width, errW := strconv.ParseUint(w, 10, 24)
 	height, errH := strconv.ParseUint(h, 10, 24)
 	pixels := width * height
-	ok = errW == nil && errH == nil && pixels >= 921600 && pixels <= 4624220 && width <= height*16 && height <= width*16
+	ok = errW == nil && errH == nil && pixels >= 921600 && pixels <= 8294400 && width <= height*16 && height <= width*16
 	return int(width), int(height), ok
 }
 

@@ -22,8 +22,8 @@ TOKEN_NAME = "星人视频生成令牌"
 TOKEN_OWNER = permissions.ADMIN_SYSTEM_TOKEN_USER_ID
 BASE_RATE = {"happywan": Decimal("0.330"), "happywan-prime": Decimal("0.495")}
 DESCRIPTION = {
-    "happywan": "HappyWan 480P、16:9 文生视频，支持 2–45 秒。人民币 ¥0.330/秒。",
-    "happywan-prime": "HappyWan Prime 480P、16:9 文生视频，支持 2–45 秒。人民币 ¥0.495/秒。",
+    "happywan": "HappyWan 支持 2–45 秒、6 种画幅、参考图和首尾帧。480P / 720P / 1080P 分别为 ¥0.33 / ¥0.66 / ¥1.32 每秒。",
+    "happywan-prime": "HappyWan Prime 支持 2–45 秒、6 种画幅、参考图和首尾帧。480P / 720P / 1080P 分别为 ¥0.495 / ¥0.99 / ¥1.98 每秒。",
 }
 q = permissions.sql_quote
 
@@ -81,17 +81,17 @@ def stage(credential):
     return {"state": "staged", "channels": channels, "token_caches_deleted": token_caches_deleted}
 
 
-def parse_receipts(values):
-    required = {(model, "480P") for model in MODELS}
+def parse_receipts(values, tiers=("480P",)):
+    required = {(model, tier) for model in MODELS for tier in tiers}
     result = {}
     for value in values:
-        parsed = re.fullmatch(r"(happywan(?:-prime)?)/(480P)=([1-9][0-9]{0,17})", value)
+        parsed = re.fullmatch(r"(happywan(?:-prime)?)/(480P|720P|1080P)=([1-9][0-9]{0,17})", value)
         if parsed is None or parsed.groups()[:2] in result:
             raise ConfigurationError("无效的 HappyWan 验收流水，格式为 模型/分辨率=日志ID")
         model, resolution, receipt = parsed.groups()
         result[model, resolution] = int(receipt)
     if result.keys() != required or len(set(result.values())) != len(required):
-        raise ConfigurationError("两款模型均需要独立的 480P 管理员验收流水")
+        raise ConfigurationError("各模型和指定分辨率均需要独立的管理员验收流水")
     return result
 
 
@@ -180,11 +180,27 @@ def publish(receipts):
     return {"state": "published", **permissions.sync_user_video_tokens(profiles)}
 
 
+def refresh_public_descriptions(receipts):
+    updates = []
+    for model in MODELS:
+        channel_id, state = permissions.happywan_video_channel_state(model)
+        if state != "published":
+            raise ConfigurationError(f"{model} 尚未公开")
+        ensure_isolated(model, channel_id, staged=False)
+        for tier in RESOLUTIONS[1:]:
+            check_receipt(model, tier, channel_id, receipts[model, tier])
+        updates.append(f"UPDATE models SET description={q(DESCRIPTION[model])},updated_time=UNIX_TIMESTAMP() "
+                       f"WHERE model_name={q(model)} AND deleted_at IS NULL AND status=1;")
+    permissions.mysql_exec("\n".join(["START TRANSACTION;", *updates, "COMMIT;"]))
+    return {"state": "published", "descriptions_updated": list(MODELS)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--stage", action="store_true", help="read upstream credential on stdin")
     actions.add_argument("--publish", action="store_true")
+    actions.add_argument("--refresh", action="store_true", help="verify public 720P/1080P receipts and refresh descriptions")
     actions.add_argument("--status", action="store_true")
     parser.add_argument("--receipt", action="append", default=[])
     args = parser.parse_args()
@@ -196,6 +212,8 @@ def main():
                 result = stage(credential)
             elif args.publish:
                 result = publish(parse_receipts(args.receipt))
+            elif args.refresh:
+                result = refresh_public_descriptions(parse_receipts(args.receipt, RESOLUTIONS[1:]))
             else:
                 result = {model: permissions.happywan_video_channel_state(model)[1] for model in MODELS}
         print(json.dumps(result, ensure_ascii=False))

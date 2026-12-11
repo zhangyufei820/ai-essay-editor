@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -445,13 +446,7 @@ func createImageTask(c *gin.Context, openAICompat bool) {
 		}
 	}
 	if dto.IsNanoBanana3Model(imageReq.Model) {
-		if err := prepareNanoBanana3Image(c, &imageReq, c.GetInt("id"), path == "/pg/images/generations"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
-			return
-		}
-	}
-	if imageReq.Model == dto.Flux31Model {
-		if err := validateFlux31Generation(c, &imageReq, path == "/pg/images/generations"); err != nil {
+		if err := prepareNanoBanana3Image(&imageReq, c.GetInt("id")); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 			return
 		}
@@ -476,6 +471,12 @@ func createImageTask(c *gin.Context, openAICompat bool) {
 				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid stored image request"})
 				return
 			}
+		}
+	}
+	if imageReq.Model == dto.Flux31Model {
+		if err := validateFlux31Request(c, &imageReq, relayconstant.Path2RelayMode(path)); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
 		}
 	}
 	usingGroup, userGroup, err := resolvePlaygroundImageTaskGroup(c, &imageReq)
@@ -1934,23 +1935,6 @@ func cacheFirstPlaygroundImageTaskResult(c *gin.Context, task *model.Task, paylo
 }
 
 func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *playgroundImageTaskPayload, first dto.ImageData) (*playgroundMediaItem, error) {
-	rawURL := strings.TrimSpace(first.Url)
-	if rawURL == "" && strings.TrimSpace(first.B64Json) != "" {
-		encoded := strings.TrimSpace(first.B64Json)
-		mimeType := "image/png"
-		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model {
-			// The relay has verified the image. Match the saved extension and HTTP
-			// content type to the bytes it returned, without decoding them twice.
-			var header [3]byte
-			if n, err := base64.StdEncoding.Decode(header[:], []byte(encoded[:min(len(encoded), 4)])); err == nil && n == len(header) && header == [3]byte{0xff, 0xd8, 0xff} {
-				mimeType = "image/jpeg"
-			}
-		}
-		rawURL = "data:" + mimeType + ";base64," + encoded
-	}
-	if rawURL == "" {
-		return nil, errors.New("image task returned no image url")
-	}
 	metadata := map[string]interface{}{}
 	if payload.Metadata != nil {
 		for k, v := range payload.Metadata {
@@ -1959,19 +1943,33 @@ func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *pla
 	}
 	metadata["task_id"] = task.TaskID
 	metadata["request_id"] = payload.RequestID
-	item, err := cachePlaygroundMediaResult(c, playgroundMediaCacheRequest{
-		URL:           rawURL,
+	req := playgroundMediaCacheRequest{
+		URL:           strings.TrimSpace(first.Url),
 		Kind:          "image",
 		Prompt:        payload.Prompt,
 		Model:         playgroundImageTaskDisplayModel(task, payload),
 		Workflow:      payload.Workflow,
 		RevisedPrompt: first.RevisedPrompt,
 		Metadata:      metadata,
-	}, payload.Model == dto.Seedream55Model)
-	if err != nil {
-		return nil, err
 	}
-	return item, nil
+	if req.URL == "" {
+		encoded := strings.TrimSpace(first.B64Json)
+		if encoded == "" {
+			return nil, errors.New("image task returned no image url")
+		}
+		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model {
+			// Stream the validated image to its final cache file. Constructing a
+			// data URL for an 8K PNG would copy the entire base64 image again.
+			ext := ".png"
+			if strings.HasPrefix(encoded, "/9j/") {
+				ext = ".jpg"
+			}
+			limit := int64(common.GetEnvOrDefault("PLAYGROUND_MEDIA_MAX_MB", 256)) * 1024 * 1024
+			return writePlaygroundMedia(c, req, base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded)), ext, limit)
+		}
+		req.URL = "data:image/png;base64," + encoded
+	}
+	return cachePlaygroundMediaResult(c, req, payload.Model == dto.Seedream55Model)
 }
 
 func markPlaygroundImageTaskSuccess(task *model.Task, item *playgroundMediaItem, payload *playgroundImageTaskPayload, status int, actualQuota int) {

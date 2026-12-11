@@ -24,7 +24,7 @@ func TestSeedream55PreauthorizationAndSettlementUseSameQuote(t *testing.T) {
 	info := &relaycommon.RelayInfo{OriginModelName: r.Model, RelayMode: relayconstant.RelayModeImagesGenerations, Request: r}
 	p, err := ModelPriceHelper(c, info, 0, nil)
 	require.NoError(t, err)
-	require.Equal(t, 7479, p.QuotaToPreConsume)
+	require.Equal(t, 6856, p.QuotaToPreConsume)
 	require.Equal(t, 1.0, p.GroupRatioInfo.GroupRatio)
 	require.Equal(t, "vip", info.UsingGroup)
 	require.True(t, info.ForcePreConsume)
@@ -34,15 +34,15 @@ func TestSeedream55PreauthorizationAndSettlementUseSameQuote(t *testing.T) {
 	r.LayerDecompositionOptions = &dto.Seedream55LayerOptions{MaxImages: &max}
 	p, err = ModelPriceHelper(c, info, 0, nil)
 	require.NoError(t, err)
-	require.Equal(t, 40274, p.QuotaToPreConsume)
+	require.Equal(t, 36918, p.QuotaToPreConsume)
 	bill := service.GetSeedream55Billing(c)
 	require.Zero(t, bill.Quota(0))
 	operation_setting.USDExchangeRate = 8
-	require.Equal(t, 25315, bill.Quota(3))
+	require.Equal(t, 23205, bill.Quota(3))
 	bill.ActualOutputs = 3
 	log := map[string]interface{}{}
 	bill.Audit(log)
-	require.Equal(t, "0.3696", log["image_total_cny"])
+	require.Equal(t, "0.3388", log["image_total_cny"])
 	require.Equal(t, 3, log["image_output_count"])
 	info.RelayMode = relayconstant.RelayModeImagesEdits
 	_, err = ModelPriceHelper(c, info, 0, nil)

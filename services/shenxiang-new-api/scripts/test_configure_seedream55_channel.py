@@ -31,18 +31,18 @@ class Seedream55CatalogTests(unittest.TestCase):
             cfg.stage("synthetic-channel-credential")
 
     def test_publish_requires_matching_wallet_receipt(self):
-        # ¥0.1092 × 500000 / 7.3 rounds to 7479 quota.
+        # ¥0.1001 × 500000 / 7.3 rounds to 6856 quota.
         correct = {
-            "billing_source": "wallet", "image_price_version": "seedream55-cny-20261120",
+            "billing_source": "wallet", "image_price_version": "seedream55-cny-20261211",
             "image_input_count": 0, "image_output_count": 1, "image_output_cap": 1,
-            "image_output_tier": "low", "image_output_unit_cny": "0.1092",
-            "image_input_unit_cny": "0.042", "image_total_cny": "0.1092",
-            "reserved_quota": 7479, "charged_quota": 7479,
+            "image_output_tier": "low", "image_output_unit_cny": "0.1001",
+            "image_input_unit_cny": "0.0385", "image_total_cny": "0.1001",
+            "reserved_quota": 6856, "charged_quota": 6856,
         }
         for delta, charge, valid in [
-            ({}, "7479", True), ({"image_input_count": 1}, "7479", False),
-            ({"billing_source": "subscription"}, "7479", False), ({}, "7480", False),
-            ({"image_output_count": 0}, "7479", False),
+            ({}, "6856", True), ({"image_input_count": 1}, "6856", False),
+            ({"billing_source": "subscription"}, "6856", False), ({}, "6857", False),
+            ({"image_output_count": 0}, "6856", False),
         ]:
             with (
                 self.subTest(delta=delta, charge=charge),
@@ -59,11 +59,14 @@ class Seedream55CatalogTests(unittest.TestCase):
                 self.assertIn("l.channel_id = 90", query.call_args.args[0])
 
     def test_publish_only_amends_managed_image_tokens(self):
-        sql = cfg.publish_sql(90)
+        with mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=Decimal("7.3")):
+            sql = cfg.publish_sql(90)
         self.assertTrue(sql.startswith("START TRANSACTION;"))
         self.assertTrue(sql.endswith("COMMIT;"))
         self.assertIn(f"WHERE name={cfg.q(cfg.TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1", sql)
-        self.assertIn("UPDATE models SET vendor_id=4", sql)
+        self.assertIn("canonical_image_tokens.id = tokens.id", sql)
+        self.assertIn("vendor_id=4", sql)
+        self.assertIn(cfg.q(cfg.DESCRIPTION), sql)
         self.assertIn("'Doubao.Color','image,doubao,seedream',4,", sql)
         self.assertNotIn("UPDATE users", sql)
         self.assertNotIn("subscription", sql)

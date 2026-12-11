@@ -42,6 +42,9 @@ func HydrateNanoBanana3Multipart(c *gin.Context, request *dto.ImageRequest) erro
 			*field = json.RawMessage(value)
 		}
 	}
+	if background := strings.TrimSpace(values.Get("background")); background != "" {
+		request.Background, _ = json.Marshal(background)
+	}
 	if format := strings.TrimSpace(values.Get("output_format")); format != "" {
 		if json.Valid([]byte(format)) {
 			request.OutputFormat = json.RawMessage(format)

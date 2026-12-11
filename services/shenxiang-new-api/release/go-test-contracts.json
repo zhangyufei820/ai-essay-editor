@@ -280,6 +280,10 @@
     "run": "^TestFlux31"
   },
   {
+    "package": "./controller",
+    "run": "^TestFlux31"
+  },
+  {
     "package": "./relay/helper",
     "run": "^TestFlux31"
   },

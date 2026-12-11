@@ -1,6 +1,7 @@
 package service
 
 import (
+	"image"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -33,12 +34,14 @@ func TestFlux31SettlesOnlyAfterVerifiedOutput(t *testing.T) {
 		},
 		ChannelMeta: &relaycommon.ChannelMeta{},
 	}
-	RecordFlux31ImageOutput(ctx)
+	RecordFlux31ImageOutput(ctx, image.Pt(1536, 1024))
 	require.NoError(t, PostTextConsumeQuota(ctx, info, &dto.Usage{}, nil))
 	require.Equal(t, []int{quota}, billing.settledQuota)
 	require.Equal(t, quota, getLastLog(t).Quota)
 	other := getLastLogOther(t)
 	require.Equal(t, dto.Flux31PriceVersion, other["flux31_price_version"])
+	require.Equal(t, float64(1536), other["image_width"])
+	require.Equal(t, float64(1024), other["image_height"])
 	require.Equal(t, "wallet", other["billing_source"])
 	require.Equal(t, "/v1/images/generations", other["request_path"])
 	require.Equal(t, float64(1), other["group_ratio"])

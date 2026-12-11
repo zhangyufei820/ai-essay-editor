@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"image"
 	"net/http"
 	"strings"
 	"time"
@@ -408,7 +409,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	isNanoBanana3 := dto.IsNanoBanana3Model(relayInfo.OriginModelName)
 	banana3Output, banana3Delivered := getNanoBanana3Output(ctx)
 	isFlux31 := relayInfo.OriginModelName == dto.Flux31Model
-	flux31Delivered := ctx.GetBool(flux31OutputKey)
+	verifiedFlux31, _ := ctx.Get(flux31OutputKey)
+	flux31Size, flux31Delivered := verifiedFlux31.(image.Point)
 
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
@@ -549,8 +551,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if isFlux31 && flux31Delivered && settleErr == nil {
 		other["flux31_price_version"] = dto.Flux31PriceVersion
 		other["image_output_count"] = 1
-		other["image_width"] = 1024
-		other["image_height"] = 1024
+		other["image_width"] = flux31Size.X
+		other["image_height"] = flux31Size.Y
 		other["charged_quota"] = settledBillingQuota
 	}
 	if seedreamBill != nil {

@@ -55,4 +55,12 @@ func TestSeedream55OutboundOnlyForwardsValidatedFields(t *testing.T) {
 	body, err := seedream55OutboundBody(&req)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"model":"doubao-seedream-5-5-261028","output_format":"png","size":"1.5K","image":"https://a.test/file","layer_decomposition":true,"layer_decomposition_options":{"max_images":5,"text_recognition":true}}`, string(body))
+	for _, watermark := range []bool{false, true} {
+		req.Watermark = &watermark
+		body, err = seedream55OutboundBody(&req)
+		require.NoError(t, err)
+		var forwarded map[string]interface{}
+		require.NoError(t, json.Unmarshal(body, &forwarded))
+		require.Equal(t, watermark, forwarded["watermark"])
+	}
 }

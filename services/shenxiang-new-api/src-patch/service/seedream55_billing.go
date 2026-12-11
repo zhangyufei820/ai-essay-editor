@@ -98,7 +98,7 @@ func (b *Seedream55Billing) Quota(outputs int) int {
 }
 
 func (b *Seedream55Billing) Audit(other map[string]interface{}) {
-	other["image_price_version"] = "seedream55-cny-20261120"
+	other["image_price_version"] = "seedream55-cny-20261211"
 	other["image_input_count"] = b.Quote.InputCount
 	other["image_output_count"] = b.ActualOutputs
 	other["image_output_cap"] = b.Quote.OutputCap

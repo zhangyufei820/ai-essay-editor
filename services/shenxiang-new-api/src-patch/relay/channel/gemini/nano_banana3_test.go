@@ -29,7 +29,7 @@ func (img squareGrayNanoBanana3Image) Bounds() image.Rectangle {
 }
 func (squareGrayNanoBanana3Image) At(_, _ int) color.Color { return color.Gray{Y: 128} }
 
-func TestNanoBanana3EightKUsesUpstreamDefaultJPEG(t *testing.T) {
+func TestNanoBanana3EightKForwardsOutputOptions(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
 	request := dto.ImageRequest{
@@ -39,7 +39,7 @@ func TestNanoBanana3EightKUsesUpstreamDefaultJPEG(t *testing.T) {
 	}
 	converted, err := convertNanoBanana3ImageRequest(ctx, request)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"imageSize":"8K","aspectRatio":"1:1"}`, string(converted.GenerationConfig.ImageConfig))
+	require.JSONEq(t, `{"imageSize":"8K","aspectRatio":"1:1","background":"OPAQUE","imageOutputOptions":{"mimeType":"image/jpeg"}}`, string(converted.GenerationConfig.ImageConfig))
 	options, err := dto.ParseNanoBanana3ImageOptions(&request)
 	require.NoError(t, err)
 	require.Equal(t, "image/jpeg", options.ImageConfig.ImageOutputOptions.MimeType)
@@ -47,7 +47,7 @@ func TestNanoBanana3EightKUsesUpstreamDefaultJPEG(t *testing.T) {
 
 func TestNanoBanana3EightKRequiresFullSizeDecodableJPEG(t *testing.T) {
 	var buffer bytes.Buffer
-	require.NoError(t, jpeg.Encode(&buffer, squareGrayNanoBanana3Image{dto.NanoBanana3EightKPixels}, nil))
+	require.NoError(t, jpeg.Encode(&buffer, squareGrayNanoBanana3Image{8192}, nil))
 	fullSize := bytes.Clone(buffer.Bytes())
 	buffer.Reset()
 	require.NoError(t, jpeg.Encode(&buffer, image.NewGray(image.Rect(0, 0, 128, 128)), nil))
@@ -61,7 +61,7 @@ func TestNanoBanana3EightKRequiresFullSizeDecodableJPEG(t *testing.T) {
 	}{
 		{"full size", fullSize, ""},
 		{"downgrade", buffer.Bytes(), "尺寸与请求不符"},
-		{"truncated after the JPEG header", fullSize[:len(fullSize)/2], "JPEG 图片不完整"},
+		{"truncated after the JPEG header", fullSize[:len(fullSize)/2], "图片不完整"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -81,6 +81,38 @@ func TestNanoBanana3EightKRequiresFullSizeDecodableJPEG(t *testing.T) {
 			require.Len(t, images, 1)
 			require.Equal(t, part.InlineData.Data, images[0].B64Json)
 		})
+	}
+}
+
+func TestNanoBanana3EightKChecksProviderResolutionAndShape(t *testing.T) {
+	for _, sample := range []struct {
+		width, height int
+		aspect        string
+		valid         bool
+	}{
+		{8192, 8192, "1:1", true}, {10880, 6120, "16:9", true},
+		{9984, 6656, "3:2", true}, {22528, 2816, "8:1", true},
+		{2816, 22528, "1:8", true}, {10880, 6120, "", true},
+		{8192, 8192, "16:9", false}, {4096, 4096, "1:1", false},
+		{22528, 22528, "1:1", false},
+	} {
+		opts := dto.NanoBanana3ImageOptions{BillingSize: "8K", ImageConfig: dto.NanoBanana3ImageConfig{AspectRatio: sample.aspect}}
+		require.Equal(t, sample.valid, nanoBanana3OutputFitsRequest(image.Config{Width: sample.width, Height: sample.height}, opts))
+	}
+}
+
+func TestNanoBanana3RefusesOpaqueOrBrokenTransparentPNG(t *testing.T) {
+	request := &dto.ImageRequest{ImageSize: "1K", Background: json.RawMessage(`"transparent"`)}
+	var encoded bytes.Buffer
+	require.NoError(t, png.Encode(&encoded, image.NewGray(image.Rect(0, 0, 16, 16))))
+	for _, data := range [][]byte{encoded.Bytes(), encoded.Bytes()[:len(encoded.Bytes())-8]} {
+		response := dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{
+			{Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{InlineData: &dto.GeminiInlineData{
+				MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(data),
+			}}}}},
+		}}
+		_, err := ValidateNanoBanana3ImageData(nil, request, response)
+		require.Error(t, err)
 	}
 }
 
@@ -168,7 +200,7 @@ func TestNanoBanana3ImageRelayDeliversRequestedPNG(t *testing.T) {
 	}{
 		{"converts a valid 4K JPEG", "4K", `{"imageConfig":{"imageOutputOptions":{"mimeType":"image/png"}}}`, upstream.Bytes(), ""},
 		{"rejects JPEG for transparent PNG", "4K", `{"imageConfig":{"background":"TRANSPARENT"}}`, upstream.Bytes(), "图片格式与请求不符"},
-		{"rejects corrupt JPEG", "4K", `{"imageConfig":{"imageOutputOptions":{"mimeType":"image/png"}}}`, upstream.Bytes()[:1024], "图片格式与请求不符"},
+		{"rejects corrupt JPEG", "4K", `{"imageConfig":{"imageOutputOptions":{"mimeType":"image/png"}}}`, upstream.Bytes()[:1024], "图片不完整"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()

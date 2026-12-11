@@ -37,10 +37,10 @@ mp-seedream
 sd-framing
 seedream-aspect-ratio
 gemini-nano-banana-3
-8K · 1:1 JPEG
-FLUX 3.1 当前仅支持图片生成接口
-HappyWan 当前仅开放 480P、16:9。
+8K 超高清
+FLUX 3.1 请使用图片生成或编辑接口
+HappyWan 首尾帧和参考图不能混用
 magi-2
-Magi-2 首发仅支持 4 秒、16:9、1080p。
+Magi-2 支持 4 或 6 秒、16:9 或 9:16、1080p。
 xingren-tuzi-magi-2-video
 Magi-2 output did not match its verified MP4 dimensions and duration

@@ -88,13 +88,7 @@ export function PromptComposer({
     <div className="mp-prompt-composer">
       <div className="mp-prompt-header">
         <div>
-          <h3 className="mp-section-title">
-            Prompt 提示词
-            <span className="mp-section-meta">Prompt</span>
-          </h3>
-          <p className="mp-prompt-guide">
-            把创意拆成一张可执行的画面：先写主体，再补场景、光线、镜头、风格和用途。
-          </p>
+          <h3 className="mp-section-title">创作提示词</h3>
         </div>
         <div className="mp-prompt-toolbar" aria-label="提示词工具">
           <div className="mp-prompt-primary-tools">
@@ -122,7 +116,7 @@ export function PromptComposer({
               </Tooltip>
             ) : null}
           </div>
-          <div className="mp-prompt-utility-tools">
+          <div className="mp-prompt-utility-tools" hidden={!promptValue.length}>
             <Tooltip content="复制提示词">
               <Button
                 size="small"
@@ -152,20 +146,45 @@ export function PromptComposer({
         </div>
       </div>
 
+      <div className="mp-prompt-creative-grid">
+        <div className="mp-prompt-editor-shell">
+          <div className="mp-prompt-input-container">
+            <TextArea
+              aria-label="创作提示词"
+              ref={promptTextareaRef}
+              value={prompt}
+              maxLength={promptLimit}
+              autosize={{ minRows: 4, maxRows: 12 }}
+              onChange={onPromptChange}
+              onClick={onPromptClick}
+              onKeyUp={onPromptKeyUp}
+              onKeyDown={onPromptKeyDown}
+              onCompositionStart={onCompositionStart}
+              onCompositionEnd={onCompositionEnd}
+              placeholder="描述你想创作的画面，例如雨后街头的一家花店，暖色灯光映在湿润的路面上。"
+              className="mp-prompt-textarea"
+              data-xr-agent="media-prompt"
+            />
+            {mentionMenu}
+          </div>
+        </div>
+      </div>
+
+      <details className="mp-writing-tools">
+        <summary>写作模板与片段</summary>
       <div className="mp-prompt-writing-rail" aria-label="提示词写作顺序">
         <div className="mp-prompt-rail-head">
           <span>写作顺序</span>
           <em>点击任一节点插入结构片段</em>
         </div>
         <div className="mp-prompt-atom-rail">
-          {promptAtoms.map((item, index) => (
+          {promptAtoms.map((item) => (
             <button
               key={item.key}
               type="button"
               className="mp-prompt-atom-chip"
               onClick={() => insertPromptAtom(item.text)}
             >
-              <span>{index + 1}</span>
               <strong>{item.label}</strong>
               <small>{item.hint}</small>
             </button>
@@ -191,32 +210,7 @@ export function PromptComposer({
         </div>
       </div>
 
-      <div className="mp-prompt-creative-grid">
-        <div className="mp-prompt-editor-shell">
-          <div className="mp-prompt-editor-topline">
-            <span>创意画布</span>
-            <em>{promptValue.trim() ? '继续补足画面细节' : '从主体开始写，避免只写风格词'}</em>
-          </div>
-          <div className="mp-prompt-input-container">
-            <TextArea
-              ref={promptTextareaRef}
-              value={prompt}
-              maxLength={promptLimit}
-              autosize={{ minRows: 7, maxRows: 12 }}
-              onChange={onPromptChange}
-              onClick={onPromptClick}
-              onKeyUp={onPromptKeyUp}
-              onKeyDown={onPromptKeyDown}
-              onCompositionStart={onCompositionStart}
-              onCompositionEnd={onCompositionEnd}
-              placeholder="例如：主体是一位穿墨绿色丝绒西装的老师，站在雨后玻璃教室里，柔和侧逆光，35mm 电影镜头，高级教育品牌海报，留出标题空间。"
-              className="mp-prompt-textarea"
-              data-xr-agent="media-prompt"
-            />
-            {mentionMenu}
-          </div>
-        </div>
-      </div>
+      </details>
 
       {supportsNegativePrompt ? <div className={negativeExpanded ? 'mp-negative-prompt-field is-expanded' : 'mp-negative-prompt-field'}>
         <div className="mp-negative-toggle">

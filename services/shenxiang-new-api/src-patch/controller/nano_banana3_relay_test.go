@@ -89,7 +89,22 @@ func TestNanoBanana3EightKAdmissionAndStatus(t *testing.T) {
 	require.True(t, statusFlag())
 	require.NoError(t, prepareNanoBanana3Relay(c, info))
 	info.RelayMode = relayconstant.RelayModeImagesEdits
-	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "文生图")
+	require.NoError(t, prepareNanoBanana3Relay(c, info))
+	info.UserId = 0
+	require.ErrorContains(t, prepareNanoBanana3Relay(c, info), "暂未开放")
+	info.UserId = 2
+	info.Request = &dto.GeminiChatRequest{
+		Contents:         []dto.GeminiChatContent{{Role: "user", Parts: []dto.GeminiPart{{Text: "Draw a blue circle."}}}},
+		GenerationConfig: dto.GeminiChatGenerationConfig{ImageConfig: []byte(`{"imageSize":"8K","aspectRatio":"16:9"}`)},
+	}
+	info.RelayMode = relayconstant.RelayModeGemini
+	c.Request = httptest.NewRequest("POST", "/v1beta/models/"+dto.NanoBanana3Model+":generateContent", nil)
+	require.NoError(t, prepareNanoBanana3Relay(c, info))
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	info.Request = &dto.GeneralOpenAIRequest{}
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(`{"image_size":"8K","aspect_ratio":"3:2"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	require.NoError(t, prepareNanoBanana3Relay(c, info))
 }
 
 func TestNanoBanana3MediaCacheKeepsJPEGExtension(t *testing.T) {

@@ -10,9 +10,16 @@ import (
 )
 
 func magi2TaskPrice(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
+	request, err := relaycommon.GetTaskRequest(c)
+	if err != nil {
+		return types.PriceData{}, err
+	}
+	price, err := dto.Magi2OutputCNY(request.Duration)
+	if err != nil {
+		return types.PriceData{}, err
+	}
 	HandleGroupRatio(c, info)
 	info.UserSetting.BillingPreference = "wallet_only"
-	price := dto.Magi2OutputCNY()
 	exchange := usdExchangeRateForBilling()
 	return types.PriceData{
 		UsePrice:       true,

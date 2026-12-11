@@ -88,7 +88,7 @@ def stage(key):
     return {"state": state, "channel_id": channel_id}
 
 
-def check_receipt(channel_id, receipt_id):
+def check_receipt(channel_id, receipt_id, *, edit=False):
     rows = permissions.mysql_raw(
         "SELECT l.quota,l.other FROM logs l JOIN channels c ON c.id=l.channel_id "
         "JOIN tokens t ON t.id=l.token_id "
@@ -104,12 +104,15 @@ def check_receipt(channel_id, receipt_id):
     expected = int((PRICE * quota_per_unit / permissions.usd_exchange_rate())
                    .quantize(Decimal("1"), ROUND_HALF_UP))
     checks = {
-        "request_path": PATH, "billing_source": "wallet", "group_ratio": 1,
+        "request_path": "/v1/images/edits" if edit else PATH, "billing_source": "wallet", "group_ratio": 1,
         "flux31_price_version": PRICE_VERSION, "image_output_count": 1,
-        "image_width": 1024, "image_height": 1024, "charged_quota": expected,
+        "charged_quota": expected,
     }
-    if int(quota) != expected or any(audit.get(key) != value for key, value in checks.items()):
-        raise ValueError("管理员验收流水与文生图规格或钱包扣费不符")
+    dimensions = (audit.get("image_width"), audit.get("image_height"))
+    if dimensions not in {(1024, 1024), (1536, 1024), (1024, 1536)} or int(quota) != expected or any(
+        audit.get(key) != value for key, value in checks.items()
+    ):
+        raise ValueError("管理员验收流水与图片规格或钱包扣费不符")
 
 
 def publish(receipt_id):
@@ -154,24 +157,44 @@ def publish(receipt_id):
     return {"state": "published", "token_caches_deleted": refreshed}
 
 
+def refresh_edit(receipt_id):
+    channel_id, state = permissions.flux31_channel_state()
+    if state != "published":
+        raise ValueError("需要已经上架的 FLUX 3.1 渠道")
+    ensure_isolated(channel_id, staged=False)
+    check_receipt(channel_id, receipt_id, edit=True)
+    description = "FLUX 3.1：文生图与单参考图编辑，可选 1024×1024、1536×1024 或 1024×1536 JPEG，¥0.165／张。"
+    endpoints = json.dumps({"image-generation": PATH, "image-edit": "/v1/images/edits"}, separators=(",", ":"))
+    route = permissions.flux31_public_route_conditions("c")
+    permissions.mysql_exec(
+        f"UPDATE models SET description={q(description)},endpoints={q(endpoints)},updated_time=UNIX_TIMESTAMP() "
+        f"WHERE model_name={q(MODEL)} AND deleted_at IS NULL AND status=1 "
+        f"AND EXISTS (SELECT 1 FROM channels c WHERE c.id={channel_id} AND {route});"
+    )
+    return {"state": state, "channel_id": channel_id, "verified_edit_receipt": receipt_id}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--stage", action="store_true", help="read the upstream credential on stdin")
     actions.add_argument("--publish", action="store_true")
+    actions.add_argument("--refresh-edit", action="store_true", help="update the published listing after a verified editing receipt")
     actions.add_argument("--status", action="store_true")
     parser.add_argument("--receipt", type=int, metavar="LOG_ID")
     args = parser.parse_args()
-    if args.publish and (args.receipt is None or args.receipt <= 0):
-        parser.error("--publish requires a positive --receipt")
-    if args.receipt is not None and not args.publish:
-        parser.error("--receipt requires --publish")
+    if (args.publish or args.refresh_edit) and (args.receipt is None or args.receipt <= 0):
+        parser.error("publishing or refreshing requires a positive --receipt")
+    if args.receipt is not None and not (args.publish or args.refresh_edit):
+        parser.error("--receipt requires --publish or --refresh-edit")
     try:
         with open("/tmp/shenxiang-new-api-model-sync.lock", "a", encoding="utf-8") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if args.stage:
                 credential = getpass.getpass("上游令牌：") if sys.stdin.isatty() else sys.stdin.readline(512).strip()
                 result = stage(credential)
+            elif args.refresh_edit:
+                result = refresh_edit(args.receipt)
             elif args.publish:
                 result = publish(args.receipt)
             else:

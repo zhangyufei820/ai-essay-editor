@@ -27,6 +27,10 @@ func TestPlaygroundMediaPolicyUsesProviderSpecificImageLimits(t *testing.T) {
 	require.Equal(t, int64(18*1024*1024), gemini.MaxImageBytes)
 	require.Equal(t, int64(18*1024*1024), gemini.MaxTotalBytes)
 
+	seedream := playgroundMediaPolicyFor("doubao-seedream-5-5-261028", "image_edit")
+	require.Equal(t, int64(30*1024*1024), seedream.MaxImageBytes)
+	require.Equal(t, playgroundMediaGlobalRequestBytes, seedream.MaxTotalBytes)
+
 	fallback := playgroundMediaPolicyFor("grok-imagine-image", "image_edit")
 	require.Equal(t, int64(20*1024*1024), fallback.MaxImageBytes)
 	require.Equal(t, playgroundMediaGlobalRequestBytes, fallback.MaxTotalBytes)

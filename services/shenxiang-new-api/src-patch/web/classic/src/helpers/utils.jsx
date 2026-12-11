@@ -35,8 +35,9 @@ import {
   FLUX_31_MODEL,
   FLUX_31_PRICE_CNY,
   HAPPYWAN_OUTPUT_CNY_PER_SECOND,
+  happyWanRate,
   MAGI_2_MODEL,
-  MAGI_2_PRICE_CNY,
+  MAGI_2_CNY_PER_SECOND,
 } from '../constants/tuziMediaPricing';
 
 const PRICING_DISPLAY_OVERRIDES = {
@@ -57,14 +58,14 @@ const PRICING_DISPLAY_OVERRIDES = {
     fixed_price_label: `¥${FLUX_31_PRICE_CNY}`,
     price_unit_label: '张',
     billing_label: '按张计费',
-    description: 'FLUX 3.1 Image 文生图，单次生成一张 1024×1024 JPEG，¥0.165/张。',
+    description: 'FLUX 3.1 Image 文生图与单图编辑，支持方形、横向与竖向 JPEG，¥0.165/张。',
   },
   [MAGI_2_MODEL]: {
     fixed_group_ratio: 1,
-    fixed_price_label: `¥${MAGI_2_PRICE_CNY}`,
-    price_unit_label: '次',
-    billing_label: '按次计费',
-    description: 'MAGI-2 单张参考图转视频，1080P、16:9、4 秒，¥2.464/次。',
+    fixed_price_label: `¥${MAGI_2_CNY_PER_SECOND}`,
+    price_unit_label: '秒',
+    billing_label: '按秒计费',
+    description: 'MAGI-2 单张参考图转视频，1080P 横屏或竖屏，4 或 6 秒，¥0.616/秒。',
   },
   ...Object.fromEntries(
     Object.entries(HAPPYWAN_OUTPUT_CNY_PER_SECOND).map(([model, price]) => [
@@ -74,18 +75,18 @@ const PRICING_DISPLAY_OVERRIDES = {
         fixed_price_label: `¥${price}`,
         price_unit_label: '秒',
         billing_label: '按秒计费',
-        description:
-          model === 'happywan'
-            ? 'HappyWan 480P、16:9 文生视频，按成功输出秒数计费，¥0.33/秒。'
-            : 'HappyWan Prime 480P、16:9 文生视频，按成功输出秒数计费，¥0.495/秒。',
+        price_components: ['480P', '720P', '1080P'].map((tier) => ({
+          key: tier, label: tier, value: `¥${happyWanRate(model, tier)}/秒`,
+        })),
+        description: '文生视频、图片参考和首尾帧。支持 6 种画幅和 2–45 秒，按所选分辨率及成功输出秒数计费。',
       },
     ]),
   ),
   'doubao-seedream-5-5-261028': {
     price_components: [
-      { key: 'reference', label: '参考图', value: '¥0.042' },
-      { key: 'low', label: '低档出图', value: '¥0.1092' },
-      { key: 'high', label: '高档出图', value: '¥0.1932' },
+      { key: 'reference', label: '参考图', value: '¥0.0385' },
+      { key: 'low', label: '低档出图', value: '¥0.1001' },
+      { key: 'high', label: '高档出图', value: '¥0.1771' },
     ],
     price_unit_label: '',
     billing_label: '按图片张数与尺寸计费',

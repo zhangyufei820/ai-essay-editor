@@ -1,19 +1,24 @@
 package relay
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -21,7 +26,7 @@ import (
 
 const flux31MaxResponseBytes = 16 << 20
 
-func flux31ImageResult(body []byte) (*dto.ImageResponse, error) {
+func flux31ImageResult(body []byte, expected image.Point) (*dto.ImageResponse, error) {
 	var response struct {
 		dto.ImageResponse
 		Error *types.OpenAIError `json:"error"`
@@ -36,7 +41,7 @@ func flux31ImageResult(body []byte) (*dto.ImageResponse, error) {
 	}
 	reader := bytes.NewReader(imageData)
 	cfg, _, err := image.DecodeConfig(reader)
-	if err != nil || cfg.Width != 1024 || cfg.Height != 1024 {
+	if err != nil || cfg.Width != expected.X || cfg.Height != expected.Y {
 		return nil, errors.New("FLUX 3.1 返回了无效图片或尺寸不符")
 	}
 	if _, format, err := image.Decode(bytes.NewReader(imageData)); err != nil || format != "jpeg" {
@@ -48,6 +53,65 @@ func flux31ImageResult(body []byte) (*dto.ImageResponse, error) {
 	}, nil
 }
 
+// Rebuild the request with only fixed-price fields. In particular, never forward the
+// local routing group, uploaded filename, client-provided MIME type or a mask.
+func flux31UpstreamBody(c *gin.Context, request *dto.ImageRequest, edit bool) ([]byte, error) {
+	if !edit {
+		return common.Marshal(gin.H{
+			"model": dto.Flux31Model, "prompt": strings.TrimSpace(request.Prompt),
+			"size": request.Size, "response_format": "b64_json", "n": 1,
+		})
+	}
+	form := c.Request.MultipartForm
+	if form == nil {
+		return nil, errors.New("missing edit form")
+	}
+	files := form.File["image"]
+	if len(files) == 0 {
+		files = form.File["image[]"]
+	}
+	if len(files) != 1 {
+		return nil, errors.New("missing reference image")
+	}
+	file, err := files[0].Open()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	reader := bufio.NewReader(file)
+	head, err := reader.Peek(512)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	mimeType := http.DetectContentType(head)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	fields := map[string]string{
+		"model": dto.Flux31Model, "prompt": strings.TrimSpace(request.Prompt),
+		"size": request.Size, "response_format": "b64_json", "n": "1",
+	}
+	for key, value := range fields {
+		if err := writer.WriteField(key, value); err != nil {
+			return nil, err
+		}
+	}
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Type", mimeType)
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="image"; filename="reference.%s"`, strings.TrimPrefix(mimeType, "image/")))
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = io.Copy(part, reader); err != nil {
+		return nil, err
+	}
+	if err = writer.Close(); err != nil {
+		return nil, err
+	}
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	return body.Bytes(), nil
+}
+
 func relayFlux31Image(c *gin.Context, info *relaycommon.RelayInfo, request *dto.ImageRequest) *types.NewAPIError {
 	c.Header("X-AIPHUI-Retryable", "false")
 	fail := func(message string, status int) *types.NewAPIError {
@@ -56,11 +120,7 @@ func relayFlux31Image(c *gin.Context, info *relaycommon.RelayInfo, request *dto.
 	if info.ApiType != constant.APITypeOpenAI || info.UpstreamModelName != dto.Flux31Model {
 		return fail("FLUX 3.1 渠道暂不可用", http.StatusServiceUnavailable)
 	}
-	// Only forward fields with verified generation and pricing semantics.
-	body, err := common.Marshal(gin.H{
-		"model": dto.Flux31Model, "prompt": strings.TrimSpace(request.Prompt),
-		"n": 1, "size": "1024x1024", "response_format": "b64_json",
-	})
+	body, err := flux31UpstreamBody(c, request, info.RelayMode == relayconstant.RelayModeImagesEdits)
 	if err != nil {
 		return fail("FLUX 3.1 图片请求格式无效", http.StatusBadRequest)
 	}
@@ -81,13 +141,14 @@ func relayFlux31Image(c *gin.Context, info *relaycommon.RelayInfo, request *dto.
 	if err != nil || len(data) > flux31MaxResponseBytes {
 		return fail("FLUX 3.1 图片响应读取失败或超出限制", http.StatusBadGateway)
 	}
-	result, err := flux31ImageResult(data)
+	size := dto.Flux31Size(request.Size)
+	result, err := flux31ImageResult(data, size)
 	if err != nil {
 		return fail(err.Error(), http.StatusBadGateway)
 	}
 	usage := &dto.Usage{}
-	service.RecordFlux31ImageOutput(c)
-	if err := service.PostTextConsumeQuota(c, info, usage, []string{"生成一张 1024×1024 图片"}); err != nil {
+	service.RecordFlux31ImageOutput(c, size)
+	if err := service.PostTextConsumeQuota(c, info, usage, []string{fmt.Sprintf("交付一张 %d×%d 图片", size.X, size.Y)}); err != nil {
 		return fail("FLUX 3.1 图片结算暂时失败", http.StatusServiceUnavailable)
 	}
 	if callback, ok := c.Get(PlaygroundImageResponseCaptureKey); ok {

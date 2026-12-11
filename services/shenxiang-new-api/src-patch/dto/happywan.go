@@ -16,11 +16,16 @@ const HappyWanBillingSeconds = "happywan_seconds"
 const HappyWanBillingHeight = "happywan_height"
 
 type HappyWanRequest struct {
-	Model      string `json:"model"`
-	Prompt     string `json:"prompt"`
-	Duration   int    `json:"duration"`
-	Resolution string `json:"resolution"`
-	Ratio      string `json:"ratio"`
+	Model           string   `json:"model"`
+	Prompt          string   `json:"prompt"`
+	Duration        int      `json:"duration"`
+	Resolution      string   `json:"resolution"`
+	Ratio           string   `json:"ratio"`
+	FirstFrame      string   `json:"first_frame,omitempty"`
+	LastFrame       string   `json:"last_frame,omitempty"`
+	ReferenceImages []string `json:"reference_images,omitempty"`
+	Audio           *bool    `json:"audio,omitempty"`
+	Watermark       *bool    `json:"watermark,omitempty"`
 }
 
 func IsHappyWanModel(name string) bool {
@@ -59,10 +64,28 @@ func (request *HappyWanRequest) Normalize() error {
 	request.Ratio = strings.TrimSpace(request.Ratio)
 	switch request.Ratio {
 	case "21:9", "16:9", "4:3", "1:1", "3:4", "9:16":
-		return nil
 	default:
 		return errors.New("HappyWan 需要指定支持的画面比例")
 	}
+	if len(request.ReferenceImages) > 50 {
+		return errors.New("HappyWan 最多可使用 50 张参考图片")
+	}
+	if (request.FirstFrame != "" || request.LastFrame != "") && len(request.ReferenceImages) > 0 {
+		return errors.New("HappyWan 首尾帧和参考图不能混用")
+	}
+	for _, frame := range []string{request.FirstFrame, request.LastFrame} {
+		if frame != "" {
+			if _, err := Magi2ReferenceURL(frame); err != nil {
+				return errors.New("HappyWan 帧图片需要公开的 HTTPS 地址")
+			}
+		}
+	}
+	for _, ref := range request.ReferenceImages {
+		if _, err := Magi2ReferenceURL(ref); err != nil {
+			return errors.New("HappyWan 参考图片需要公开的 HTTPS 地址")
+		}
+	}
+	return nil
 }
 
 func HappyWanOutputCNYPerSecond(model, resolution string) (decimal.Decimal, bool) {

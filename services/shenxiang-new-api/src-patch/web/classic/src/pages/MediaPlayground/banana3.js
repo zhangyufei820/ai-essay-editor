@@ -5,7 +5,6 @@ import {
 
 export const BANANA_3_MODEL = NANO_BANANA_3_MODEL;
 export const BANANA_3_REFERENCE_LIMIT = 14;
-export const BANANA_3_8K_REQUIREMENTS = '8K 仅支持 1:1、非透明 JPEG 文生图。';
 
 export function banana3ModelCardDetails(eightKEnabled) {
   const prices = Object.entries(NANO_BANANA_3_OUTPUT_CNY)
@@ -18,19 +17,10 @@ export function banana3ModelCardDetails(eightKEnabled) {
     hint: [
       '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图',
       eightKEnabled
-        ? '8K 支持 8192×8192、1:1 非透明 JPEG 文生图'
+        ? '8K 支持多画幅、参考图编辑和透明 PNG'
         : '8K 暂未开放',
     ].join('。') + '。',
   };
-}
-
-export function banana3EightKError({ enabled, workflow, aspectRatio, format, background }) {
-  if (!enabled) return '8K 尚未开放。';
-  if (workflow !== 'generate' || aspectRatio !== '1:1' ||
-      format !== 'jpeg' || background === 'transparent') {
-    return BANANA_3_8K_REQUIREMENTS;
-  }
-  return '';
 }
 
 export function banana3CustomSize(value) {
@@ -51,7 +41,7 @@ export function banana3TierPrice(resolution, customSize) {
     : '';
 }
 
-export function banana3ImageConfig({ aspectRatio, resolution, customSize, background, format, quality }) {
+export function banana3ImageConfig({ aspectRatio, resolution, customSize, background, format, quality, compression }) {
   const custom = resolution === 'custom';
   const imageSize = custom ? banana3CustomSize(customSize) : resolution;
   const transparent = background === 'transparent';
@@ -65,6 +55,8 @@ export function banana3ImageConfig({ aspectRatio, resolution, customSize, backgr
         ...(transparent ? { background: 'TRANSPARENT' } : {}),
         imageOutputOptions: {
           mimeType: transparent || format !== 'jpeg' ? 'image/png' : 'image/jpeg',
+          ...(!transparent && format === 'jpeg' && Number.isInteger(compression)
+            ? { compressionQuality: compression } : {}),
         },
       },
       thinkingConfig: { thinkingLevel: quality },

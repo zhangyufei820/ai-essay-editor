@@ -123,7 +123,7 @@ SEEDREAM55_MODEL = "doubao-seedream-5-5-261028"
 SEEDREAM55_CHANNEL_TAG = "xingren-seedream55"
 SEEDREAM55_BASE_URL = "https://api.tu-zi.com"
 SEEDREAM55_PUBLIC_GROUPS = ("default", "standard", "pro", "code", "internal")
-SEEDREAM55_MINIMUM_CNY = Decimal("0.1092")
+SEEDREAM55_MINIMUM_CNY = Decimal("0.1001")
 BANANA3_MODEL = "gemini-nano-banana-3"
 BANANA3_CHANNEL_TAG = "xingren-banana3-image"
 BANANA3_CHANNEL_TYPE = 24
@@ -637,7 +637,7 @@ PUBLIC_VIDEO_MODEL_CONFIGS = {
         "vendor_id": 3,
     },
     MAGI2_VIDEO_MODEL: {
-        "description": "Magi-2 1080P 参考生视频｜人民币 ¥2.464/次｜必须上传 1 张参考图片；固定 4 秒、16:9、1080P H.264 MP4",
+        "description": "Magi-2 单图生视频｜人民币 ¥0.616/秒｜4 或 6 秒、横屏或竖屏、1080P H.264 MP4",
         "icon": "",
         "tags": "video,magi",
         "vendor_id": 13,
@@ -1068,15 +1068,21 @@ def sql_quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
-def canonical_image_token_join() -> str:
+def canonical_media_token_join(profile: str) -> str:
+    if profile not in ("image", "video"):
+        raise ValueError("expected a managed media profile")
     # Match Go's First lookup by owner and name. A disabled token still owns
     # the managed slot, and a newer token with the same name is left alone.
-    name = sql_quote(TOKEN_PROFILES["image"][0])
+    name = sql_quote(TOKEN_PROFILES[profile][0])
     return (
         "JOIN (SELECT MIN(id) AS id FROM tokens "
-        f"WHERE deleted_at IS NULL AND name = {name} GROUP BY user_id) AS canonical_image_tokens "
-        "ON canonical_image_tokens.id = tokens.id"
+        f"WHERE deleted_at IS NULL AND name = {name} GROUP BY user_id) AS canonical_{profile}_tokens "
+        f"ON canonical_{profile}_tokens.id = tokens.id"
     )
+
+
+def canonical_image_token_join() -> str:
+    return canonical_media_token_join("image")
 
 
 def ensure_admin_staged_token_models(profile: str, models: list[str]) -> int:
@@ -3189,12 +3195,15 @@ def sync_tokens(
     managed_names = tuple(expected_models_by_name)
     image_name = TOKEN_PROFILES["image"][0]
     image_join = canonical_image_token_join()
+    video_name = TOKEN_PROFILES["video"][0]
+    video_join = canonical_media_token_join("video")
     token_rows = mysql(
         "SELECT tokens.id, COALESCE(`key`, ''), name, COALESCE(model_limits, ''), "
-        f"COALESCE(model_limits_enabled, 0), COALESCE(`group`, '') FROM tokens LEFT {image_join} "
+        f"COALESCE(model_limits_enabled, 0), COALESCE(`group`, '') FROM tokens LEFT {image_join} LEFT {video_join} "
         "WHERE deleted_at IS NULL AND name IN ("
         + ", ".join(sql_quote(name) for name in managed_names)
-        + f") AND (name <> {sql_quote(image_name)} OR canonical_image_tokens.id IS NOT NULL);"
+        + f") AND (name <> {sql_quote(image_name)} OR canonical_image_tokens.id IS NOT NULL) "
+        + f"AND (name <> {sql_quote(video_name)} OR canonical_video_tokens.id IS NOT NULL);"
     )
     codex_claude_models = [
         model for model in active_codex_claude_models(routable_by_group or {})
@@ -3230,8 +3239,9 @@ def sync_tokens(
         group_sql = ""
         if expected_group is not None:
             group_sql = ", `group` = " + sql_quote(expected_group) + ", cross_group_retry = 0"
-        update_target = f"tokens {image_join}" if name == image_name else "tokens"
-        id_column = "tokens.id" if name == image_name else "id"
+        media_join = {image_name: image_join, video_name: video_join}.get(name)
+        update_target = f"tokens {media_join}" if media_join else "tokens"
+        id_column = "tokens.id" if media_join else "id"
         statements.append(
             f"UPDATE {update_target} SET model_limits_enabled = 1, model_limits = "
             + sql_quote(expected_models)
@@ -3477,51 +3487,31 @@ def sync_user_claude_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
 
 
 def sync_user_video_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
-    video_models = ",".join(sanitize_token_models(profiles["video"]))
-    token_names = TOKEN_PROFILES["video"]
-    token_rows = mysql(
-        "SELECT id, COALESCE(`key`, ''), COALESCE(model_limits, ''), COALESCE(model_limits_enabled, 0) FROM tokens "
-        "WHERE deleted_at IS NULL AND name IN ("
-        + ", ".join(sql_quote(name) for name in token_names)
-        + ") AND user_id <> 1;"
-    )
-    token_updates: list[tuple[str, str]] = []
-    for token_id, token_key, raw_limits, raw_enabled in token_rows:
-        if raw_limits != video_models or raw_enabled != "1":
-            token_updates.append((token_id, token_key))
-
-    statements = ["START TRANSACTION;"]
-    for token_id, _token_key in token_updates:
-        statements.append(
-            "UPDATE tokens SET model_limits_enabled = 1, model_limits = "
-            + sql_quote(video_models)
-            + " WHERE id = "
-            + sql_quote(token_id)
-            + ";"
-        )
-    statements.append("COMMIT;")
-    caches_deleted = commit_token_updates(statements, [token_key for _token_id, token_key in token_updates])
-    return {"tokens_rewritten": len(token_updates), "token_caches_deleted": caches_deleted}
+    return sync_user_media_tokens(profiles, "video")
 
 
 def sync_user_image_tokens(profiles: dict[str, list[str]]) -> dict[str, int]:
-    image_models = ",".join(sanitize_token_models(profiles["image"]))
-    image_join = canonical_image_token_join()
+    return sync_user_media_tokens(profiles, "image")
+
+
+def sync_user_media_tokens(profiles: dict[str, list[str]], profile: str) -> dict[str, int]:
+    models = ",".join(sanitize_token_models(profiles[profile]))
+    media_join = canonical_media_token_join(profile)
     token_rows = mysql(
         "SELECT tokens.id, COALESCE(`key`, ''), COALESCE(model_limits, ''), "
-        f"COALESCE(model_limits_enabled, 0) FROM tokens {image_join} "
+        f"COALESCE(model_limits_enabled, 0) FROM tokens {media_join} "
         f"WHERE user_id <> {ADMIN_SYSTEM_TOKEN_USER_ID};"
     )
     token_updates: list[tuple[str, str]] = []
     for token_id, token_key, raw_limits, raw_enabled in token_rows:
-        if raw_limits != image_models or raw_enabled != "1":
+        if raw_limits != models or raw_enabled != "1":
             token_updates.append((token_id, token_key))
 
     statements = ["START TRANSACTION;"]
     for token_id, _token_key in token_updates:
         statements.append(
-            f"UPDATE tokens {image_join} SET model_limits_enabled = 1, model_limits = "
-            + sql_quote(image_models)
+            f"UPDATE tokens {media_join} SET model_limits_enabled = 1, model_limits = "
+            + sql_quote(models)
             + " WHERE tokens.id = "
             + sql_quote(token_id)
             + f" AND user_id <> {ADMIN_SYSTEM_TOKEN_USER_ID};"

@@ -24,7 +24,7 @@ func TestSeedream55WalletSettlementAndRefund(t *testing.T) {
 	defer func() { common.QuotaPerUnit = oldQuota }()
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/pg/images/generations", nil)
-	bill := StartSeedream55Billing(ctx, dto.Seedream55Quote{InputCount: 1, OutputCap: 5, OutputRate: 1092, Tier: "low"}, 7.3)
+	bill := StartSeedream55Billing(ctx, dto.Seedream55Quote{InputCount: 1, OutputCap: 5, OutputRate: 1001, Tier: "low"}, 7.3)
 	info := &relaycommon.RelayInfo{
 		UserId: userID, OriginModelName: dto.Seedream55Model, IsPlayground: true, StartTime: time.Now(),
 		UsingGroup: "default", ForcePreConsume: true, ChannelMeta: &relaycommon.ChannelMeta{},
@@ -37,21 +37,21 @@ func TestSeedream55WalletSettlementAndRefund(t *testing.T) {
 		require.NoError(t, model.DB.First(&user, userID).Error)
 		return user.Quota
 	}
-	require.Equal(t, startingBalance-40274, balance())
+	require.Equal(t, startingBalance-36918, balance())
 	bill.ActualOutputs = 3
 	PostTextConsumeQuota(ctx, info, &dto.Usage{CostCNY: 100}, nil)
-	require.Equal(t, startingBalance-25315, balance())
-	require.Equal(t, 25315, getLastLog(t).Quota)
-	require.Equal(t, "0.3696", getLastLogOther(t)["image_total_cny"])
+	require.Equal(t, startingBalance-23205, balance())
+	require.Equal(t, 23205, getLastLog(t).Quota)
+	require.Equal(t, "0.3388", getLastLogOther(t)["image_total_cny"])
 	// A late refund for an already settled request is a no-op.
 	info.Billing.Refund(ctx)
-	require.Equal(t, startingBalance-25315, balance())
+	require.Equal(t, startingBalance-23205, balance())
 
 	require.Nil(t, PreConsumeBilling(ctx, reserve, info))
-	require.Equal(t, startingBalance-25315-40274, balance())
+	require.Equal(t, startingBalance-23205-36918, balance())
 	info.Billing.Refund(ctx)
 	info.Billing.Refund(ctx)
-	require.Eventually(t, func() bool { return balance() == startingBalance-25315 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return balance() == startingBalance-23205 }, time.Second, 10*time.Millisecond)
 }
 
 func TestSeedream55TaskReservationCommitsWalletAndTokenWithReceipt(t *testing.T) {

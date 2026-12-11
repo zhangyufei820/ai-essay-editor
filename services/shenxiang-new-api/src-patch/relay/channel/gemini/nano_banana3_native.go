@@ -23,8 +23,9 @@ func nanoBanana3NativeHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 	if !ok {
 		return reject(errors.New("缺少 Nano Banana 3 计费参数"))
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, nanoBanana3ResponseBytes+1))
-	if err != nil || len(body) > nanoBanana3ResponseBytes {
+	limit := nanoBanana3ResponseLimit(c, request)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(body)) > limit {
 		return reject(errors.New("Nano Banana 3 图片响应读取失败或超出限制"))
 	}
 	var response dto.GeminiChatResponse

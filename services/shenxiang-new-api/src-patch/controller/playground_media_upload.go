@@ -84,6 +84,13 @@ func playgroundMediaPolicyFor(modelName string, workflow string) playgroundMedia
 		policy.MaxImageBytes = dto.NanoBanana3ReferenceBytes
 		policy.MaxTotalBytes = dto.NanoBanana3ReferenceBytes
 		policy.ProviderLimitNote = "支持最多 14 张参考图，当前渠道按 14 MiB 总量预留编码空间。"
+	case normalized == dto.Flux31Model:
+		policy.MaxImages = 1
+		policy.MaxTotalBytes = policy.MaxImageBytes
+		policy.ProviderLimitNote = "FLUX 3.1 编辑可使用一张 PNG、JPEG 或 WebP 参考图。"
+	case normalized == dto.Seedream55Model:
+		policy.MaxImageBytes = 30 * 1024 * 1024
+		policy.ProviderLimitNote = "豆包绘图 5.5 单张输入图片最多 30 MB。"
 	case isPlaygroundGeminiImageUploadModel(normalized):
 		// The current Gemini image adapter still turns stored inputs into inlineData.
 		// Keep the complete image input below the provider's 20MB inline request cap.

@@ -6,5 +6,11 @@ export const HAPPYWAN_OUTPUT_CNY_PER_SECOND = {
   'happywan-prime': '0.495',
 };
 
+export function happyWanRate(model, resolution) {
+  const multiplier = { '480P': 1, '720P': 2, '1080P': 4 }[resolution];
+  const base = HAPPYWAN_OUTPUT_CNY_PER_SECOND[model];
+  return base && multiplier ? Number((Number(base) * multiplier).toFixed(3)) : undefined;
+}
+
 export const MAGI_2_MODEL = 'magi-2';
-export const MAGI_2_PRICE_CNY = '2.464';
+export const MAGI_2_CNY_PER_SECOND = '0.616';

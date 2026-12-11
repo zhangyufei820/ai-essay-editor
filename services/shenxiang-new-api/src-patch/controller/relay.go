@@ -395,7 +395,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	if relayInfo.OriginModelName == dto.Flux31Model {
 		request, _ := relayInfo.Request.(*dto.ImageRequest)
-		if err := validateFlux31Generation(c, request, relayInfo.RelayMode == relayconstant.RelayModeImagesGenerations); err != nil {
+		if err := validateFlux31Request(c, request, relayInfo.RelayMode); err != nil {
 			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			return
 		}
@@ -1884,10 +1884,13 @@ func RelayTask(c *gin.Context) {
 			}
 		}
 		if dto.IsMagi2Model(relayInfo.OriginModelName) {
+			request, _ := relaycommon.GetTaskRequest(c)
+			ratio, _ := request.Metadata["ratio"].(string)
+			width, height := dto.Magi2Dimensions(ratio)
 			task.PrivateData.BillingContext.OtherRatios = map[string]float64{
-				dto.Magi2BillingSeconds: float64(4),
-				dto.Magi2BillingWidth:   float64(1920),
-				dto.Magi2BillingHeight:  float64(1080),
+				dto.Magi2BillingSeconds: float64(request.Duration),
+				dto.Magi2BillingWidth:   float64(width),
+				dto.Magi2BillingHeight:  float64(height),
 			}
 		}
 		task.Quota = result.Quota

@@ -22,6 +22,15 @@ test('normal image generates one output, zero to ten references depending on mod
   assert.ok(validateSeedream({ ...text, prompt: '  ' }, 0));
 });
 
+test('watermark defaults on and sends an explicit opt-out in every mode', () => {
+  for (const [form, references] of [[text, []], [edit, ['ref']], [split, ['poster']]]) {
+    assert.equal(buildSeedreamRequest(form, references).watermark, true);
+    assert.equal(buildSeedreamRequest({ ...form, watermark: false }, references).watermark, false);
+    assert.equal(Object.hasOwn(buildSeedreamRequest({ ...form, watermark: undefined }, references), 'watermark'), false);
+    assert.throws(() => buildSeedreamRequest({ ...form, watermark: 'false' }, references));
+  }
+});
+
 test('split allows a blank prompt, excludes ordinary fields and includes the base in the cap', () => {
   const request = buildSeedreamRequest({ ...split, background: 'transparent', ocr: true }, ['A']);
   assert.equal(request.image, 'A');
@@ -45,16 +54,19 @@ test('transparent PNG, mode-specific auto and custom resolution', () => {
   assert.ok(validateSeedream({ ...split, size: 'custom', width: 1024, height: 1024 }, 1));
   const custom = { ...text, size: 'custom', width: '1280', height: '720' };
   assert.equal(buildSeedreamRequest(custom).size, '1280x720');
-  for (const [width, height] of [[512, 512], [5000, 1000], [8000, 120], ['123.3', 8000], ['', '']]) {
+  for (const [width, height] of [[3840, 2160], [2880, 2880]]) {
+    assert.equal(buildSeedreamRequest({ ...custom, width, height }).size, width + 'x' + height);
+  }
+  for (const [width, height] of [[512, 512], [3841, 2160], [8000, 120], ['123.3', 8000], ['', '']]) {
     assert.ok(validateSeedream({ ...custom, width, height }, 0));
   }
 });
 
 test('price in integer ten-thousandths: retail rates, cutoff inclusive', () => {
-  assert.equal(seedreamQuote(defaultSeedreamForm(), 0).totalUnits, 1092);
-  assert.equal(seedreamQuote(edit, 2).totalUnits, 1932);
-  assert.equal(seedreamQuote({ ...edit, size: '2K' }, 2).totalUnits, 2772);
-  for (const [width, height, total] of [[1800, 1450, 1092], [1800, 1451, 1932]]) {
+  assert.equal(seedreamQuote(defaultSeedreamForm(), 0).totalUnits, 1001);
+  assert.equal(seedreamQuote(edit, 2).totalUnits, 1771);
+  assert.equal(seedreamQuote({ ...edit, size: '2K' }, 2).totalUnits, 2541);
+  for (const [width, height, total] of [[1800, 1450, 1001], [1800, 1451, 1771]]) {
     assert.equal(seedreamQuote({ ...text, size: 'custom', width, height }, 0).totalUnits, total);
   }
 });
@@ -74,7 +86,7 @@ test('preset ratios submit the displayed dimensions and preserve the selected bi
         assert.equal(request.size, width + 'x' + height);
         assert.equal(request.aspect_ratio, undefined);
         assert.equal(pixels > 2610000, size === '2K');
-        assert.equal(seedreamQuote(form, urls.length).unitOutputUnits, pixels > 2610000 ? 1932 : 1092);
+        assert.equal(seedreamQuote(form, urls.length).unitOutputUnits, pixels > 2610000 ? 1771 : 1001);
       }
     }
   }
@@ -101,8 +113,8 @@ test('automatic sizing, manual dimensions and original split geometry take prece
 
 test('split reserves the cap, settles actual outputs at the request tier and refunds all on failure', () => {
   const form = { ...split, size: 'auto', maxImages: 5 };
-  assert.equal(seedreamQuote(form, 1).totalUnits, 10080);
-  assert.equal(seedreamQuote(form, 1, 2).totalUnits, 4284);
+  assert.equal(seedreamQuote(form, 1).totalUnits, 9240);
+  assert.equal(seedreamQuote(form, 1, 2).totalUnits, 3927);
   const failed = seedreamQuote(form, 1, 0);
   assert.deepEqual([failed.inputUnits, failed.outputUnits, failed.totalUnits], [0, 0, 0]);
   assert.equal(seedreamQuote(form, 1, 6), null);
@@ -119,7 +131,11 @@ test('validates decoded reference metadata, distinct pixel minimums and file cei
   assert.ok(!validateSeedreamImage('edit', { ...image, width: 12000, height: 3000 }));
   assert.ok(validateSeedreamImage('edit', { ...image, width: 12000, height: 3001 }));
   assert.ok(validateSeedreamImage('edit', { ...image, width: 512, height: 8400 }));
-  assert.ok(validateSeedreamImage('edit', { ...image, type: 'image/webp' }));
+  for (const type of ['image/webp', 'image/gif']) {
+    assert.equal(validateSeedreamImage('edit', { ...image, type }), '');
+    assert.ok(validateSeedreamImage('split', { ...image, type }));
+  }
+  assert.ok(validateSeedreamImage('edit', { ...image, type: 'image/svg+xml' }));
   assert.ok(validateSeedreamImage('split', { ...image, size: 30 * 1024 * 1024 + 1 }));
   assert.ok(!validateSeedreamImage('split', { ...image, size: 30 * 1024 * 1024 }));
 });

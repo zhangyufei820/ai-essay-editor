@@ -17,8 +17,19 @@
 
 2026-12-10 上游 8K 实测返回一张 8192×8192 JPEG，完整解码通过。首发开放 1:1 非透明 JPEG 文生图。New API 在结算前验证精确尺寸并完整解码，文件按实际 JPEG 格式缓存和下载。
 
+2026-12-11 从兔子官方 `generateContent` 接口补测 8K，三种组合都返回一张可完整解码的图片。
+
+| 请求 | 实际产物 | 核验 |
+| --- | --- | --- |
+| 16:9 参考图编辑，蓝圆改红 | 10880×6120 JPEG | 圆心处采样为 RGB (254, 1, 0)，左侧仍是米色背景 |
+| 3:2 文生图，透明背景 | 9984×6656 PNG | RGBA，Alpha 范围 0–255，图片 81,981,547 字节 |
+| 8:1 文生图，JPEG 压缩质量 78 | 22528×2816 JPEG | 比例为 8:1，图片 25,879,299 字节 |
+
+兔子的通用 Gemini 接口列出内联参考图、`aspectRatio` 和 `imageSize`。已测的 8K 方图、横幅和超宽幅均约 6300 万至 6700 万像素，长边随画幅变化。工坊提交保留模型的 14 档画幅、参考图、透明背景和 PNG/JPEG 选择。JPEG 可设置压缩质量。尚未逐一测试所有画幅和参数组合。结算先核验 8K 像素档、指定画幅、完整图片数据和透明需求，账单记录实际宽高和交付格式。透明样本的上游 JSON 为 125,250,416 字节，8K 专用响应上限调整为 160 MiB。
+
 同一渠道的 SVG 请求返回不支持。精确遮罩没有保留 512×512 源图尺寸。原生放大失败。搜索样本没有返回 grounding metadata。该渠道的官方接入说明未开放 Interactions。视频、PDF、精确多轮、透明拆层和组合条件仍需验收。
 
+- [兔子 Gemini 图像生成接口](https://wiki.tu-zi.com/s/8c61a536-7a59-4410-a5e2-8dab3d041958/zh-cn/api-reference/tuziapi/model/images/nanobanana/gemini-compatible/sheng-cheng-nei-rong--op_cf4e6b20c8.md)
 - [Google 模型规格](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3)
 - [Google 集成开发指南](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-nano-banana-3)
 

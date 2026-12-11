@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -991,19 +992,18 @@ func taskVideoMediaMarker(task *model.Task) *playgroundVideoMediaMarker {
 			"media_kind": "video",
 		},
 	}
-	if dto.IsMagi2Model(modelName) {
-		marker.Size = "1920x1080"
-		marker.Duration = 4
-		marker.Seconds = "4"
-		marker.Metadata["resolution"] = "1080p"
-		marker.Metadata["width"] = 1920
-		marker.Metadata["height"] = 1080
-		marker.Metadata["duration"] = 4.0
-	}
 	if task.Action != "" {
 		marker.Metadata["action"] = task.Action
 	}
 	return marker
+}
+
+func magi2TaskSpec(task *model.Task) (seconds, width, height int) {
+	if ctx := task.PrivateData.BillingContext; ctx != nil && len(ctx.OtherRatios) > 0 {
+		return int(ctx.OtherRatios[dto.Magi2BillingSeconds]), int(ctx.OtherRatios[dto.Magi2BillingWidth]), int(ctx.OtherRatios[dto.Magi2BillingHeight])
+	}
+	// Historical tasks without a stored specification used the original four-second landscape preset.
+	return 4, 1920, 1080
 }
 
 func firstNonEmptyVideoString(values ...string) string {
@@ -1183,19 +1183,20 @@ func writePlaygroundVideoMedia(task *model.Task, marker *playgroundVideoMediaMar
 		_ = os.Remove(cleanPath)
 		return nil, errors.New("generated video exceeds cache size limit")
 	}
-	if dto.IsMagi2Model(marker.Model) && !validateMagi2VideoFile(cleanPath) {
-		_ = os.Remove(cleanPath)
-		return nil, errors.New("Magi-2 output did not match its verified MP4 dimensions and duration")
-	}
 	metadata := normalizePlaygroundVideoMetadata(marker.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
-	if dto.IsMagi2Model(marker.Model) {
-		metadata["width"] = 1920
-		metadata["height"] = 1080
+	if dto.IsMagi2Model(task.Properties.OriginModelName) || dto.IsMagi2Model(marker.Model) {
+		seconds, width, height := magi2TaskSpec(task)
+		if !validateMagi2VideoFile(cleanPath, seconds, width, height) {
+			_ = os.Remove(cleanPath)
+			return nil, errors.New("Magi-2 output did not match its verified MP4 dimensions and duration")
+		}
+		marker.Duration, marker.Seconds = seconds, strconv.Itoa(seconds)
+		marker.Size = fmt.Sprintf("%dx%d", width, height)
+		metadata["width"], metadata["height"] = width, height
 		metadata["resolution"] = "1080p"
-		metadata["duration"] = 4.0
 		metadata["output_verified"] = true
 	}
 	metadata["actual_bytes"] = written

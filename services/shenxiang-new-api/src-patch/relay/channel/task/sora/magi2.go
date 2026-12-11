@@ -1,6 +1,8 @@
 package sora
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,16 +24,17 @@ func validateMagi2VideoRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		switch key {
 		case "model", "prompt", "duration", "resolution", "aspect_ratio", "ref":
 		default:
-			return localVideoValidationError("Magi-2 首发仅支持 4 秒、1080p 和 1 张参考图片。")
+			return localVideoValidationError("Magi-2 请求包含不支持的参数。")
 		}
 	}
 	if !dto.Magi2PromptValid(trimmedString(body["prompt"])) {
 		return localVideoValidationError("Magi-2 提示词必须为 1–25000 字。")
 	}
 	duration, ok := integerFromAny(body["duration"])
-	if !ok || duration != 4 || !strings.EqualFold(trimmedString(body["resolution"]), "1080p") ||
-		trimmedString(body["aspect_ratio"]) != "16:9" {
-		return localVideoValidationError("Magi-2 首发仅支持 4 秒、16:9、1080p。")
+	ratio := trimmedString(body["aspect_ratio"])
+	width, height := dto.Magi2Dimensions(ratio)
+	if !ok || !dto.Magi2DurationValid(duration) || width == 0 || !strings.EqualFold(trimmedString(body["resolution"]), "1080p") {
+		return localVideoValidationError("Magi-2 支持 4 或 6 秒、16:9 或 9:16、1080p。")
 	}
 	rawRefs, ok := body["ref"].([]interface{})
 	if !ok || len(rawRefs) != 1 {
@@ -49,15 +52,15 @@ func validateMagi2VideoRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	request := map[string]interface{}{
 		"model":        dto.Magi2Model,
 		"prompt":       strings.TrimSpace(trimmedString(body["prompt"])),
-		"duration":     4,
+		"duration":     duration,
 		"resolution":   "1080p",
-		"aspect_ratio": "16:9",
+		"aspect_ratio": ratio,
 		"ref":          []map[string]string{{"type": "image", "url": imageURL}},
 	}
 	c.Set("magi2_request", request)
 	c.Set("task_request", relaycommon.TaskSubmitReq{
-		Model: dto.Magi2Model, Prompt: request["prompt"].(string), Duration: 4, Seconds: "4",
-		Size: "1920x1080", Metadata: map[string]interface{}{"resolution": "1080p", "ratio": "16:9"},
+		Model: dto.Magi2Model, Prompt: request["prompt"].(string), Duration: duration, Seconds: strconv.Itoa(duration),
+		Size: fmt.Sprintf("%dx%d", width, height), Metadata: map[string]interface{}{"resolution": "1080p", "ratio": ratio},
 	})
 	return nil
 }
@@ -66,9 +69,9 @@ func normalizeMagi2VideoRequestBody(body map[string]interface{}) map[string]inte
 	return map[string]interface{}{
 		"model":        dto.Magi2Model,
 		"prompt":       trimmedString(body["prompt"]),
-		"duration":     4,
+		"duration":     body["duration"],
 		"resolution":   "1080p",
-		"aspect_ratio": "16:9",
+		"aspect_ratio": body["aspect_ratio"],
 		"ref":          body["ref"],
 	}
 }

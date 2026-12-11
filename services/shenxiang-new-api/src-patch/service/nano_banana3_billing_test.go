@@ -25,6 +25,9 @@ func TestNanoBanana3SettlesReservedPriceOnlyForVerifiedOutput(t *testing.T) {
 		{"/v1beta/models/gemini-nano-banana-3:generateContent", "4K", 15822},
 		{"/v1/chat/completions", "4K", 15822},
 		{"/v1/images/generations", "8K", 17329},
+		{"/v1/images/edits", "8K", 17329},
+		{"/v1beta/models/gemini-nano-banana-3:generateContent", "8K", 17329},
+		{"/v1/chat/completions", "8K", 17329},
 	} {
 		t.Run(route.path+"/"+route.resolution, func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -46,7 +49,7 @@ func TestNanoBanana3SettlesReservedPriceOnlyForVerifiedOutput(t *testing.T) {
 
 			// Gemini may return no usage object after it has rendered an image.
 			// Settlement must still use the fixed quoted price for that image.
-			RecordNanoBanana3ImageOutput(ctx, route.resolution, 1)
+			RecordNanoBanana3ImageOutput(ctx, route.resolution, 1, 9984, 6656, "png")
 			require.NoError(t, PostTextConsumeQuota(ctx, info, &dto.Usage{}, nil))
 			require.Equal(t, []int{route.quota}, billing.settledQuota)
 			log := getLastLog(t)
@@ -54,9 +57,9 @@ func TestNanoBanana3SettlesReservedPriceOnlyForVerifiedOutput(t *testing.T) {
 			other := getLastLogOther(t)
 			if route.resolution == "8K" {
 				require.Equal(t, dto.NanoBanana3EightKPriceVersion, other["banana3_price_version"])
-				require.Equal(t, float64(8192), other["image_width"])
-				require.Equal(t, float64(8192), other["image_height"])
-				require.Equal(t, "jpeg", other["image_format"])
+				require.Equal(t, float64(9984), other["image_width"])
+				require.Equal(t, float64(6656), other["image_height"])
+				require.Equal(t, "png", other["image_format"])
 			} else {
 				require.Equal(t, dto.NanoBanana3PriceVersion, other["banana3_price_version"])
 				require.NotContains(t, other, "image_width")

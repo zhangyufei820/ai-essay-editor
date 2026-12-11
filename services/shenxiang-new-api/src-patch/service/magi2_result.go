@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"os"
+
+	"github.com/QuantumNous/new-api/dto"
 )
 
 const magi2MaxVideoBytes = 64 << 20
@@ -45,8 +47,9 @@ func parseMP4Boxes(data []byte) ([]mp4Box, error) {
 	return boxes, nil
 }
 
-func magi2VideoOutputMatches(data []byte) bool {
-	if len(data) < 16 || len(data) > magi2MaxVideoBytes {
+func magi2VideoOutputMatches(data []byte, seconds, width, height int) bool {
+	validSize := (width == 1920 && height == 1080) || (width == 1080 && height == 1920)
+	if !validSize || !dto.Magi2DurationValid(seconds) || len(data) < 16 || len(data) > magi2MaxVideoBytes {
 		return false
 	}
 	topLevel, err := parseMP4Boxes(data)
@@ -124,7 +127,8 @@ func magi2VideoOutputMatches(data []byte) bool {
 				}
 			}
 		}
-		if videoHandler && hasH264Entry && trackWidth == 1920 && trackHeight == 1080 && duration >= 3.9 && duration <= 4.5 {
+		if videoHandler && hasH264Entry && trackWidth == width && trackHeight == height &&
+			duration >= float64(seconds)-0.1 && duration <= float64(seconds)+0.5 {
 			return true
 		}
 	}
@@ -197,7 +201,7 @@ func mp4MediaDuration(payload []byte) float64 {
 	return seconds
 }
 
-func validateMagi2VideoFile(path string) bool {
+func validateMagi2VideoFile(path string, seconds, width, height int) bool {
 	file, err := os.Open(path)
 	if err != nil {
 		return false
@@ -208,5 +212,5 @@ func validateMagi2VideoFile(path string) bool {
 		return false
 	}
 	data, err := os.ReadFile(path)
-	return err == nil && magi2VideoOutputMatches(data)
+	return err == nil && magi2VideoOutputMatches(data, seconds, width, height)
 }

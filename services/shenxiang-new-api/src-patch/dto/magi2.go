@@ -13,8 +13,8 @@ import (
 const Magi2Model = "magi-2"
 const Magi2BaseURL = "https://api.tu-zi.com"
 const Magi2ChannelTag = "xingren-tuzi-magi-2-video"
-const Magi2PriceVersion = "magi-2-cny-20261210"
-const Magi2PriceCNY = "2.464"
+const Magi2PriceVersion = "magi-2-cny-20261211"
+const Magi2PricePerSecondCNY = "0.616"
 const Magi2BillingSeconds = "magi2_seconds"
 const Magi2BillingWidth = "magi2_width"
 const Magi2BillingHeight = "magi2_height"
@@ -23,8 +23,26 @@ func IsMagi2Model(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), Magi2Model)
 }
 
-func Magi2OutputCNY() decimal.Decimal {
-	return decimal.RequireFromString(Magi2PriceCNY)
+func Magi2DurationValid(seconds int) bool {
+	return seconds == 4 || seconds == 6
+}
+
+func Magi2Dimensions(ratio string) (int, int) {
+	switch ratio {
+	case "16:9":
+		return 1920, 1080
+	case "9:16":
+		return 1080, 1920
+	default:
+		return 0, 0
+	}
+}
+
+func Magi2OutputCNY(seconds int) (decimal.Decimal, error) {
+	if !Magi2DurationValid(seconds) {
+		return decimal.Zero, errors.New("Magi-2 视频时长无效")
+	}
+	return decimal.RequireFromString(Magi2PricePerSecondCNY).Mul(decimal.NewFromInt(int64(seconds))), nil
 }
 
 func Magi2Quota(price decimal.Decimal, exchange, quotaPerUnit float64) int {

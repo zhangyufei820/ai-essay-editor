@@ -1871,7 +1871,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         captured: list[str] = []
 
         def fake_mysql(query: str) -> list[list[str]]:
-            self.assertIn("name IN ('星人视频生成令牌')", query)
+            self.assertIn(self.module.canonical_media_token_join("video"), query)
             self.assertIn("user_id <> 1", query)
             self.assertNotIn("Seedance 私测视频令牌", query)
             return [
@@ -1897,8 +1897,8 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
 
         sql = "\n".join(captured)
         self.assertEqual(result, {"tokens_rewritten": 2, "token_caches_deleted": 2})
-        self.assertIn("WHERE id = '211'", sql)
-        self.assertIn("WHERE id = '212'", sql)
+        self.assertIn("WHERE tokens.id = '211'", sql)
+        self.assertIn("WHERE tokens.id = '212'", sql)
         self.assertIn("model_limits_enabled = 1", sql)
         self.assertIn(
             "grok-video-super-720p,seedance-2.0-ld-17,seedance-sd2-fast-720p,grok-video-1.5,grok-video-1.5-1080p",
@@ -2139,6 +2139,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 (14, 1, image_name, "admin", 1, None),
                 (15, 4, video_name, "video", 1, None),
                 (16, 4, "my image key", "custom-different-name", 1, None),
+                (17, 4, video_name, "custom-video-same-name", 1, None),
             ],
         )
         profiles = {"codex": [], "claude": [], "image": [mod.BANANA3_MODEL], "video": ["seedance-2.0-cl-mini"]}

@@ -25,8 +25,8 @@ q = permissions.sql_quote
 
 DESCRIPTION = (
     "豆包绘图 Seedream 5.5 可以用文字画图、参考图片改图，或把一张海报拆成底图和多个图层。"
-    "每张参考图 ¥0.042。每张成功输出按请求尺寸定价，1K、1.5K 和不超过 261 万像素的自定义尺寸 ¥0.1092，"
-    "2K、自动尺寸和超过 261 万像素的自定义尺寸 ¥0.1932。底图和每个图层各算一张。"
+    "每张参考图 ¥0.0385。每张成功输出按请求尺寸定价，1K、1.5K 和不超过 261 万像素的自定义尺寸 ¥0.1001，"
+    "2K、自动尺寸和超过 261 万像素的自定义尺寸 ¥0.1771。底图和每个图层各算一张。"
     "文字识别包含在内。没有成功出图时收费为零。"
 )
 ENDPOINTS = '{"image-generation":"/v1/images/generations"}'
@@ -122,10 +122,10 @@ def check_smoke(channel_id: int, log_id: int) -> None:
     units = Decimal(permissions.option_value("QuotaPerUnit") or "500000")
     expected = int((MINIMUM * units / permissions.usd_exchange_rate()).quantize(Decimal("1"), ROUND_HALF_UP))
     checks = {
-        "billing_source": "wallet", "image_price_version": "seedream55-cny-20261120",
+        "billing_source": "wallet", "image_price_version": "seedream55-cny-20261211",
         "image_input_count": 0, "image_output_count": 1, "image_output_cap": 1,
-        "image_output_tier": "low", "image_output_unit_cny": "0.1092",
-        "image_input_unit_cny": "0.042", "image_total_cny": "0.1092",
+        "image_output_tier": "low", "image_output_unit_cny": "0.1001",
+        "image_input_unit_cny": "0.0385", "image_total_cny": "0.1001",
         "reserved_quota": expected, "charged_quota": expected,
     }
     if int(quota) != expected or any(audit.get(k) != v for k, v in checks.items()):
@@ -147,9 +147,10 @@ def publish_sql(channel_id: int) -> str:
         "created_time,updated_time,name_rule) "
         f"SELECT {q(MODEL)},{q(DESCRIPTION)},'Doubao.Color','image,doubao,seedream',4,{q(ENDPOINTS)},1,0,"
         f"UNIX_TIMESTAMP(),UNIX_TIMESTAMP(),0 WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name={q(MODEL)} AND deleted_at IS NULL);",
-        f"UPDATE models SET vendor_id=4, icon='Doubao.Color', tags='image,doubao,seedream' "
+        compatibility_price_sql(),
+        f"UPDATE models SET description={q(DESCRIPTION)}, vendor_id=4, icon='Doubao.Color', tags='image,doubao,seedream' "
         f"WHERE model_name={q(MODEL)} AND deleted_at IS NULL;",
-        f"UPDATE tokens SET model_limits=CONCAT_WS(',',NULLIF(model_limits,''),{q(MODEL)}) "
+        f"UPDATE tokens {permissions.canonical_image_token_join()} SET model_limits=CONCAT_WS(',',NULLIF(model_limits,''),{q(MODEL)}) "
         f"WHERE name={q(TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1 "
         f"AND FIND_IN_SET({q(MODEL)},COALESCE(model_limits,''))=0;",
         "COMMIT;",
@@ -165,7 +166,7 @@ def publish(log_id: int) -> dict:
     check_smoke(channel_id, log_id)
     # Capture every affected managed token so retry also evicts stale cache from a previous run.
     rows = permissions.mysql_raw(
-        f"SELECT `key` FROM tokens WHERE name={q(TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1"
+        f"SELECT `key` FROM tokens {permissions.canonical_image_token_join()} WHERE name={q(TOKEN_NAME)} AND deleted_at IS NULL AND model_limits_enabled=1"
     )
     permissions.mysql_exec(publish_sql(channel_id))
     dropped = permissions.delete_token_caches([r[0] for r in rows])

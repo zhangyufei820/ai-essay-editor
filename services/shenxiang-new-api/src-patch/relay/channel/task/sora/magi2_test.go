@@ -1,6 +1,7 @@
 package sora
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,21 +14,35 @@ import (
 
 func TestMagi2VideoRequestAcceptsOnlyVerifiedShape(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	requestBody := `{"model":"magi-2","prompt":"A cloud drifts past a mountain","duration":4,"resolution":"1080p","aspect_ratio":"16:9","ref":[{"type":"image","url":"https://images.example/subject.png?signature=a"}]}`
-	context, _ := gin.CreateTestContext(httptest.NewRecorder())
-	context.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(requestBody))
-	context.Request.Header.Set("Content-Type", "application/json")
-	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
-	require.Nil(t, validateMagi2VideoRequest(context, info))
-	require.Equal(t, "generate", info.Action)
-	request, ok := context.Get("magi2_request")
-	require.True(t, ok)
-	upstream := normalizeMagi2VideoRequestBody(request.(map[string]interface{}))
-	require.Equal(t, dto.Magi2Model, upstream["model"])
-	require.Equal(t, 4, upstream["duration"])
-	require.Equal(t, "1080p", upstream["resolution"])
-	require.Equal(t, "16:9", upstream["aspect_ratio"])
-	require.Len(t, upstream["ref"], 1)
+	for _, test := range []struct {
+		duration int
+		ratio    string
+		size     string
+	}{
+		{4, "16:9", "1920x1080"},
+		{6, "9:16", "1080x1920"},
+	} {
+		requestBody := fmt.Sprintf(`{"model":"magi-2","prompt":"A cloud drifts past a mountain","duration":%d,"resolution":"1080p","aspect_ratio":"%s","ref":[{"type":"image","url":"https://images.example/subject.png?signature=a"}]}`, test.duration, test.ratio)
+		context, _ := gin.CreateTestContext(httptest.NewRecorder())
+		context.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(requestBody))
+		context.Request.Header.Set("Content-Type", "application/json")
+		info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+		require.Nil(t, validateMagi2VideoRequest(context, info))
+		require.Equal(t, "generate", info.Action)
+		request, ok := context.Get("magi2_request")
+		require.True(t, ok)
+		upstream := normalizeMagi2VideoRequestBody(request.(map[string]interface{}))
+		require.Equal(t, dto.Magi2Model, upstream["model"])
+		require.Equal(t, test.duration, upstream["duration"])
+		require.Equal(t, "1080p", upstream["resolution"])
+		require.Equal(t, test.ratio, upstream["aspect_ratio"])
+		require.Len(t, upstream["ref"], 1)
+		billing, err := relaycommon.GetTaskRequest(context)
+		require.NoError(t, err)
+		require.Equal(t, test.duration, billing.Duration)
+		require.Equal(t, test.size, billing.Size)
+		require.Equal(t, test.ratio, billing.Metadata["ratio"])
+	}
 }
 
 func TestMagi2FixedPriceDoesNotExposeDurationRatios(t *testing.T) {

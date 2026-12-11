@@ -1,16 +1,20 @@
 export const SEEDREAM_MODEL = 'doubao-seedream-5-5-261028';
 export const SEEDREAM_RATIOS = ['auto', '1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '4:5', '5:4'];
+export const SEEDREAM_INPUT_FORMATS = {
+  edit: { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP', 'image/gif': 'GIF' },
+  split: { 'image/jpeg': 'JPG', 'image/png': 'PNG' },
+};
 const MODES = ['text', 'edit', 'split'];
 const LOW_PIXEL_LIMIT = 2610000;
 const SQUARE_SIDE = { '1K': 1024, '1.5K': 1536, '2K': 2048 };
 
-// Ten-thousandths of a yuan, including the shop's 20% markup.
-const RATES = { input: 420, low: 1092, high: 1932 };
+// Ten-thousandths of a yuan, including the shop's 10% markup.
+const RATES = { input: 385, low: 1001, high: 1771 };
 
 export function defaultSeedreamForm(mode = 'text') {
   return {
     mode, prompt: '', size: '1.5K', aspectRatio: 'auto', width: '', height: '',
-    background: 'auto', format: 'png', maxImages: 5, ocr: false,
+    background: 'auto', format: 'png', watermark: true, maxImages: 5, ocr: false,
   };
 }
 
@@ -32,8 +36,8 @@ function sizeError(form) {
     const width = Number(form.width);
     const height = Number(form.height);
     const pixels = width * height;
-    if (pixels < 921600 || pixels > 4624220) {
-      return '宽度乘以高度须在 921,600 至 4,624,220 像素之间。';
+    if (pixels < 921600 || pixels > 8294400) {
+      return '宽度乘以高度须在 921,600 至 8,294,400 像素之间。';
     }
     return validRatio(width, height) ? '' : '请把宽高比调整到 1∶16 至 16∶1 之间。';
   }
@@ -80,6 +84,7 @@ export function validateSeedream(form, inputCount) {
   const error = sizeError(form);
   if (error) return error;
   if (!['png', 'jpeg'].includes(form.format)) return '请选择 PNG 或 JPEG 格式。';
+  if (form.watermark !== undefined && typeof form.watermark !== 'boolean') return '请选择是否显示水印。';
   if (form.mode === 'split') {
     if (!validMaxImages(form.maxImages)) return '请填写 2 至 100 之间的整数，底图也算一张。';
     if (typeof form.ocr !== 'boolean') return '请选择是否识别图中文字。';
@@ -92,7 +97,8 @@ export function validateSeedream(form, inputCount) {
 
 export function validateSeedreamImage(mode, image) {
   if (!['edit', 'split'].includes(mode)) return '当前模式无需上传图片。';
-  if (!image || !['image/jpeg', 'image/png'].includes(image.type)) return '此表单支持 JPG 和 PNG 图片。';
+  const formats = SEEDREAM_INPUT_FORMATS[mode];
+  if (!image || !Object.hasOwn(formats, image.type)) return '请选择 ' + Object.values(formats).join('、') + ' 图片。';
   if (!Number.isSafeInteger(image.size) || image.size <= 0) return '文件为空或无法读取，请重新选择图片。';
   if (image.size > 30 * 1024 * 1024) return '每张图片最多 30 MB，请压缩后重新选择。';
   const { width, height } = image;
@@ -120,6 +126,7 @@ export function buildSeedreamRequest(form, images = []) {
     response_format: 'url',
   };
   if (form.prompt.trim()) request.prompt = form.prompt.trim();
+  if (form.watermark !== undefined) request.watermark = form.watermark;
   if (images.length) request.image = images.length === 1 ? images[0] : [...images];
   if (form.mode === 'split') {
     request.layer_decomposition = true;

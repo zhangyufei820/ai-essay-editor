@@ -7,9 +7,16 @@ import (
 )
 
 func TestMagi2PriceUsesCNYAndFixed1xTaskQuota(t *testing.T) {
-	price := Magi2OutputCNY()
+	price, err := Magi2OutputCNY(4)
+	require.NoError(t, err)
 	require.Equal(t, "2.464", price.String())
 	require.Equal(t, 168767, Magi2Quota(price, 7.3, 500000))
+	price, err = Magi2OutputCNY(6)
+	require.NoError(t, err)
+	require.Equal(t, "3.696", price.String())
+	require.Equal(t, 253151, Magi2Quota(price, 7.3, 500000))
+	_, err = Magi2OutputCNY(5)
+	require.Error(t, err)
 }
 
 func TestMagi2ReferenceURLRequiresPublicHTTPSAddress(t *testing.T) {

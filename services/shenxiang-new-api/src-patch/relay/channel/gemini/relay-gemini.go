@@ -1574,8 +1574,10 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	var reader io.Reader = resp.Body
 	isNanoBanana3 := dto.IsNanoBanana3Model(info.UpstreamModelName)
+	var responseLimit int64
 	if isNanoBanana3 {
-		reader = io.LimitReader(reader, nanoBanana3ResponseBytes+1)
+		responseLimit = nanoBanana3ResponseLimit(c, info.Request)
+		reader = io.LimitReader(reader, responseLimit+1)
 	}
 	responseBody, err := io.ReadAll(reader)
 	if err != nil {
@@ -1583,7 +1585,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	service.CloseResponseBodyGracefully(resp)
 	if isNanoBanana3 {
-		if len(responseBody) > nanoBanana3ResponseBytes {
+		if int64(len(responseBody)) > responseLimit {
 			return nil, types.NewOpenAIError(errors.New("Nano Banana 3 返回的图片过大"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 		}
 	} else {
@@ -1714,21 +1716,25 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	var reader io.Reader = resp.Body
 	isNanoBanana3 := dto.IsNanoBanana3Model(info.UpstreamModelName)
+	var responseLimit int64
 	if isNanoBanana3 {
-		reader = io.LimitReader(reader, nanoBanana3ResponseBytes+1)
+		responseLimit = nanoBanana3ResponseLimit(c, info.Request)
+		reader = io.LimitReader(reader, responseLimit+1)
 	}
 	responseBody, readErr := io.ReadAll(reader)
 	_ = resp.Body.Close()
 	if readErr != nil {
 		return nil, types.NewOpenAIError(readErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if isNanoBanana3 && len(responseBody) > nanoBanana3ResponseBytes {
+	if isNanoBanana3 && int64(len(responseBody)) > responseLimit {
 		return nil, types.NewOpenAIError(errors.New("Nano Banana 3 返回的图片过大"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 
 	var geminiResponse dto.GeminiImageResponse
-	if jsonErr := common.Unmarshal(responseBody, &geminiResponse); jsonErr != nil {
-		return nil, types.NewOpenAIError(jsonErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	if !isNanoBanana3 {
+		if jsonErr := common.Unmarshal(responseBody, &geminiResponse); jsonErr != nil {
+			return nil, types.NewOpenAIError(jsonErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+		}
 	}
 
 	// convert to openai format response
@@ -1738,7 +1744,7 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 	}
 
 	for _, prediction := range geminiResponse.Predictions {
-		if isNanoBanana3 || prediction.RaiFilteredReason != "" {
+		if prediction.RaiFilteredReason != "" {
 			continue // skip filtered image
 		}
 		openAIResponse.Data = append(openAIResponse.Data, dto.ImageData{

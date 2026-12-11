@@ -58,12 +58,10 @@ import { closestSupportedImageAspectRatio } from './image-aspect-ratio';
 import { webBuildEntryFromHtml } from './web-build-entry';
 import { planImageUploadTargets } from './image-upload-budget';
 import {
-  BANANA_3_8K_REQUIREMENTS,
   BANANA_3_MODEL,
   BANANA_3_REFERENCE_LIMIT,
   banana3ModelCardDetails,
   banana3CustomSize,
-  banana3EightKError,
   banana3ImageConfig,
   banana3TierPrice,
 } from './banana3.js';
@@ -71,14 +69,23 @@ import {
   FLUX_31_MODEL,
   FLUX_31_PRICE_CNY,
   HAPPYWAN_OUTPUT_CNY_PER_SECOND,
+  happyWanRate,
   MAGI_2_MODEL,
-  MAGI_2_PRICE_CNY,
+  MAGI_2_CNY_PER_SECOND,
 } from '../../constants/tuziMediaPricing.js';
+import { generationQuote } from './generation-quote.js';
+import framingExample from './seedream-framing.webp';
 import UpscalePanel from './UpscalePanel';
 import SeedreamPanel from './SeedreamPanel';
 import { buildSeedreamRequest, SEEDREAM_MODEL, seedreamLayers, seedreamLayerText } from './seedream.js';
 
 const { Text, Title, Paragraph } = Typography;
+
+const FLUX_31_SIZES = {
+  '1:1': '1024x1024',
+  '3:2': '1536x1024',
+  '2:3': '1024x1536',
+};
 
 const OPENAI_IMAGE_ASPECT_RATIOS = [
   '1:1',
@@ -302,20 +309,22 @@ const IMAGE_MODELS = [
     edit: true,
     priceLabel: '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231',
     billingLabel: '按张计费',
-    hint: '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图。8K、精准遮罩、原生放大、图层拆分和 SVG 待验证。',
+    hint: '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图。精准遮罩、原生放大、图层拆分和 SVG 待验证。',
   },
   {
     value: FLUX_31_MODEL,
     label: 'FLUX 3.1 Image',
     vendor: 'Black Forest Labs',
-    sizes: ['1024x1024'],
+    sizes: Object.values(FLUX_31_SIZES),
+    aspectRatios: Object.keys(FLUX_31_SIZES),
+    defaultAspectRatio: '1:1',
     formats: ['jpeg'],
     defaultSize: '1024x1024',
     maxCount: 1,
-    edit: false,
+    edit: true,
     priceLabel: `¥${FLUX_31_PRICE_CNY}/张`,
     billingLabel: '按张计费',
-    hint: '文生图，每次生成一张 1024 × 1024 JPEG。',
+    hint: '文生图或单张参考图编辑，可选方形、横向与竖向 JPEG。',
   },
   {
     value: 'gemini-3-pro-image-preview',
@@ -1083,7 +1092,7 @@ function imagePixelSizeForModel(
   customSize = '',
 ) {
   if (modelValue === BANANA_3_MODEL && imageSize === '8K') {
-    return aspectRatio === '1:1' ? '8192×8192' : '';
+    return ({ '1:1': '8192×8192', '16:9': '10880×6120', '3:2': '9984×6656', '8:1': '22528×2816' })[aspectRatio] || '';
   }
   if (modelValue === BANANA_3_MODEL && imageSize === 'custom') {
     return banana3CustomSize(customSize) || '自定义尺寸待输入';
@@ -1198,31 +1207,32 @@ const VIDEO_MODELS = [
   ].map((model) => ({
     ...model,
     vendor: '阿里云百炼',
-    sizes: ['16:9'],
+    sizes: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     durations: Array.from({ length: 44 }, (_, index) => index + 2),
     defaultDuration: 2,
-    resolutions: ['480P'],
-    workflows: ['text'],
-    referenceLimits: { image: 0, video: 0, audio: 0 },
+    resolutions: ['480P', '720P', '1080P'],
+    workflows: ['text', 'image', 'first-last'],
+    referenceLimits: { image: 50, video: 0, audio: 0 },
+    promptMaxLength: 25000,
     supportsAdvancedVideoParams: false,
     billingLabel: '按秒计费',
     priceLabel: `¥${HAPPYWAN_OUTPUT_CNY_PER_SECOND[model.value]}/秒`,
-    hint: '480P、16:9 文生视频，支持 2–45 秒，按成功输出时长计费。',
+    hint: `支持文生视频、参考图和首尾帧，2–45 秒。480P / 720P / 1080P 每秒分别 ¥${['480P','720P','1080P'].map((tier) => happyWanRate(model.value, tier)).join(' / ¥')}。`,
   })),
   {
     value: MAGI_2_MODEL,
     label: 'MAGI-2',
     vendor: 'Sand.ai',
-    sizes: ['16:9'],
-    durations: [4],
+    sizes: ['16:9', '9:16'],
+    durations: [4, 6],
     defaultDuration: 4,
     resolutions: ['1080p'],
     workflows: ['image'],
     referenceLimits: { image: 1, video: 0, audio: 0 },
     supportsAdvancedVideoParams: false,
-    billingLabel: '按次计费',
-    priceLabel: `¥${MAGI_2_PRICE_CNY}/次`,
-    hint: '上传一张参考图，生成 1080P、16:9、4 秒视频。',
+    billingLabel: '按秒计费',
+    priceLabel: `¥${MAGI_2_CNY_PER_SECOND}/秒`,
+    hint: '上传一张参考图，生成 4 秒或 6 秒的 1080P 横屏或竖屏视频。',
   },
   {
     value: 'grok-video-super-720p',
@@ -1673,6 +1683,29 @@ const REVERSE_PROMPT_REFERENCE_PHRASE_REPLACEMENTS = [
 
 function toSelectOptions(values) {
   return values.map((value) => ({ value, label: String(value) }));
+}
+
+function StudioFraming({ value, source }) {
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (!(source instanceof Blob) || !source.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(source);
+    setPreview({ source, url });
+    return () => URL.revokeObjectURL(url);
+  }, [source]);
+  const dimensions = /^(\d+)\s*[:x×]\s*(\d+)$/.exec(value || '');
+  const ratio = dimensions && Number(dimensions[2]) > 0 ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
+  const sourceUrl = source && preview?.source === source ? preview.url : '';
+  return (
+    <figure className='mp-studio-framing'>
+      <div className='mp-studio-frame-stage'>
+        <div style={{ aspectRatio: ratio, width: `min(100%, ${ratio * 240}px)` }}>
+          <img src={sourceUrl || framingExample} alt={sourceUrl ? '参考图取景预览' : '用于预览构图的示例照片'} />
+        </div>
+      </div>
+      <figcaption><strong>画幅预览</strong><span>{sourceUrl ? '参考图' : '示例图'} · {dimensions ? value : '自动画幅'}</span></figcaption>
+    </figure>
+  );
 }
 
 function aspectRatioPreview(value) {
@@ -2458,7 +2491,7 @@ function reservedLastFrameImageSlots(modelValue, workflow) {
 }
 
 function videoReferencePolicy(model, options = {}) {
-  const baseLimits = model?.referenceLimits || {
+  const baseLimits = options.firstFrameOnly ? { image: 1, video: 0, audio: 0 } : model?.referenceLimits || {
     image: VIDEO_REFERENCE_LIMIT,
     video: 0,
     audio: 0,
@@ -3059,18 +3092,23 @@ function OptionChips({
   options,
   onChange,
   compact = false,
+  preferredValues,
   disabled = false,
   agentKey,
   className = '',
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const visibleOptions = preferredValues && !expanded
+    ? options.filter((option) => preferredValues.includes(option.value) || option.value === value)
+    : options;
   const classes = ['mp-chip-field', compact ? 'is-compact' : '', className]
     .filter(Boolean)
     .join(' ');
   return (
     <div className={classes} data-xr-agent={agentKey || undefined}>
       <span>{label}</span>
-      <div className='mp-chip-row'>
-        {options.map((option) => {
+      <div className='mp-chip-row' role='group' aria-label={label}>
+        {visibleOptions.map((option) => {
           const optionValue = option.value ?? option;
           const optionLabel = option.label ?? option;
           const active = String(value) === String(optionValue);
@@ -3078,7 +3116,9 @@ function OptionChips({
             <button
               key={String(optionValue)}
               type='button'
-              disabled={disabled}
+              disabled={disabled || option.disabled}
+              title={option.title}
+              aria-pressed={active}
               className={active ? 'mp-param-chip active' : 'mp-param-chip'}
               data-xr-agent={
                 agentKey
@@ -3091,6 +3131,11 @@ function OptionChips({
             </button>
           );
         })}
+        {preferredValues && (expanded || visibleOptions.length < options.length) && (
+          <button className='mp-ratio-more' type='button' aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? '收起比例' : '更多比例'}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -3699,6 +3744,7 @@ const MediaPlayground = () => {
   const [seed, setSeed] = useState('');
   const [enhancePrompt, setEnhancePrompt] = useState(true);
   const [watermark, setWatermark] = useState(false);
+  const [happyWanAudio, setHappyWanAudio] = useState(true);
   const [referenceFiles, setReferenceFiles] = useState([]);
   const [referenceImageAspectRatio, setReferenceImageAspectRatio] =
     useState('');
@@ -3788,9 +3834,6 @@ const MediaPlayground = () => {
     mode === 'video' && Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
   const magi2Selected = mode === 'video' && videoModel === MAGI_2_MODEL;
   const fixedMediaParameters = flux31Selected || happyWanSelected || magi2Selected;
-  const happyWanEstimatedCost = happyWanSelected
-    ? Number(HAPPYWAN_OUTPUT_CNY_PER_SECOND[videoModel]) * duration
-    : null;
   const currentModelId = mode === 'image' ? imageModel : videoModel;
   const modelAllowed =
     mode === 'image'
@@ -3850,8 +3893,9 @@ const MediaPlayground = () => {
     () =>
       videoReferencePolicy(activeVideoModel, {
         reservedImageSlots: reservedVideoImageSlots,
+        firstFrameOnly: happyWanSelected && videoWorkflow === 'first-last',
       }),
-    [activeVideoModel, reservedVideoImageSlots],
+    [activeVideoModel, reservedVideoImageSlots, happyWanSelected, videoWorkflow],
   );
   const mentionCandidates = useMemo(() => {
     if (mode !== 'video' || videoWorkflow === 'text') return [];
@@ -3882,39 +3926,25 @@ const MediaPlayground = () => {
   const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
   const imageReferenceLimit = imageModel === BANANA_3_MODEL
     ? BANANA_3_REFERENCE_LIMIT
-    : IMAGE_EDIT_REFERENCE_LIMIT;
+    : flux31Selected ? 1 : IMAGE_EDIT_REFERENCE_LIMIT;
   const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
   const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
-  const banana3EightKEnabled = true; // 用户要求公开 8K
+  const banana3EightKEnabled = banana3EightKStatus === true ||
+    (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
   const banana3CardDetails = banana3ModelCardDetails(banana3EightKEnabled);
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
     ? banana3TierPrice(resolution, customImageSize)
     : '';
   const effectiveBanana3Format = background === 'transparent' ? 'png' : format;
-  const banana3EightKSubmitError = banana3EightKSelected
-    ? banana3EightKError({
-        enabled: banana3EightKEnabled,
-        workflow: imageWorkflow,
-        aspectRatio,
-        format: effectiveBanana3Format,
-        background,
-      })
+  const banana3EightKSubmitError = banana3EightKSelected && !banana3EightKEnabled
+    ? '8K 尚未开放。'
     : '';
-
-  function selectImageResolution(value) {
-    setResolution(value);
-    if (banana3Selected && value === '8K') {
-      setAspectRatio('1:1');
-      setFormat('jpeg');
-      setBackground('auto');
-    }
-  }
   const imageRatioOptions = activeImageModel.aspectRatios?.length
     ? activeImageModel.aspectRatios
     : activeImageModel.sizes || [];
   const canUseAutoEditAspectRatio =
-    mode === 'image' && imageWorkflow === 'edit';
+    mode === 'image' && imageWorkflow === 'edit' && !flux31Selected;
   const imageRatioSelectOptions =
     canUseAutoEditAspectRatio && !imageRatioOptions.includes('auto')
       ? ['auto', ...imageRatioOptions]
@@ -3946,7 +3976,6 @@ const MediaPlayground = () => {
   const showImageRatioOptions =
     mode === 'image' &&
     imageRatioSelectOptions.length > 0 &&
-    !flux31Selected &&
     !((banana3Selected || isFlexibleGptImageSizeModel(imageModel)) && resolution === 'custom');
   const showImageCustomSize =
     mode === 'image' &&
@@ -4451,7 +4480,7 @@ const MediaPlayground = () => {
         prompt,
       };
       if (imageModel === FLUX_31_MODEL) {
-        return { ...payload, n: 1, size: '1024x1024', response_format: 'b64_json' };
+        return { ...payload, n: 1, size: FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize, response_format: 'b64_json' };
       }
       if (isGrokImageModel(imageModel)) {
         payload.n = effectiveCount;
@@ -4476,6 +4505,7 @@ const MediaPlayground = () => {
             background,
             format,
             quality,
+            compression,
           }),
         };
       }
@@ -4565,15 +4595,15 @@ const MediaPlayground = () => {
     }
 
     if (happyWanSelected) {
-      return { model: videoModel, prompt: prompt.trim(), duration, resolution: '480P', ratio: '16:9' };
+      return { model: videoModel, prompt: prompt.trim(), duration, resolution, ratio: size, audio: happyWanAudio, watermark };
     }
     if (magi2Selected) {
       return {
         model: videoModel,
         prompt: prompt.trim(),
-        duration: 4,
+        duration,
         resolution: '1080p',
-        aspect_ratio: '16:9',
+        aspect_ratio: size,
       };
     }
     if (
@@ -4656,6 +4686,7 @@ const MediaPlayground = () => {
     format,
     fps,
     happyWanSelected,
+    happyWanAudio,
     imageModel,
     imageWorkflow,
     inputFidelity,
@@ -4918,6 +4949,12 @@ const MediaPlayground = () => {
       });
     }
     if (references.length === 0) return payload;
+    if (happyWanSelected) {
+      if (videoWorkflow === 'first-last') {
+        return { ...payload, first_frame: references[0].url, last_frame: references[1].url };
+      }
+      return { ...payload, reference_images: references.map((item) => item.url) };
+    }
 
     if (isOfficialReferencesModel) {
       const shouldForwardReferenceAliases = !activeVideoModel.extendedSeedance;
@@ -4998,7 +5035,7 @@ const MediaPlayground = () => {
       throw new Error('原结果模型当前不可用，请先手动选择可用模型。');
     }
     let automaticEditAspectRatio = '';
-    if (imageWorkflow === 'edit' && aspectRatio === 'auto' && !banana3Selected) {
+    if (imageWorkflow === 'edit' && aspectRatio === 'auto' && !banana3Selected && !flux31Selected) {
       const imageReference = referenceFiles.find(
         (item) => fileMediaType(referenceFileOf(item)) === 'image',
       );
@@ -5065,7 +5102,7 @@ const MediaPlayground = () => {
     if (imageWorkflow === 'edit') {
       const policy = await loadMediaUploadPolicy(submittedModel, 'image_edit');
       const sourceFiles = referenceFiles.map(referenceFileOf);
-      const activeMask = submittedModel === BANANA_3_MODEL ? null : maskFile;
+      const activeMask = [BANANA_3_MODEL, FLUX_31_MODEL].includes(submittedModel) ? null : maskFile;
       const filesWithMask = activeMask ? [...sourceFiles, activeMask] : sourceFiles;
       setTaskMessage(
         `正在按 ${submittedModelLabel} 的供应商限制检查图片；超大图片会自动压缩后上传。`,
@@ -6155,11 +6192,11 @@ const MediaPlayground = () => {
     creativeTask === 'upscale'
       ? '原图直传 · 最高 16 倍'
       : flux31Selected
-      ? '1024 × 1024 · JPEG'
+      ? `${(FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize).replace('x', ' × ')} · JPEG`
       : happyWanSelected
-      ? `16:9 · 480P · ${duration} 秒`
+      ? `${size} · ${resolution} · ${duration} 秒`
       : magi2Selected
-      ? '16:9 · 1080P · 4 秒'
+      ? `${size} · 1080P · ${duration} 秒`
       : mode === 'image'
       ? [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
           .filter(Boolean)
@@ -6170,7 +6207,6 @@ const MediaPlayground = () => {
     {
       key: 'history',
       label: '历史任务',
-      active: false,
       onClick: () =>
         document.getElementById('mp-results-workbench')?.scrollIntoView({
           behavior: getWorkbenchScrollBehavior(),
@@ -6180,7 +6216,6 @@ const MediaPlayground = () => {
     {
       key: 'library',
       label: '素材库',
-      active: false,
       onClick: () => {
         if (!showMaterialUploads) {
           selectCreativeTask(activeImageModel.edit ? 'image-edit' : 'reverse');
@@ -6189,48 +6224,13 @@ const MediaPlayground = () => {
       },
     },
   ];
-  const flowSteps = [
-    {
-      key: 'task',
-      number: '01',
-      title: '任务',
-      caption: workflowLabel,
-      active: false,
-      onClick: () => scrollWorkbenchTo('mp-task-workbench'),
-    },
-    {
-      key: 'prompt',
-      number: '02',
-      title: creativeTask === 'reverse' ? '反推' : '提示',
-      caption: creativeTask === 'reverse' ? '上传反推图' : '输入创作描述',
-      active: !submitting && !videoPolling && creativeTask !== 'reverse',
-      onClick: () => promptTextareaRef.current?.focus?.(),
-    },
-    {
-      key: 'params',
-      number: '03',
-      title: '参数',
-      caption: '设置生成参数',
-      active: false,
-      onClick: () => scrollWorkbenchTo('mp-parameter-workbench'),
-    },
-    {
-      key: 'generate',
-      number: '04',
-      title: '生成',
-      caption: submitting || videoPolling ? '任务运行中' : 'AI 生成图片',
-      active: submitting || videoPolling,
-      onClick: () => scrollWorkbenchTo('mp-parameter-workbench'),
-    },
-    {
-      key: 'result',
-      number: '05',
-      title: '结果',
-      caption: results.length ? '查看与管理' : '等待作品',
-      active: !submitting && !videoPolling && results.length > 0,
-      onClick: () => scrollWorkbenchTo('mp-results-workbench'),
-    },
-  ];
+  const quote = generationQuote({
+    priceLabel: happyWanSelected ? `¥${happyWanRate(videoModel, resolution)}/秒` : activeModel.priceLabel,
+    resolution,
+    count: clampCount(count, activeImageModel),
+    duration,
+    bananaPrice: banana3Selected ? banana3Price : undefined,
+  });
 
   return (
     <div className='mp-page classic-page-fill'>
@@ -6267,42 +6267,15 @@ const MediaPlayground = () => {
           <div className='mp-topbar-title-block'>
             <img className='mp-site-logo' src='/logo.png' alt='星人' />
             <div>
-              <strong>媒体创作工作台</strong>
-              <span>
-                {isSeedream
-                  ? '豆包绘图 5.5 · 图片创作'
-                  : creativeTask === 'upscale'
-                    ? '高清放大'
-                    : workflowLabel}
-              </span>
+              <strong>媒体工坊</strong>
             </div>
           </div>
-          <div className='mp-topbar-summary'>
-            <div className='mp-topbar-pills' role='group' aria-label='当前任务摘要'>
-              <span>作品 {results.length} 个</span>
-              {!isSeedream && <span>素材 {referenceFiles.length} / {referenceFileLimit}</span>}
-            </div>
-            <button
-              type='button'
-              className='mp-teacher-button'
-              aria-haspopup='dialog'
-              onClick={(event) => window.dispatchEvent(new CustomEvent(
-                'aiphui:open-api-teacher',
-                { detail: { trigger: event.currentTarget } },
-              ))}
-            >
-              API 老师
-            </button>
-          </div>
-        </header>
-        <section className='mp-workbench'>
-          <aside className='mp-media-sidebar' aria-label='媒体工坊导航'>
+            <nav className='mp-studio-tools' aria-label='工作区工具'>
             <Button
-              block
-              type='primary'
-              theme='solid'
+              type='tertiary'
+              theme='borderless'
               icon={<IconRefresh />}
-              className='mp-new-creation-btn'
+              className='mp-studio-action'
               onClick={() => {
                 handlePromptChange(DEFAULT_PROMPT);
                 setNegativePromptEnabled(false);
@@ -6326,63 +6299,32 @@ const MediaPlayground = () => {
               新建创作
             </Button>
 
-            <nav className='mp-creative-nav' aria-label='创作导航'>
-              <span>工作区</span>
               {creativeNavItems.map((item) => (
                 <button
                   key={item.key}
                   type='button'
-                  className={item.active ? 'active' : ''}
-                  disabled={item.disabled}
                   onClick={item.onClick}
                 >
-                  <span className='mp-nav-dot' />
                   {item.label}
                 </button>
               ))}
             </nav>
-
-            {isSeedream ? (
-              <div className='mp-sidebar-card'><SectionTitle>豆包绘图 5.5</SectionTitle><p>可以从一句话画图，上传参考图改图，或把海报拆成可单独使用的图层。</p></div>
-            ) : creativeTask === 'upscale' ? <div className='mp-sidebar-card'><SectionTitle>高清放大</SectionTitle><p>精准还原原图，或用创意模式增强纹理和细节。</p><a href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>查看放大使用说明 ↗</a></div> : <div className='mp-sidebar-card mp-sidebar-model-card'>
-              <SectionTitle
-                meta={activeModel.value === BANANA_3_MODEL
-                  ? banana3CardDetails.badge
-                  : activeModel.badge}
-              >当前模型</SectionTitle>
-              <ModelSelector
-                models={modelOptions}
-                selectedModel={currentModelId}
-                onSelectModel={(value) => {
-                  imageEditModelLockRef.current = '';
-                  mode === 'image'
-                    ? setImageModel(value)
-                    : setVideoModel(value);
-                }}
-                mode={mode}
-              />
-            </div>}
-
-          </aside>
-
-          <main className='mp-canvas-panel'>
-            {usesStandardForm ? <section className='mp-flow-steps' aria-label='媒体创作流程'>
-              {flowSteps.map((step) => (
-                <button
-                  key={step.key}
-                  type='button'
-                  className={
-                    step.active ? 'mp-flow-step is-active' : 'mp-flow-step'
-                  }
-                  onClick={step.onClick}
-                >
-                  <span>{step.number}</span>
-                  <strong>{step.title}</strong>
-                  <em>{step.caption}</em>
-                </button>
+          <div className='mp-topbar-summary'>
+            <button
+              type='button'
+              className='mp-teacher-button'
+              aria-haspopup='dialog'
+              onClick={(event) => window.dispatchEvent(new CustomEvent(
+                'aiphui:open-api-teacher',
+                { detail: { trigger: event.currentTarget } },
               ))}
-            </section> : null}
-
+            >
+              API 老师
+            </button>
+          </div>
+        </header>
+        <section className='mp-workbench'>
+          <main className='mp-canvas-panel'>
             <section id='mp-task-workbench' className='mp-mode-panel'>
               <div className='mp-task-type-tabs' aria-label='创作类型'>
                 {[
@@ -6411,21 +6353,22 @@ const MediaPlayground = () => {
               </div>
             </section>
 
-            {usesStandardForm ? (
-              <div className='mp-mobile-model-select'>
-                <NativeSelect
-                  label='模型'
-                  value={currentModelId}
-                  options={toModelSelectOptions(modelOptions)}
-                  onChange={(value) => {
-                    imageEditModelLockRef.current = '';
-                    mode === 'image'
-                      ? setImageModel(value)
-                      : setVideoModel(value);
-                  }}
-                  agentKey='media-mobile-model'
-                />
+            {usesStandardForm && creativeTask !== 'reverse' ? (
+              <div className='mp-studio-model' data-xr-agent='media-mobile-model'>
+              <ModelSelector
+                models={modelOptions}
+                selectedModel={currentModelId}
+                onSelectModel={(value) => {
+                  imageEditModelLockRef.current = '';
+                  mode === 'image'
+                    ? setImageModel(value)
+                    : setVideoModel(value);
+                }}
+                mode={mode}
+              />
               </div>
+            ) : creativeTask === 'upscale' ? (
+              <a className='mp-upscale-help' href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>放大使用说明 ↗</a>
             ) : null}
 
             <UpscalePanel
@@ -6516,7 +6459,7 @@ const MediaPlayground = () => {
                           onRemove={removeReferenceFile}
                           hint={`支持 JPG / PNG / WebP，最多 ${referenceFileLimit} 张；${mediaUploadPolicy.provider_limit_note} 超大图片会自动压缩并先上传媒体存储，生成请求仅传 URL；平台总安全阈值约 60MB，供应商更低限制优先。`}
                         />
-                        {!banana3Selected && <FileDrop
+                        {!banana3Selected && !flux31Selected && <FileDrop
                           label='遮罩图，可选'
                           file={maskFile}
                           onFile={setMaskFile}
@@ -6621,15 +6564,10 @@ const MediaPlayground = () => {
                   <SectionTitle>生成参数</SectionTitle>
                   <span>
                     {workflowLabel} · {outputSpec}
-                    {banana3Price ? ` · ¥${banana3Price}/张` : ''}
-                    {flux31Selected || magi2Selected ? ` · ${activeModel.priceLabel}` : ''}
-                    {happyWanEstimatedCost !== null
-                      ? ` · 预计 ¥${Number(happyWanEstimatedCost.toFixed(3))}`
-                      : ''}
                   </span>
                 </div>
                 <div className='mp-control-grid'>
-                  {creativeTask !== 'reverse' ? (
+                  {mode === 'video' && workflowSelectOptions.length > 1 ? (
                     <NativeSelect
                       label='生成方式'
                       value={workflowSelectValue}
@@ -6640,7 +6578,7 @@ const MediaPlayground = () => {
                     />
                   ) : null}
                   {mode === 'image' && activeImageModel.resolutions?.length ? (
-                    <NativeSelect
+                    <OptionChips
                       label='尺寸'
                       value={resolution}
                       options={[
@@ -6648,18 +6586,18 @@ const MediaPlayground = () => {
                         ...(banana3Selected
                           ? [{
                               value: '8K',
-                              label: banana3EightKEnabled ? '8K · 1:1 JPEG' : '8K · 待开放',
+                              label: banana3EightKEnabled ? '8K 超高清' : '8K · 待开放',
                               disabled: !banana3EightKEnabled,
                             }]
                           : []),
                       ]}
-                      onChange={selectImageResolution}
+                      onChange={setResolution}
                       agentKey='media-resolution'
                       className='mp-param-control'
                     />
-                  ) : (
-                    <NativeSelect
-                      label={mode === 'image' ? '尺寸' : '视频尺寸'}
+                  ) : mode === 'video' && activeModel.sizes.length > 1 ? (
+                    <OptionChips
+                      label='视频尺寸'
                       value={size}
                       options={toSizeSelectOptions(
                         activeModel.sizes,
@@ -6669,9 +6607,10 @@ const MediaPlayground = () => {
                       agentKey='media-size'
                       className='mp-param-control'
                     />
-                  )}
+                  ) : null}
                   {mode === 'image' && showImageRatioOptions ? (
-                    <NativeSelect
+                    <OptionChips
+                      preferredValues={imageRatioSelectOptions.length > 6 ? ['auto', '1:1', '16:9', '9:16', '4:3', '3:4'] : undefined}
                       label='比例'
                       value={imageRatioValue}
                       options={toAspectRatioSelectOptions(
@@ -6682,20 +6621,7 @@ const MediaPlayground = () => {
                       className='mp-param-control is-ratio'
                     />
                   ) : null}
-                  {mode === 'image' ? (
-                    <NativeSelect
-                      label='数量'
-                      value={clampCount(count, activeImageModel)}
-                      options={toCountSelectOptions(
-                        activeImageModel.maxCount || 1,
-                      )}
-                      onChange={(value) =>
-                        setCount(clampCount(Number(value), activeImageModel))
-                      }
-                      className='mp-param-control'
-                      agentKey='media-count'
-                    />
-                  ) : (
+                  {mode === 'video' ? (
                     <NativeSelect
                       label='时长'
                       value={duration}
@@ -6707,17 +6633,8 @@ const MediaPlayground = () => {
                       className='mp-param-control'
                       agentKey='media-duration'
                     />
-                  )}
-                  {fixedMediaParameters ? null : mode === 'image' ? (
-                    <NativeSelect
-                      label={banana3Selected ? '思考档位' : '清晰度'}
-                      value={quality}
-                      options={toSelectOptions(activeImageModel.qualities)}
-                      onChange={setQuality}
-                      agentKey='media-quality'
-                      className='mp-param-control'
-                    />
-                  ) : happyWanSelected || magi2Selected ? null : (
+                  ) : null}
+                  {mode !== 'video' || fixedMediaParameters ? null : (
                     <NativeSelect
                       label='帧率'
                       value={fps}
@@ -6732,18 +6649,8 @@ const MediaPlayground = () => {
                       className='mp-param-control'
                     />
                   )}
-                  {mode === 'image' ? (
-                    <NativeSelect
-                      label='格式'
-                      value={banana3Selected ? effectiveBanana3Format : format}
-                      disabled={banana3Selected && background === 'transparent'}
-                      options={toSelectOptions(activeImageModel.formats)}
-                      onChange={setFormat}
-                      agentKey='media-format'
-                      className='mp-param-control'
-                    />
-                  ) : activeVideoModel.resolutions?.length ? (
-                    <NativeSelect
+                  {mode !== 'video' ? null : activeVideoModel.resolutions?.length ? (
+                    <OptionChips
                       label='清晰度'
                       value={resolution}
                       options={toSelectOptions(activeVideoModel.resolutions)}
@@ -6757,11 +6664,12 @@ const MediaPlayground = () => {
                       <strong>{formatLabel}</strong>
                     </div>
                   )}
-                  {!fixedMediaParameters && (
+                  {(!fixedMediaParameters || happyWanSelected) && (
                     <Button
                       theme='borderless'
                       type='tertiary'
                       className='mp-advanced-toggle mp-btn-ghost'
+                      aria-expanded={showAdvancedParams}
                       onClick={() => setShowAdvancedParams((value) => !value)}
                     >
                       {showAdvancedParams ? '收起高级' : '高级设置'}
@@ -6791,18 +6699,45 @@ const MediaPlayground = () => {
                       : mode === 'video'
                         ? '立即生成视频'
                         : '立即生成图片'}
+                    {creativeTask !== 'reverse' && quote && ` · ${quote}`}
                   </Button>
                 </div>
               </div>
-              {banana3EightKSelected && (
-                <Banner
-                  type={banana3EightKSubmitError ? 'warning' : 'info'}
-                  description={banana3EightKSubmitError || BANANA_3_8K_REQUIREMENTS}
-                  closeIcon={null}
-                />
-              )}
-              {!fixedMediaParameters && (showAdvancedParams || showImageCustomSize) ? (
+              {(!fixedMediaParameters || happyWanSelected) && (showAdvancedParams || showImageCustomSize) ? (
                 <div className='mp-advanced-params mp-advanced-params-drawer'>
+                  {showAdvancedParams && mode === 'image' && (
+                    <>
+                    <NativeSelect
+                      label='数量'
+                      value={clampCount(count, activeImageModel)}
+                      options={toCountSelectOptions(
+                        activeImageModel.maxCount || 1,
+                      )}
+                      onChange={(value) =>
+                        setCount(clampCount(Number(value), activeImageModel))
+                      }
+                      className='mp-param-control'
+                      agentKey='media-count'
+                    />
+                    <NativeSelect
+                      label={banana3Selected ? '思考档位' : '清晰度'}
+                      value={quality}
+                      options={toSelectOptions(activeImageModel.qualities)}
+                      onChange={setQuality}
+                      agentKey='media-quality'
+                      className='mp-param-control'
+                    />
+                    <NativeSelect
+                      label='格式'
+                      value={banana3Selected ? effectiveBanana3Format : format}
+                      disabled={banana3Selected && background === 'transparent'}
+                      options={toSelectOptions(activeImageModel.formats)}
+                      onChange={setFormat}
+                      agentKey='media-format'
+                      className='mp-param-control'
+                    />
+                    </>
+                  )}
                   {mode === 'video' &&
                   activeVideoModel.supportsAdvancedVideoParams !== false ? (
                     <NativeSelect
@@ -6851,7 +6786,9 @@ const MediaPlayground = () => {
                       agentKey='media-background'
                     />
                   ) : null}
-                  {mode === 'image' && !banana3Selected && format !== 'png' && format !== 'url' ? (
+                  {mode === 'image' && (banana3Selected
+                    ? effectiveBanana3Format === 'jpeg'
+                    : format !== 'png' && format !== 'url') ? (
                     <div className='mp-slider-field'>
                       <div>
                         <span>压缩质量</span>
@@ -6866,6 +6803,18 @@ const MediaPlayground = () => {
                       />
                     </div>
                   ) : null}
+                  {happyWanSelected && (
+                    <>
+                      <label className='mp-switch-line'>
+                        <strong>生成音频</strong>
+                        <Switch aria-label='生成音频' checked={happyWanAudio} onChange={setHappyWanAudio} />
+                      </label>
+                      <label className='mp-switch-line'>
+                        <strong>显示水印</strong>
+                        <Switch aria-label='显示水印' checked={watermark} onChange={setWatermark} />
+                      </label>
+                    </>
+                  )}
                   {mode === 'video' && !fixedMediaParameters ? (
                     <>
                       <label className='mp-field'>
@@ -6899,10 +6848,13 @@ const MediaPlayground = () => {
               ) : null}
             </div>
             {mode === 'image' ? (
-              <div className='mp-task-lookup'>
+              <details className='mp-task-search'>
+                <summary>按任务编号查询</summary>
+                <div className='mp-task-lookup'>
                 <Input
                   value={imageTaskLookup}
-                  placeholder='task_id'
+                  aria-label='任务编号'
+                  placeholder='输入任务编号'
                   onChange={setImageTaskLookup}
                 />
                 <Button
@@ -6914,7 +6866,8 @@ const MediaPlayground = () => {
                 >
                   查询
                 </Button>
-              </div>
+                </div>
+              </details>
             ) : null}
             {!modelAllowed ? (
               <Banner
@@ -6932,17 +6885,8 @@ const MediaPlayground = () => {
                   </div>
                   <Title heading={4}>等待第一个作品</Title>
                   <Paragraph>
-                    {isSeedream ? '生成的图片和图层会保存在这里，请在 72 小时内下载。' : '选择模型后点击生成。任务进度会进入右侧队列，完成后作品会自动落到这里。'}
+                    {isSeedream ? '生成的图片和图层会保存在这里，请在 72 小时内下载。' : '完成的图片和视频会出现在这里。'}
                   </Paragraph>
-                  {!isSeedream && <div className='mp-empty-spec'>
-                    <span>{creativeTask === 'upscale' ? '高清放大' : activeModel.label}</span>
-                    <span>{workflowLabel}</span>
-                    <span>{outputSpec}</span>
-                  </div>}
-                  <div className='mp-result-filter-tabs' aria-label='作品类型筛选'>
-                    {[['all', '全部'], ['image', '图片'], ['upscale', '高清放大'], ['video', '视频']].map(([value, label]) => <button type='button' key={value} className={resultFilter === value ? 'active' : ''} aria-pressed={resultFilter === value} onClick={() => setResultFilter(value)}>{label} {results.filter((item) => value === 'all' || (value === 'upscale' ? item.workflow === 'upscale' : value === 'image' ? item.kind === 'image' && item.workflow !== 'upscale' : item.kind === 'video')).length}</button>)}
-                  </div>
-                  {visibleResults.length === 0 ? <p className='mp-upload-hint'>当前分类暂无作品。</p> : null}
                 </div>
               ) : (
                 <>
@@ -7069,14 +7013,17 @@ const MediaPlayground = () => {
           >
             {!inspectorResult ? (
               <>
+                {usesStandardForm && creativeTask !== 'reverse' && (
+                  <StudioFraming value={mode === 'image' ? imageDisplayRatio : size} source={showMaterialUploads ? referenceFileOf(referenceFiles[0]) : null} />
+                )}
                 <div className='mp-queue-card is-overview'>
                   <div className='mp-queue-card-head'>
-                    <SectionTitle meta='队列'>任务队列中心</SectionTitle>
+                    <SectionTitle>任务队列</SectionTitle>
                     <Tag color={queueCounts.running ? 'blue' : 'grey'}>
                       {queueCounts.running ? '运行中' : '空闲'}
                     </Tag>
                   </div>
-                  <div className='mp-queue-stats'>
+                  {queueItems.length ? <div className='mp-queue-stats'>
                     {[
                       {
                         label: '运行中',
@@ -7109,7 +7056,7 @@ const MediaPlayground = () => {
                         </Text>
                       </div>
                     ))}
-                  </div>
+                  </div> : <p className='mp-idle-note'>提交后可在这里查看生成进度。</p>}
                 </div>
 
                 {activeQueueItem ? (
@@ -7144,14 +7091,13 @@ const MediaPlayground = () => {
                   </div>
                 ) : null}
 
-                <div className='mp-queue-card is-list'>
+                {queueItems.length > 0 && <div className='mp-queue-card is-list'>
                   <div className='mp-queue-card-head'>
                     <SectionTitle meta={`${queueItems.length}`}>
                       队列列表
                     </SectionTitle>
                   </div>
-                  {queueItems.length ? (
-                    <div className='mp-queue-list'>
+                  <div className='mp-queue-list'>
                       {queueItems.map((item) => (
                         <div
                           key={item.id}
@@ -7194,19 +7140,13 @@ const MediaPlayground = () => {
                         </div>
                       ))}
                     </div>
-                  ) : (
-                    <div className='mp-queue-empty'>
-                      <IconUpload />
-                      <span>还没有队列任务。</span>
-                    </div>
-                  )}
-                </div>
+                </div>}
               </>
             ) : null}
 
             <div className='mp-queue-card mp-result-inspector-card'>
               <div className='mp-queue-card-head'>
-                <SectionTitle meta='Detail'>结果详情</SectionTitle>
+                <SectionTitle>结果详情</SectionTitle>
                 {inspectorResult ? (
                   <div className='mp-result-inspector-head-actions'>
                     <Tag

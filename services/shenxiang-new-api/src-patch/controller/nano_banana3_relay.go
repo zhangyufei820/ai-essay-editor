@@ -40,29 +40,33 @@ func prepareNanoBanana3Relay(c *gin.Context, info *relaycommon.RelayInfo) error 
 			if err := helper.HydrateNanoBanana3Multipart(c, request); err != nil {
 				return err
 			}
-			return prepareNanoBanana3Image(c, request, info.UserId, info.RelayMode == relayconstant.RelayModeImagesGenerations)
+			return prepareNanoBanana3Image(request, info.UserId)
 		}
 	case *dto.GeminiChatRequest:
 		if info.IsStream || !strings.HasSuffix(c.Request.URL.Path, ":generateContent") {
 			return errors.New("Nano Banana 3 暂仅支持非流式 generateContent")
 		}
-		return prepareNanoBanana3Native(c, request)
+		return prepareNanoBanana3Native(c, request, info.UserId)
 	case *dto.GeneralOpenAIRequest:
 		if info.IsStream || info.RelayMode != relayconstant.RelayModeChatCompletions {
 			return errors.New("Nano Banana 3 暂仅支持非流式 Chat Completions")
 		}
-		return prepareNanoBanana3Chat(c, request)
+		return prepareNanoBanana3Chat(c, request, info.UserId)
 	}
 	return errors.New("Nano Banana 3 不支持此接口")
 }
 
-func prepareNanoBanana3Image(c *gin.Context, request *dto.ImageRequest, userID int, isGeneration bool) error {
+func prepareNanoBanana3Image(request *dto.ImageRequest, userID int) error {
 	size, err := dto.NanoBanana3ImageSize(request)
-	if err != nil || size != "8K" {
+	if err != nil {
 		return err
 	}
-	if !isGeneration || strings.Contains(c.ContentType(), gin.MIMEMultipartPOSTForm) {
-		return errors.New("Nano Banana 3 的 8K 仅支持 JSON 文生图接口")
+	return checkNanoBanana3EightKAccess(size, userID)
+}
+
+func checkNanoBanana3EightKAccess(size string, userID int) error {
+	if size != "8K" {
+		return nil
 	}
 	common.OptionMapRWMutex.RLock()
 	public := common.OptionMap[nanoBanana3Public8KOption] == "true"
@@ -73,7 +77,7 @@ func prepareNanoBanana3Image(c *gin.Context, request *dto.ImageRequest, userID i
 	return nil
 }
 
-func prepareNanoBanana3Native(c *gin.Context, request *dto.GeminiChatRequest) error {
+func prepareNanoBanana3Native(c *gin.Context, request *dto.GeminiChatRequest, userID int) error {
 	config := request.GenerationConfig
 	if config.Temperature != nil || config.TopP != nil || config.TopK != nil ||
 		config.Logprobs != nil || config.ResponseLogprobs != nil || config.Seed != nil ||
@@ -115,7 +119,7 @@ func prepareNanoBanana3Native(c *gin.Context, request *dto.GeminiChatRequest) er
 	if err != nil {
 		return err
 	}
-	if err := setNanoBanana3RelayConfig(c, &request.GenerationConfig, &dto.ImageRequest{GenerationConfig: generation}); err != nil {
+	if err := setNanoBanana3RelayConfig(c, &request.GenerationConfig, &dto.ImageRequest{GenerationConfig: generation}, userID); err != nil {
 		return err
 	}
 	request.GenerationConfig.ResponseModalities = []string{"IMAGE"}
@@ -128,7 +132,7 @@ func prepareNanoBanana3Native(c *gin.Context, request *dto.GeminiChatRequest) er
 	return nil
 }
 
-func prepareNanoBanana3Chat(c *gin.Context, request *dto.GeneralOpenAIRequest) error {
+func prepareNanoBanana3Chat(c *gin.Context, request *dto.GeneralOpenAIRequest, userID int) error {
 	if request.Temperature != nil || request.TopP != nil || request.TopK != nil ||
 		request.LogProbs != nil || request.TopLogProbs != nil || request.Seed != nil ||
 		len(request.Tools) != 0 || len(request.Functions) != 0 || request.ResponseFormat != nil {
@@ -152,16 +156,16 @@ func prepareNanoBanana3Chat(c *gin.Context, request *dto.GeneralOpenAIRequest) e
 		Size:             request.Size,
 		ExtraBody:        request.ExtraBody,
 	}
-	return setNanoBanana3RelayConfig(c, nil, pricingRequest)
+	return setNanoBanana3RelayConfig(c, nil, pricingRequest, userID)
 }
 
-func setNanoBanana3RelayConfig(c *gin.Context, config *dto.GeminiChatGenerationConfig, request *dto.ImageRequest) error {
+func setNanoBanana3RelayConfig(c *gin.Context, config *dto.GeminiChatGenerationConfig, request *dto.ImageRequest, userID int) error {
 	options, err := dto.ParseNanoBanana3ImageOptions(request)
 	if err != nil {
 		return err
 	}
-	if options.BillingSize == "8K" {
-		return errors.New("Nano Banana 3 的 8K 仅支持图片生成接口")
+	if err := checkNanoBanana3EightKAccess(options.BillingSize, userID); err != nil {
+		return err
 	}
 	if config != nil {
 		config.ImageConfig, err = json.Marshal(options.ImageConfig)

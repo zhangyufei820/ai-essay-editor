@@ -76,6 +76,28 @@ class Magi2ChannelTests(unittest.TestCase):
                     with self.assertRaises(cfg.ConfigurationError):
                         cfg.ensure_isolated(92, staged=True)
 
+    def test_public_refresh_requires_expanded_receipt_and_preserves_active_routes(self):
+        for expanded in (False, True):
+            with (
+                self.subTest(expanded=expanded),
+                mock.patch.object(cfg.permissions, "magi2_video_channel_state", return_value=(92, "published")),
+                mock.patch.object(cfg, "ensure_isolated"),
+                mock.patch.object(cfg, "check_receipt", return_value=expanded),
+                mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=cfg.Decimal("7.3")),
+                mock.patch.object(cfg.permissions, "mysql_exec") as write,
+                mock.patch.object(cfg.permissions, "model_lists", return_value={"video": [cfg.MODEL]}),
+                mock.patch.object(cfg.permissions, "sync_user_video_tokens", return_value={}),
+            ):
+                self.assertEqual(cfg.publish(3302), {"state": "published"})
+                if expanded:
+                    sql = write.call_args.args[0]
+                    self.assertIn(cfg.DESCRIPTION, sql)
+                    self.assertIn(cfg.permissions.decimal_to_expr_literal(cfg.Decimal("0.616") / cfg.Decimal("7.3")), sql)
+                    self.assertNotIn("UPDATE channels", sql)
+                    self.assertNotIn("INSERT INTO abilities", sql)
+                else:
+                    write.assert_not_called()
+
     def test_receipt_requires_exact_price_and_verified_mp4_metadata(self):
         quota = "168767"
         other = json.dumps({
@@ -83,11 +105,12 @@ class Magi2ChannelTests(unittest.TestCase):
             "group_ratio": 1,
             "magi2_price_version": cfg.PRICE_VERSION,
             "video_seconds": 4,
+            "video_aspect_ratio": "16:9",
             "video_resolution": "1080P",
             "request_path": "/v1/videos",
         })
         success = [quota, other, quota, "SUCCESS", "wallet", "/pg/media/files/u-1/test.mp4",
-                   "1920", "1080", "true", "1000000"]
+                   "1920", "1080", "true", "1000000", "4"]
         with (
             mock.patch.object(cfg.permissions, "option_value", return_value="500000"),
             mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=cfg.Decimal("7.3")),
@@ -96,6 +119,20 @@ class Magi2ChannelTests(unittest.TestCase):
             cfg.check_receipt(92, 3301)
             self.assertIn("l.channel_id=92", read.call_args.args[0])
             self.assertIn("tok.user_id=1", read.call_args.args[0])
+        portrait = list(success)
+        portrait[0] = portrait[2] = "253151"
+        portrait[1] = json.dumps({**json.loads(other), "video_seconds": 6, "video_aspect_ratio": "9:16"})
+        portrait[6:8] = ["1080", "1920"]
+        portrait[10] = "6"
+        with (
+            mock.patch.object(cfg.permissions, "option_value", return_value="500000"),
+            mock.patch.object(cfg.permissions, "usd_exchange_rate", return_value=cfg.Decimal("7.3")),
+            mock.patch.object(cfg.permissions, "mysql_raw", return_value=[portrait]),
+        ):
+            self.assertTrue(cfg.check_receipt(92, 3312))
+            portrait[2] = "168767"
+            with self.assertRaises(cfg.ConfigurationError):
+                cfg.check_receipt(92, 3312)
         for field, replacement in ((0, "1"), (3, "FAILURE"), (7, "720"), (8, "false"), (9, "0")):
             row = list(success)
             row[field] = replacement
