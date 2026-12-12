@@ -2,6 +2,8 @@
 
 The New API marketplace publishes `gpt-6.3-astra` for Chat Completions and Responses. Codex text and auto tokens discover it through their existing eligible groups. Monthly-card usage uses the same fixed 1× marketplace price.
 
+Codex configuration downloads use online model discovery by default and explicitly set `model_catalog_url` to the New API `/v1/models` endpoint. The API returns the native Codex catalog for the authenticated token, including `gpt-6.3-astra`, its supported reasoning levels, and the `max` mapping used for Codex's Ultra selection. The local `model_catalog_json` compatibility file is a snapshot and does not receive later model additions. Existing Codex installs using that file need a one-time switch to the recommended online configuration.
+
 The [OpenAI Standard API rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) are used as numeric CNY amounts per million tokens:
 
 | Input length | Input | Output | Cached input | 30-minute cache write | 12-hour cache write |

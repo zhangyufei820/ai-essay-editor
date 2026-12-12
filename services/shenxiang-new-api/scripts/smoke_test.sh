@@ -9,7 +9,7 @@ REQUEST_MODE="${REQUEST_MODE:-models}"
 usage() {
   cat <<'EOF'
 Usage:
-  smoke_test.sh [--profile codex|image|claude|video] [--mode models|chat|responses]
+  smoke_test.sh [--profile codex|image|claude|video] [--mode models|catalog|chat|responses]
 
 System smoke tests must use an admin-owned token only. This script never
 accepts a raw API key argument; it resolves a token from MySQL where user_id=1.
@@ -51,7 +51,7 @@ case "$TOKEN_PROFILE" in
 esac
 
 case "$REQUEST_MODE" in
-  models|chat|responses) ;;
+  models|catalog|chat|responses) ;;
   *)
     echo "ERROR: unsupported mode: ${REQUEST_MODE}" >&2
     usage >&2
@@ -121,7 +121,7 @@ EOF
 # Select from the token's public, routable model list. Restricted admin keys
 # need not retain the historical default model; never widen their permissions
 # merely to make a smoke test pass.
-if [ "$TOKEN_PROFILE" = "codex" ] && [ "$REQUEST_MODE" != "models" ]; then
+if [ "$TOKEN_PROFILE" = "codex" ] && [[ "$REQUEST_MODE" == "chat" || "$REQUEST_MODE" == "responses" ]]; then
   visible_models="$(curl_with_admin_auth "${PUBLIC_BASE%/}/v1/models")"
   MODEL="$(printf '%s' "$visible_models" | python3 -c '
 import json, sys
@@ -141,6 +141,33 @@ case "$REQUEST_MODE" in
   models)
     echo "Testing /v1/models"
     curl_with_admin_auth "${PUBLIC_BASE%/}/v1/models" | sed -n '1,80p'
+    ;;
+  catalog)
+    if [ "$TOKEN_PROFILE" != "codex" ]; then
+      echo "ERROR: --mode catalog is only allowed with --profile codex" >&2
+      exit 2
+    fi
+    CODEX_CLIENT_VERSION="${CODEX_CLIENT_VERSION:-0.177.0}"
+    if [[ ! "$CODEX_CLIENT_VERSION" =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-[A-Za-z0-9.-]{1,32})?$ ]]; then
+      echo "ERROR: CODEX_CLIENT_VERSION must be a semantic version" >&2
+      exit 2
+    fi
+    echo "Testing Codex-native catalog for client_version=${CODEX_CLIENT_VERSION}"
+    curl_with_admin_auth "${PUBLIC_BASE%/}/v1/models?client_version=${CODEX_CLIENT_VERSION}" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+models = payload.get("models") or []
+astra = next((model for model in models if model.get("slug") == "gpt-6.3-astra"), None)
+if astra is None:
+    raise SystemExit("Codex catalog does not expose gpt-6.3-astra to the admin Codex token")
+efforts = [item.get("effort") for item in astra.get("supported_reasoning_levels") or []]
+expected = ["low", "medium", "high", "xhigh", "max"]
+if efforts != expected:
+    raise SystemExit("Codex catalog has unexpected GPT-6.3 reasoning levels")
+if astra.get("multi_agent_reasoning_effort") != "max":
+    raise SystemExit("Codex catalog does not map Ultra to max for GPT-6.3")
+print("Codex catalog passed: gpt-6.3-astra, low/medium/high/xhigh/max, Ultra maps to max")
+'
     ;;
   chat)
     if [ "$TOKEN_PROFILE" != "codex" ]; then

@@ -12,7 +12,11 @@ test('exports the token’s GPT and published Claude models in native Codex form
   assert.equal(catalog.models[1].display_name, 'Claude Fable 5.1');
   assert.equal(catalog.models[2].display_name, 'Claude Haiku 4.5');
   assert.match(buildCodexConfig(catalog), /^model = "gpt-6\.1-sol"\n/);
-  assert.match(buildCodexConfig(catalog), /model_catalog_json = "xingren-models\.json"/);
+  assert.doesNotMatch(buildCodexConfig(catalog), /model_catalog_json/);
+  assert.match(buildCodexConfig(catalog), /api_key_model_discovery = true/);
+  assert.match(buildCodexConfig(catalog), /model_catalog_url = "https:\/\/api\.aiphui\.top\/v1\/models"/);
+  assert.match(buildCodexConfig(catalog, { useLocalCatalog: true }), /model_catalog_json = "xingren-models\.json"/);
+  assert.doesNotMatch(buildCodexConfig(catalog, { useLocalCatalog: true }), /model_catalog_url/);
 });
 
 test('a missing Claude permission never creates a selectable Claude entry', () => {
@@ -28,7 +32,17 @@ test('the online configuration lets Codex fetch the catalog with the same provid
   assert.deepEqual(catalog.models.map(({ slug }) => slug), ['gpt-6.1-sol', 'gemini-4-neon', 'gpt-6.3-astra']);
   assert.match(config, /^model = "gpt-6\.1-sol"\n/);
   assert.doesNotMatch(config, /model_catalog_json/);
-  assert.equal(config, buildCodexConfig(catalog).replace(/model_catalog_json = "xingren-models\.json"\n/, ''));
+  assert.match(config, /api_key_model_discovery = true/);
+  assert.match(config, /model_catalog_url = "https:\/\/api\.aiphui\.top\/v1\/models"/);
+});
+
+test('GPT-6.3 Astra includes the published extended reasoning levels', () => {
+  const [model] = buildCodexCatalog([{ id: 'gpt-6.3-astra' }]).models;
+  assert.deepEqual(model.supported_reasoning_levels.map(({ effort }) => effort), [
+    'low', 'medium', 'high', 'xhigh', 'max',
+  ]);
+  assert.equal(model.default_reasoning_level, 'medium');
+  assert.equal(model.multi_agent_reasoning_effort, 'max');
 });
 
 test('exports exact authorized Gemini slugs with text-only capabilities', () => {

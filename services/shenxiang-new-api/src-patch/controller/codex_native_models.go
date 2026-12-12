@@ -76,6 +76,8 @@ func codexNativeModel(name string) gin.H {
 	}
 	efforts := []string{}
 	switch name {
+	case "gpt-6.3-astra":
+		efforts = []string{"low", "medium", "high", "xhigh", "max"}
 	case "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
 		"claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5":
 		efforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -119,6 +121,9 @@ func codexNativeModel(name string) gin.H {
 			// Match the default used by the Hydrogen Chat Completions bridge.
 			result["default_reasoning_level"] = "low"
 		}
+	}
+	if name == "gpt-6.3-astra" {
+		result["multi_agent_reasoning_effort"] = "max"
 	}
 	if gpt {
 		result["apply_patch_tool_type"] = "freeform"
