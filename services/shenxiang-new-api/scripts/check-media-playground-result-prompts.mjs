@@ -29,9 +29,10 @@ function main() {
     ? path.join(sourceRoot, 'web')
     : sourceRoot
   const classicPath = path.join(root, 'classic/src/pages/MediaPlayground/index.jsx')
+  const seedreamPath = path.join(path.dirname(classicPath), 'SeedreamPanel.jsx')
 
-  if (!fs.existsSync(classicPath)) {
-    return fail([`missing required file: ${classicPath}`])
+  for (const file of [classicPath, seedreamPath]) {
+    if (!fs.existsSync(file)) return fail([`missing required file: ${file}`])
   }
 
   const classic = readText(classicPath)
@@ -98,11 +99,16 @@ function main() {
 
   errors.push(
     ...missingMarkerErrors('result model reuse', classic, [
-      "API.get('/api/user/models', { params: { group } })",
+      /API\.get\('\/api\/user\/models', \{\s*params: \{ group \},\s*disableDuplicate: true,\s*skipErrorHandler: true,/,
+      'userGroup={userState.user.group}',
+      "useGroupModels(group === defaultGroup ? '' : group)",
       'const defaultGroup = IMAGE_GENERATION_GROUP.value',
-      'const imageModels = useGroupModels(defaultGroup)',
+      'const imageCatalog = useGroupModels(defaultGroup)',
+      'const imageModels = imageCatalog.models',
+      /buildSeedreamRequest\(form, urls\),\s*group: defaultGroup/,
+      'onClick={catalog.retry}',
       /const isImageModelAllowed = \(value\) =>\s*imageModels\?\.includes\(value\) === true/,
-      'if (!sourceModel || !isImageModelAllowed(hydratedSourceModelValue))',
+      /!isImageModelAllowed\(hydratedSourceModelValue\)\s*\|\|\s*\(!seedreamSource && !sourceModel\)/,
       'if (lockedEditModel && !isImageModelAllowed(lockedEditModel))',
       'async function loadResultImageModelValue(result)',
       'const sourceModelValue = resultImageModelValue(result)',
@@ -116,9 +122,45 @@ function main() {
   )
 
   errors.push(
+    ...missingMarkerErrors('result input replacement and limits', classic, [
+      'const limit = imageReferenceLimitFor(targetModel)',
+      'if (!replace && currentImages.length >= limit)',
+      /const base = replace\s*\? referenceFiles\.filter\(\(item\) => referenceMediaTypeOf\(item\) !== 'image'\)/,
+      'if (replace || targetModel !== imageModel) setMaskFile(null)',
+      'if (!applyImageResultFile(file, hydratedSourceModelValue, action))',
+      'const seedreamSource = hydratedSourceModelValue === SEEDREAM_MODEL',
+      'if (reuseImage && seedreamSource)',
+      "selectCreativeTask('seedream')",
+      'seedreamEditSourceRef.current(file, action, policy)',
+      'editSourceRef={seedreamEditSourceRef}',
+    ]),
+    ...missingMarkerErrors('Seedream result reuse', readText(seedreamPath), [
+      "const base = action === 'edit' ? [] : sources.edit",
+      "importFiles([file], 'edit', base, policy, file)",
+      'inspectFile(file, targetMode, t)',
+      '[targetMode]: [...base, ...checked]',
+    ]),
+    ...missingMarkerErrors('video result reuse', classic, [
+      'await appendVideoReferenceFile(result, ticket)',
+      'const targetCatalog = group === defaultGroup ? imageCatalog : videoCatalog',
+      'targetCatalog.models.includes(videoModel)',
+      "model.workflows.includes('image')",
+      'const policy = videoReferencePolicy(target)',
+      "const replaceImage = result.kind === 'image' && policy.maxFiles === 1",
+      'const references = filterReferenceItemsByPolicy(base, policy)',
+      'references.length >= policy.maxFiles',
+      'counts[result.kind] >= policy.limits[result.kind]',
+      /await loadMediaUploadPolicy\(target\.value, 'video_image'\);\s*if \(ticket !== reuseSequence\.current\) return;/,
+      /setVideoModel\(target\.value\);\s*selectCreativeTask\('video', 'image'\)/,
+      /reuseSequence\.current \+= 1;[\s\S]{0,160}?inspectedResultId,[\s\S]{0,220}?videoWorkflow,[\s\S]{0,200}?reversePromptFile,/,
+    ]),
+  )
+
+  errors.push(
     ...missingMarkerErrors('result model display', classic, [
       'model: submittedModelLabel,',
-      /className='mp-artwork-caption'[\s\S]{0,400}?result\.modelLabel \|\| kindLabel/,
+      /const label = \[kindLabel, result\.modelLabel, specification, createdLabel\]/,
+      /className='mp-artwork-caption'[\s\S]{0,400}?<span>\{specification\}<\/span>\s*<span>\{createdLabel\}<\/span>/,
       /resultModelLabel\(\s*inspectorResult,\s*activeImageModel,\s*activeVideoModel,?\s*\)/,
     ]),
   )

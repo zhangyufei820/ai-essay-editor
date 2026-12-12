@@ -96,7 +96,8 @@ body.mp-route-active
 .mp-artwork {
   position: relative;
   min-width: 0;
-  aspect-ratio: 1.12;
+  aspect-ratio: 1.25;
+  max-height: max(160px, calc((100dvh - 264px) / 3));
   border-radius: 15px;
   background: var(--mp-bg-preview);
   isolation: isolate;
@@ -127,20 +128,30 @@ body.mp-route-active
 }
 .mp-artwork-caption {
   position: absolute;
+  display: flex;
+  gap: 5px;
+  align-items: center;
   inset: auto 0 0;
   padding: 42px 13px 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: linear-gradient(transparent, rgb(0 0 0 / 68%));
+  background: linear-gradient(transparent, rgb(0 0 0 / 72%) 75%);
   color: #fff;
   font-size: 13px;
-  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.mp-artwork-caption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-artwork-caption span:last-child {
+  margin-left: auto;
+  font-size: 12px;
 }
 .mp-artwork-caption svg {
-  display: inline;
-  margin-right: 5px;
-  vertical-align: middle;
+  flex: none;
 }
 .mp-artwork-failed,
 .mp-preview-failure {
@@ -268,6 +279,7 @@ body.mp-route-active
   }
   .mp-artwork {
     aspect-ratio: 1;
+    max-height: none;
     border-radius: 12px;
   }
   .mp-artwork-caption {

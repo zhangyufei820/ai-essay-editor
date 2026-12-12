@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { studioPrice } from './studioLocale';
 import {
@@ -30,7 +30,7 @@ import {
   validateSeedreamImage,
 } from './seedream.js';
 import { ImagePlus, Sparkles } from 'lucide-react';
-import StudioFraming from './StudioFraming';
+import StudioFraming, { useStudioFrame } from './StudioFraming';
 import './SeedreamPanel.css';
 
 const MODES = {
@@ -143,7 +143,14 @@ function ReferenceThumbnail({ source, index, selected, onSelect }) {
   );
 }
 
-function OutputChoices({ label, name, options, selected, onSelect }) {
+function OutputChoices({
+  label,
+  name,
+  options,
+  selected,
+  onSelect,
+  renderAspect,
+}) {
   const { t } = useTranslation('studio');
   return (
     <fieldset className='sd-choices'>
@@ -158,7 +165,8 @@ function OutputChoices({ label, name, options, selected, onSelect }) {
               checked={value === selected}
               onChange={() => onSelect(value)}
             />
-            <span>
+            <span className={renderAspect ? 'mp-aspect-option' : undefined}>
+              {renderAspect?.(value)}
               {value === 'auto'
                 ? t('自动')
                 : value === 'custom'
@@ -195,6 +203,8 @@ function OutputSettings({ form, children }) {
 
 export default function SeedreamPanel({
   uploadPolicy,
+  editSourceRef,
+  renderAspect,
   onSubmit,
   submitting,
   taskMessage,
@@ -238,6 +248,7 @@ export default function SeedreamPanel({
   const quoteInputCount = isSplit ? 1 : fileCount;
   const quote = seedreamQuote(form, quoteInputCount);
   const source = files[sourceIndex];
+  const studioFrame = useStudioFrame(source?.file);
   const pixels = seedreamDimensions(form);
   const frame = isSplit ? source : pixels;
   const previewSize = frame ? `${frame.width}×${frame.height}` : '';
@@ -267,16 +278,27 @@ export default function SeedreamPanel({
     setMode(next);
   }
 
-  async function selectFiles(event) {
+  function selectFiles(event) {
     const picked = Array.from(event.target.files || []);
     event.target.value = '';
     if (!picked.length) return;
+    return importFiles(picked, mode, isSplit ? [] : files, uploadPolicy);
+  }
+
+  useImperativeHandle(editSourceRef, () => (file, action, policy) => {
+    changeMode('edit');
+    const base = action === 'edit' ? [] : sources.edit;
+    return importFiles([file], 'edit', base, policy, file);
+  });
+
+  async function importFiles(picked, targetMode, base, policy, selectedFile) {
+    const limits = limitsFor(targetMode, policy);
+    const inputFormats = SEEDREAM_INPUT_FORMATS[targetMode];
     const ticket = ++operation.current;
     setReading(true);
     setSubmitError('');
     setFileError('');
     try {
-      const base = isSplit ? [] : files;
       if (base.length + picked.length > limits.count)
         throw new Error(
           t('本次最多选择 {{limit}} 张图片，请减少张数。', {
@@ -308,7 +330,7 @@ export default function SeedreamPanel({
       for (const file of picked) {
         if (ticket !== operation.current) return;
         try {
-          checked.push(await inspectFile(file, mode, t));
+          checked.push(await inspectFile(file, targetMode, t));
         } catch (error) {
           throw new Error(
             t('{{name}}：{{reason}}', {
@@ -318,11 +340,13 @@ export default function SeedreamPanel({
           );
         }
       }
-      if (ticket === operation.current)
+      if (ticket === operation.current) {
         setSources((previous) => ({
           ...previous,
-          [mode]: [...base, ...checked],
+          [targetMode]: [...base, ...checked],
         }));
+        if (selectedFile) setSelectedReference(selectedFile);
+      }
     } catch (error) {
       if (ticket === operation.current) setFileError(error.message);
     } finally {
@@ -517,6 +541,7 @@ export default function SeedreamPanel({
                 label={t('画幅比例')}
                 name='seedream-aspect-ratio'
                 options={SEEDREAM_RATIOS}
+                renderAspect={renderAspect}
                 selected={form.aspectRatio}
                 onSelect={(aspectRatio) => update({ aspectRatio })}
               />
@@ -609,9 +634,13 @@ export default function SeedreamPanel({
                   : isSplit
                     ? t('开始拆图')
                     : t('生成图片')}
-                {!submitting &&
-                  quote &&
-                  ` · ${isSplit ? t('最高 {{price}}', { price: money(quote.totalUnits) }) : money(quote.totalUnits)}`}
+                {!submitting && quote && (
+                  <span className='mp-cost'>
+                    {isSplit
+                      ? t('最高 {{price}}', { price: money(quote.totalUnits) })
+                      : money(quote.totalUnits)}
+                  </span>
+                )}
               </span>
             </button>
             {submitting && (
@@ -655,7 +684,7 @@ export default function SeedreamPanel({
           ) : (
             <StudioFraming
               value={previewSize}
-              source={source?.file}
+              frame={studioFrame}
               onApply={mode === 'text' ? applySample : undefined}
             />
           )}

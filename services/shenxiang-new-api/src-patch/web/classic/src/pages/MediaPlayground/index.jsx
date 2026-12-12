@@ -50,7 +50,7 @@ import {
   ensureStudioLocale,
 } from './studioLocale';
 import { useNavigate } from 'react-router-dom';
-import { API, copy } from '../../helpers';
+import { API, copy, getUserIdFromLocalStorage } from '../../helpers';
 import { StatusContext } from '../../context/Status';
 import { UserContext } from '../../context/User';
 import { useThemePreference } from '../../context/Theme';
@@ -83,7 +83,8 @@ import {
   MAGI_2_CNY_PER_SECOND,
 } from '../../constants/tuziMediaPricing.js';
 import { generationQuote } from './generation-quote.js';
-import StudioFraming from './StudioFraming';
+import StudioFraming, { useStudioFrame } from './StudioFraming';
+import studioBrand from './studio-brand.webp';
 import {
   ArrowLeft,
   Image as ImageIcon,
@@ -815,7 +816,9 @@ const GROK_VIDEO_15_1080_PRICE_PER_CALL = 0.4;
 const GROK_46_VIDEO_PRICE_PER_SECOND = 0.1;
 const MOON25_B720_PRICE_PER_SECOND = 0.55;
 const SEEDANCE_LD17_PRICE_PER_CALL = 6.48;
-const MEDIA_RESULT_STORAGE_KEY = 'shenxiang-media-playground-results:v1';
+const LEGACY_MEDIA_RESULT_KEY = 'shenxiang-media-playground-results:v1';
+const mediaResultKey = (userId) =>
+  `shenxiang-media-playground-results:v2:${userId}`;
 const MEDIA_RESULT_TTL_MS = 72 * 60 * 60 * 1000;
 const VIDEO_LONG_WAIT_MS = 70 * 1000;
 const VIDEO_BACKGROUND_WAIT_MS = 10 * 60 * 1000;
@@ -867,6 +870,12 @@ function imageModelConfig(modelValue) {
   return IMAGE_MODELS.find((item) => item.value === modelValue) || null;
 }
 
+function imageReferenceLimitFor(model) {
+  if (model === FLUX_31_MODEL) return 1;
+  if (model === BANANA_3_MODEL) return BANANA_3_REFERENCE_LIMIT;
+  return IMAGE_EDIT_REFERENCE_LIMIT;
+}
+
 function videoModelConfig(modelValue) {
   return VIDEO_MODELS.find((item) => item.value === modelValue) || null;
 }
@@ -881,6 +890,8 @@ function resultImageModelValue(result) {
       '',
   ).trim();
   if (!raw) return '';
+  if (raw === '豆包绘图 5.5' || raw === t('豆包绘图 5.5'))
+    return SEEDREAM_MODEL;
   if (imageModelConfig(raw)) return raw;
   const byLabel = IMAGE_MODELS.find((item) => item.label === raw);
   return byLabel?.value || raw;
@@ -1791,8 +1802,8 @@ function toAspectRatioSelectOptions(values) {
   }));
 }
 
-function toResolutionSelectOptions(values) {
-  return values.map((value) => ({
+function toResolutionSelectOptions(values, banana3EightKEnabled) {
+  const options = values.map((value) => ({
     value,
     label:
       value === 'auto'
@@ -1801,6 +1812,15 @@ function toResolutionSelectOptions(values) {
           ? t('自定义')
           : String(value),
   }));
+  if (banana3EightKEnabled !== undefined) {
+    const customIndex = values.indexOf('custom');
+    options.splice(customIndex < 0 ? options.length : customIndex, 0, {
+      value: '8K',
+      label: banana3EightKEnabled ? t('8K 超高清') : t('8K · 待开放'),
+      disabled: !banana3EightKEnabled,
+    });
+  }
+  return options;
 }
 
 function sizeOptionLabel(value, model) {
@@ -1917,59 +1937,159 @@ function userFacingReversePromptError(error) {
 }
 
 function isPersistentMediaURL(url) {
-  if (!url) return false;
+  if (typeof url !== 'string') return false;
   return url.startsWith('/') || /^https?:\/\//i.test(url);
 }
 
-function restoreStoredResults() {
+function recentMediaResults(items) {
+  if (!Array.isArray(items)) return [];
+  const now = Date.now();
+  return items.filter(
+    (item) =>
+      typeof item?.id === 'string' &&
+      item.id &&
+      item.model !== SEEDREAM_MODEL &&
+      ['image', 'video'].includes(item.kind) &&
+      Number.isFinite(item.createdAt) &&
+      now - item.createdAt < MEDIA_RESULT_TTL_MS &&
+      isPersistentMediaURL(item.cachedUrl || item.url),
+  );
+}
+
+function restoreStoredResults(userId) {
   try {
-    const raw = window.localStorage.getItem(MEDIA_RESULT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const now = Date.now();
-    return parsed.filter((item) => {
-      const url = item?.cachedUrl || item?.url;
-      return (
-        item?.id &&
-        item.model !== SEEDREAM_MODEL &&
-        ['image', 'video'].includes(item.kind) &&
-        typeof item.createdAt === 'number' &&
-        now - item.createdAt < MEDIA_RESULT_TTL_MS &&
-        isPersistentMediaURL(url)
-      );
-    });
-  } catch (error) {
-    return [];
+    const saved = JSON.parse(
+      window.localStorage.getItem(mediaResultKey(userId)),
+    );
+    const cutoff = Date.now() - MEDIA_RESULT_TTL_MS;
+    return {
+      items: recentMediaResults(saved?.items),
+      legacyMigrated: saved?.legacyMigrated === true,
+      removed: Object.fromEntries(
+        Object.entries(saved?.removed || {}).filter(
+          ([, time]) => time > cutoff,
+        ),
+      ),
+    };
+  } catch {
+    return { items: [], legacyMigrated: false, removed: {} };
   }
 }
 
-function persistResults(results) {
+function legacyMediaTaskId(item) {
+  // Direct video responses sometimes carried the public ID only in the card ID or proxy URL.
+  const video = item.kind === 'video';
+  const prefix = video
+    ? 'video-'
+    : item.workflow === 'upscale'
+      ? 'upscale-'
+      : 'image-';
+  if (!item.id.startsWith(prefix)) return '';
+  const cardId = item.id.slice(prefix.length);
+  const proxyId =
+    video && item.url?.match?.(/\/v1\/videos\/([^/?#]+)\/content\b/)?.[1];
+  const taskId = item.taskId || proxyId || cardId;
+  if (
+    typeof taskId !== 'string' ||
+    (proxyId && proxyId !== taskId) ||
+    (cardId !== taskId && !(video && cardId.startsWith('direct-')))
+  )
+    return '';
+  return taskId.startsWith('direct-') ? '' : taskId;
+}
+
+async function restoreLegacyResults(userId, signal) {
+  // v1 was shared by all accounts on this browser. Never adopt it on first login.
+  const raw = window.localStorage.getItem(LEGACY_MEDIA_RESULT_KEY);
+  if (!raw) return [];
+  const candidates = new Map();
+  for (const item of recentMediaResults(JSON.parse(raw))) {
+    const taskId = legacyMediaTaskId(item);
+    if (taskId) candidates.set(taskId, item);
+  }
+  const confirmed = [];
+  const now = Date.now();
+  const pageSize = 100;
+  let pagesLeft = Infinity;
+  let pageNumber = 1;
+  while (candidates.size && pagesLeft > 0 && !signal.aborted) {
+    // On busy accounts look up individual IDs instead of paging through thousands of jobs.
+    const lookupId =
+      candidates.size === 1 || (pageNumber > 1 && pagesLeft >= candidates.size)
+        ? candidates.keys().next().value
+        : '';
+    const params = lookupId
+      ? { p: 1, task_id: lookupId }
+      : {
+          p: pageNumber,
+          // Include jobs submitted before the 72-hour result window.
+          start_timestamp: Math.floor((now - 2 * MEDIA_RESULT_TTL_MS) / 1000),
+          end_timestamp: Math.floor(now / 1000),
+        };
+    const response = await API.get('/api/task/self', {
+      params: { ...params, status: 'SUCCESS', page_size: pageSize },
+      signal,
+      disableDuplicate: true,
+      skipErrorHandler: true,
+    });
+    const page = response.data?.data;
+    if (
+      !response.data?.success ||
+      !Array.isArray(page?.items) ||
+      page.page !== params.p ||
+      !Number.isSafeInteger(page.total) ||
+      page.page_size !== pageSize ||
+      page.items.length !==
+        Math.min(pageSize, page.total - (page.page - 1) * pageSize)
+    ) {
+      throw new Error('Incomplete media history');
+    }
+    for (const task of page.items) {
+      const item = candidates.get(task.task_id);
+      if (!item || task.user_id !== userId || task.status !== 'SUCCESS')
+        continue;
+      const image = ['playground_image', 'playground_upscale'].includes(
+        task.platform,
+      );
+      if (image !== (item.kind === 'image')) continue;
+      confirmed.push(item);
+      candidates.delete(task.task_id);
+    }
+    if (lookupId) {
+      candidates.delete(lookupId);
+    } else {
+      pagesLeft = Math.ceil(page.total / pageSize) - pageNumber;
+      pageNumber += 1;
+    }
+  }
+  return confirmed;
+}
+
+function mergeRestoredResults(current, previous, removed) {
+  const ids = new Set(current.map((item) => item.id));
+  return [
+    ...current,
+    ...previous.filter((item) => !ids.has(item.id) && !removed[item.id]),
+  ];
+}
+
+function persistResults(userId, results, legacyMigrated, removed) {
   try {
-    const now = Date.now();
-    const storable = results
-      .filter(
-        (item) =>
-          item.model !== SEEDREAM_MODEL &&
-          now - (item.createdAt || now) < MEDIA_RESULT_TTL_MS,
-      )
+    const storable = recentMediaResults(results)
+      .slice(0, 60)
       .map((item) => {
         const durableUrl = item.cachedUrl || item.url;
-        if (!isPersistentMediaURL(durableUrl)) return null;
         return {
           ...item,
           url: isPersistentMediaURL(item.url) ? item.url : durableUrl,
           displayUrl: isPersistentMediaURL(item.displayUrl)
             ? item.displayUrl
             : durableUrl,
-          cachedUrl: item.cachedUrl,
         };
-      })
-      .filter(Boolean)
-      .slice(0, 60);
+      });
     window.localStorage.setItem(
-      MEDIA_RESULT_STORAGE_KEY,
-      JSON.stringify(storable),
+      mediaResultKey(userId),
+      JSON.stringify({ items: storable, legacyMigrated, removed }),
     );
   } catch (error) {
     // Local persistence is a convenience; generation should not fail if it is unavailable.
@@ -2196,12 +2316,12 @@ async function prepareImagesForUpload(files, policy, maskIndex = -1) {
   return { files: prepared, compressed };
 }
 
-async function uploadMediaFile(file, options = {}) {
+async function uploadMediaFile(sessionAPI, file, options = {}) {
   const form = new FormData();
   form.set('file', file);
   form.set('role', options.role || 'reference');
   form.set('metadata', JSON.stringify(options.metadata || {}));
-  const res = await API.post('/pg/media/upload', form, {
+  const res = await sessionAPI.post('/pg/media/upload', form, {
     params: {
       kind: options.kind || fileMediaType(file),
       model: options.model || '',
@@ -3801,7 +3921,10 @@ function ResultCard({
   };
 
   if (compact) {
-    const label = `${kindLabel} · ${result.modelLabel || fileLabel} · ${createdLabel}`;
+    const specification = result.actualSize || result.outputSpec || fileLabel;
+    const label = [kindLabel, result.modelLabel, specification, createdLabel]
+      .filter(Boolean)
+      .join(' · ');
     const download =
       result.downloadUrl ||
       (previewUnavailable ? originalUrl : displayUrl) ||
@@ -3840,9 +3963,8 @@ function ResultCard({
             {result.kind === 'video' && (
               <Play size={14} fill='currentColor' aria-hidden />
             )}
-            {result.workflow === 'upscale'
-              ? kindLabel
-              : result.modelLabel || kindLabel}
+            <span>{specification}</span>
+            <span>{createdLabel}</span>
           </span>
         </button>
         <label className='mp-artwork-check'>
@@ -4069,10 +4191,15 @@ function ResultCard({
 
 function useGroupModels(group) {
   const [loaded, setLoaded] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!group) return;
     let cancelled = false;
-    API.get('/api/user/models', { params: { group } })
+    API.get('/api/user/models', {
+      params: { group },
+      disableDuplicate: true,
+      skipErrorHandler: true,
+    })
       .then(({ data }) => {
         if (data?.success === false || !Array.isArray(data?.data))
           throw new Error();
@@ -4080,45 +4207,109 @@ function useGroupModels(group) {
       })
       .catch(() => {
         if (cancelled) return;
-        setLoaded({ group, models: [] });
-        Toast.error(t('模型列表加载失败，请刷新页面。'));
+        setLoaded({ group, models: null, failed: true });
       });
     return () => {
       cancelled = true;
     };
-  }, [group]);
-  return loaded?.group === group ? loaded?.models : null;
+  }, [group, attempt]);
+  const current = loaded?.group === group ? loaded : null;
+  return {
+    models: current?.models,
+    failed: current?.failed,
+    retry() {
+      setLoaded(null);
+      setAttempt((value) => value + 1);
+    },
+  };
 }
 
 const MediaPlayground = () => {
+  const [userState] = useContext(UserContext);
+  const identity = userState?.user?.id;
+  const userId = typeof identity === 'string' ? Number(identity) : identity;
+  const [accountChanged, setAccountChanged] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    function checkAccount(event) {
+      if (
+        event.type === 'storage' &&
+        event.key !== 'user' &&
+        event.key !== null
+      )
+        return;
+      if (Number(getUserIdFromLocalStorage()) !== userId)
+        setAccountChanged(true);
+    }
+    window.addEventListener('storage', checkAccount);
+    window.addEventListener('pageshow', checkAccount);
+    return () => {
+      window.removeEventListener('storage', checkAccount);
+      window.removeEventListener('pageshow', checkAccount);
+    };
+  }, [userId]);
+  useEffect(() => {
+    // Remount the application with the new account and its request headers.
+    if (accountChanged) window.location.reload();
+  }, [accountChanged]);
+  if (accountChanged || !Number.isSafeInteger(userId) || userId <= 0)
+    return null;
+  return (
+    <MediaPlaygroundSession
+      key={userId}
+      userId={userId}
+      userGroup={userState.user.group}
+    />
+  );
+};
+
+const MediaPlaygroundSession = ({ userId, userGroup }) => {
   useTranslation('studio');
   const language = i18n.language;
   ensureStudioLocale(language);
   const [isDark, setIsDark] = useThemePreference();
   const navigate = useNavigate();
   const [statusState] = useContext(StatusContext);
-  const [userState] = useContext(UserContext);
   const [mode, setMode] = useState('image');
   const [creativeTask, setCreativeTask] = useState('image-generate');
   const isSeedream = creativeTask === 'seedream';
   const usesStandardForm = !isSeedream && creativeTask !== 'upscale';
   const [seedreamDraftKey, setSeedreamDraftKey] = useState(0);
+  const seedreamEditSourceRef = useRef(null);
+  const reuseSequence = useRef(0);
   const [imageWorkflow, setImageWorkflow] = useState('generate');
   const [videoWorkflow, setVideoWorkflow] = useState('text');
   const [imageModel, setImageModel] = useState(IMAGE_MODELS[0].value);
   const [videoModel, setVideoModel] = useState(VIDEO_MODELS[0].value);
-  const [group, setGroup] = useState('');
-  const [groups, setGroups] = useState([]);
   const defaultGroup = IMAGE_GENERATION_GROUP.value;
-  const imageModels = useGroupModels(defaultGroup);
-  const videoModels = useGroupModels(group === defaultGroup ? '' : group);
-  const models =
-    mode === 'image' || group === defaultGroup ? imageModels : videoModels;
+  // Video dispatch uses the account group. Legacy groups share the default
+  // public video catalog and cannot be queried as public pricing groups.
+  const group = ['standard', 'pro', 'code', 'internal'].includes(userGroup)
+    ? defaultGroup
+    : userGroup || defaultGroup;
+  const imageCatalog = useGroupModels(defaultGroup);
+  const videoCatalog = useGroupModels(group === defaultGroup ? '' : group);
+  const imageModels = imageCatalog.models;
+  const catalog =
+    mode === 'image' || group === defaultGroup ? imageCatalog : videoCatalog;
+  const models = catalog.models;
   const seedreamAllowed = imageModels?.includes(SEEDREAM_MODEL);
   const reverseAllowed = imageModels?.includes(REVERSE_PROMPT_MODEL) === true;
   const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
   const promptTextareaRef = useRef(null);
   const pollingCancelledRef = useRef(false);
+  // Login can replace the shared client while a reference is being prepared.
+  const sessionClient = useRef(API).current;
+  const sessionAPI = {
+    post(url, data, options) {
+      if (
+        pollingCancelledRef.current ||
+        Number(getUserIdFromLocalStorage()) !== userId
+      )
+        throw new DOMException('Session ended', 'AbortError');
+      return sessionClient.post(url, data, options);
+    },
+  };
   const imageEditModelLockRef = useRef('');
   const [mentionState, setMentionState] = useState({
     visible: false,
@@ -4162,8 +4353,12 @@ const MediaPlayground = () => {
   const [mediaUploadPolicy, setMediaUploadPolicy] = useState(
     DEFAULT_MEDIA_UPLOAD_POLICY,
   );
-  const [results, setResults] = useState([]);
-  const [resultsLoaded, setResultsLoaded] = useState(false);
+  const [initialCache] = useState(() => restoreStoredResults(userId));
+  const [results, setResults] = useState(initialCache.items);
+  const [legacyMigrated, setLegacyMigrated] = useState(
+    initialCache.legacyMigrated,
+  );
+  const removedResults = useRef(initialCache.removed);
   const [selectedResultIds, setSelectedResultIds] = useState([]);
   const [inspectedResultId, setInspectedResultId] = useState(null);
   const galleryTrigger = useRef(null);
@@ -4249,8 +4444,6 @@ const MediaPlayground = () => {
   const effectiveGroup =
     mode === 'image' ? IMAGE_GENERATION_GROUP.value : group;
   const reversePromptGroup = IMAGE_GENERATION_GROUP.value;
-  const visibleGroupOptions =
-    mode === 'image' ? [IMAGE_GENERATION_GROUP] : groups;
   const defaultNegativePrompt = defaultNegativePromptForMode(mode);
   const supportsNegativePrompt =
     !fixedMediaParameters &&
@@ -4352,12 +4545,7 @@ const MediaPlayground = () => {
     ],
   );
   const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
-  const imageReferenceLimit =
-    imageModel === BANANA_3_MODEL
-      ? BANANA_3_REFERENCE_LIMIT
-      : flux31Selected
-        ? 1
-        : IMAGE_EDIT_REFERENCE_LIMIT;
+  const imageReferenceLimit = imageReferenceLimitFor(imageModel);
   const referenceFileLimit =
     mode === 'image'
       ? imageReferenceLimit
@@ -4435,7 +4623,7 @@ const MediaPlayground = () => {
   const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
   const banana3EightKEnabled =
     banana3EightKStatus === true ||
-    (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
+    (banana3EightKStatus === false && userId === 1);
 
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price =
@@ -4467,9 +4655,7 @@ const MediaPlayground = () => {
         )
       : '';
   const inspectorImagePixelLabel =
-    inspectorResult?.actualSize ||
-    inspectorResult?.requestedSize ||
-    imagePixelLabel;
+    inspectorResult?.actualSize || inspectorResult?.requestedSize || '—';
   const imageDisplayRatio =
     mode === 'image' &&
     (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
@@ -4639,25 +4825,6 @@ const MediaPlayground = () => {
   }
 
   useEffect(() => {
-    API.get('/api/user/self/groups')
-      .then((res) => {
-        const data = res.data?.data || {};
-        const options = Object.entries(data).map(([value, info]) => ({
-          label: info?.desc || value,
-          value,
-        }));
-        setGroups(options);
-        setGroup(
-          (current) =>
-            current ||
-            (data[defaultGroup] ? defaultGroup : options[0]?.value) ||
-            '',
-        );
-      })
-      .catch(() => {});
-  }, [defaultGroup]);
-
-  useEffect(() => {
     const loadedEntry = webBuildEntryFromHtml(
       document.documentElement.outerHTML,
     );
@@ -4808,14 +4975,31 @@ const MediaPlayground = () => {
   }, [activeVideoModel, mode, videoWorkflow]);
 
   useEffect(() => {
-    setResults(restoreStoredResults());
-    setResultsLoaded(true);
-  }, []);
+    if (legacyMigrated) return undefined;
+    const controller = new AbortController();
+    restoreLegacyResults(userId, controller.signal)
+      .then((previous) => {
+        if (controller.signal.aborted) return;
+        if (previous.length) {
+          setResults((current) =>
+            mergeRestoredResults(current, previous, removedResults.current),
+          );
+        }
+        setLegacyMigrated(true);
+      })
+      .catch(() => {
+        // Keep v1 untouched and retry on the next visit after a failed lookup.
+      });
+    return () => controller.abort();
+  }, [userId, legacyMigrated]);
 
   useEffect(() => {
     if (!seedreamAllowed) return undefined;
     let cancelled = false;
-    API.get('/pg/images/tasks', { skipErrorHandler: true })
+    API.get('/pg/images/tasks', {
+      skipErrorHandler: true,
+      disableDuplicate: true,
+    })
       .then((response) => {
         const items = response.data?.data?.items;
         if (cancelled || !Array.isArray(items)) return;
@@ -4830,13 +5014,9 @@ const MediaPlayground = () => {
           )
           .filter(Boolean);
         if (previous.length)
-          setResults((current) => {
-            const ids = new Set(current.map((item) => item.id));
-            return [
-              ...current,
-              ...previous.filter((item) => !ids.has(item.id)),
-            ];
-          });
+          setResults((current) =>
+            mergeRestoredResults(current, previous, removedResults.current),
+          );
       })
       .catch(() => {});
     return () => {
@@ -4852,9 +5032,8 @@ const MediaPlayground = () => {
   }, []);
 
   useEffect(() => {
-    if (!resultsLoaded) return;
-    persistResults(results);
-  }, [results, resultsLoaded]);
+    persistResults(userId, results, legacyMigrated, removedResults.current);
+  }, [userId, results, legacyMigrated]);
 
   useEffect(() => {
     if ((!submitting && !videoPolling) || !submitStartedAt) {
@@ -5283,7 +5462,7 @@ const MediaPlayground = () => {
   async function cacheMedia(result) {
     if (!result.url) return result;
     try {
-      const res = await API.post(
+      const res = await sessionAPI.post(
         '/pg/media/cache',
         { url: result.url, kind: result.kind },
         { skipErrorHandler: true },
@@ -5332,7 +5511,7 @@ const MediaPlayground = () => {
         );
       }
     }
-    const uploaded = await uploadMediaFile(file, {
+    const uploaded = await uploadMediaFile(sessionAPI, file, {
       kind: mediaType,
       model: videoModel,
       workflow: `video_${videoWorkflow}`,
@@ -5365,7 +5544,7 @@ const MediaPlayground = () => {
         }),
       );
     }
-    const uploaded = await uploadMediaFile(uploadFile, {
+    const uploaded = await uploadMediaFile(sessionAPI, uploadFile, {
       kind: 'image',
       model: REVERSE_PROMPT_MODEL,
       workflow: 'reverse_prompt',
@@ -5405,7 +5584,7 @@ const MediaPlayground = () => {
     try {
       const imageUrl = await cacheReversePromptImage(reversePromptFile);
       setReversePromptMessage(t('图片已上传，正在反推两套可生成提示词...'));
-      const res = await API.post(
+      const res = await sessionAPI.post(
         '/pg/chat/completions',
         {
           model: REVERSE_PROMPT_MODEL,
@@ -5746,7 +5925,7 @@ const MediaPlayground = () => {
       const preparedReferences = prepared.files.slice(0, sourceFiles.length);
       const uploadedReferences = await Promise.all(
         preparedReferences.map((file, index) =>
-          uploadMediaFile(file, {
+          uploadMediaFile(sessionAPI, file, {
             kind: 'image',
             model: submittedModel,
             workflow: 'image_edit',
@@ -5762,6 +5941,7 @@ const MediaPlayground = () => {
       let uploadedMask = null;
       if (activeMask) {
         uploadedMask = await uploadMediaFile(
+          sessionAPI,
           prepared.files[prepared.files.length - 1],
           {
             kind: 'image',
@@ -5777,12 +5957,16 @@ const MediaPlayground = () => {
         image_urls: uploadedReferences.map((item) => item.url),
         ...(uploadedMask?.url ? { mask_url: uploadedMask.url } : {}),
       };
-      response = await API.post('/pg/images/tasks/edits', storedRequest, {
-        skipErrorHandler: true,
-        timeout: IMAGE_REQUEST_TIMEOUT_MS,
-      });
+      response = await sessionAPI.post(
+        '/pg/images/tasks/edits',
+        storedRequest,
+        {
+          skipErrorHandler: true,
+          timeout: IMAGE_REQUEST_TIMEOUT_MS,
+        },
+      );
     } else {
-      response = await API.post(
+      response = await sessionAPI.post(
         '/pg/images/tasks/generations',
         effectiveRequestPayload,
         {
@@ -5808,7 +5992,7 @@ const MediaPlayground = () => {
     try {
       const urls = [];
       for (const [index, file] of files.entries()) {
-        const upload = await uploadMediaFile(file, {
+        const upload = await uploadMediaFile(sessionAPI, file, {
           kind: 'image',
           model: SEEDREAM_MODEL,
           workflow: 'image_edit',
@@ -5820,11 +6004,15 @@ const MediaPlayground = () => {
           throw new Error(t('这张参考图暂时无法供模型读取，请稍后重试。'));
         urls.push(toAbsoluteMediaURL(publicURL));
       }
-      const body = buildSeedreamRequest(form, urls);
-      const response = await API.post('/pg/images/tasks/generations', body, {
-        skipErrorHandler: true,
-        timeout: IMAGE_REQUEST_TIMEOUT_MS,
-      });
+      const body = { ...buildSeedreamRequest(form, urls), group: defaultGroup };
+      const response = await sessionAPI.post(
+        '/pg/images/tasks/generations',
+        body,
+        {
+          skipErrorHandler: true,
+          timeout: IMAGE_REQUEST_TIMEOUT_MS,
+        },
+      );
       await finishImageSubmission(
         response,
         body.prompt || '',
@@ -6056,6 +6244,7 @@ const MediaPlayground = () => {
       if (status === 'completed') {
         const result = imageTaskToResult(res.data.data);
         if (!result) throw new Error(t('图像任务完成但没有返回持久化图片。'));
+        delete removedResults.current[result.id];
         setResults((prev) => [
           result,
           ...prev.filter((item) => item.id !== result.id),
@@ -6261,7 +6450,7 @@ const MediaPlayground = () => {
     if (promptCharacterCount(submittedPrompt) > promptLimit) {
       throw new Error(promptLengthError(promptLimit));
     }
-    const res = await API.post('/pg/videos', payload, {
+    const res = await sessionAPI.post('/pg/videos', payload, {
       skipErrorHandler: true,
     });
     if (res.data?.error?.message) throw new Error(res.data.error.message);
@@ -6455,10 +6644,17 @@ const MediaPlayground = () => {
     }
   }
 
+  function removeResults(ids) {
+    const now = Date.now();
+    for (const id of ids) removedResults.current[id] = now;
+    setResults((current) => current.filter((item) => !ids.includes(item.id)));
+    setSelectedResultIds((current) =>
+      current.filter((id) => !ids.includes(id)),
+    );
+  }
   const handleRemoveResult = (id) => {
     returnToGallery();
-    setResults((prev) => prev.filter((item) => item.id !== id));
-    setSelectedResultIds((prev) => prev.filter((item) => item !== id));
+    removeResults([id]);
   };
   const inspectorResultPreview = inspectorResult
     ? getPreviewURLs(inspectorResult)[0] || ''
@@ -6487,14 +6683,7 @@ const MediaPlayground = () => {
       okText: selected ? t('移除') : t('清空'),
       cancelText: t('取消'),
       okType: 'danger',
-      onOk: () => {
-        setResults((current) =>
-          current.filter((item) => !ids.includes(item.id)),
-        );
-        setSelectedResultIds((current) =>
-          current.filter((id) => !ids.includes(id)),
-        );
-      },
+      onOk: () => removeResults(ids),
     });
   }
   const toggleResultSelection = (id) => {
@@ -6520,7 +6709,11 @@ const MediaPlayground = () => {
 
   function scrollWorkbenchTo(id) {
     window.requestAnimationFrame(() => {
-      document.getElementById(id)?.scrollIntoView({
+      const target = document.getElementById(id);
+      const error = target
+        ?.closest('#mp-editor')
+        ?.querySelector('.mp-catalog-error');
+      (error || target)?.scrollIntoView({
         behavior: getWorkbenchScrollBehavior(),
         block: 'start',
       });
@@ -6590,96 +6783,116 @@ const MediaPlayground = () => {
     scrollWorkbenchTo('mp-task-workbench');
   }
 
-  function appendImageReferenceFile(file, successMessage) {
-    if (!file) return false;
+  function applyImageResultFile(file, targetModel, action) {
     if (fileMediaType(file) !== 'image') {
       Toast.warning(t('当前区域只支持图片素材。'));
       return false;
     }
-    const budgetError = referenceUploadBudgetError(
-      [...visibleReferenceFiles, file, visibleMaskFile],
-      mediaUploadPolicy,
+    const replace = action === 'edit';
+    const currentImages = referenceFiles.filter(
+      (item) => referenceMediaTypeOf(item) === 'image',
     );
-    if (budgetError) {
-      Toast.error(budgetError);
-      return false;
-    }
-    if (visibleReferenceFiles.length >= imageReferenceLimit) {
+    const limit = imageReferenceLimitFor(targetModel);
+    if (!replace && currentImages.length >= limit) {
       Toast.warning(
         t('最多支持上传 {{imageReferenceLimit}} 张参考图。', {
-          imageReferenceLimit,
+          imageReferenceLimit: limit,
         }),
       );
       return false;
     }
-    setReferenceFiles((current) => {
-      const currentImages = current.filter(
-        (item) => referenceMediaTypeOf(item) === 'image',
-      );
-      if (currentImages.length >= imageReferenceLimit) return current;
-      const counters = nextReferenceCounters(current);
-      return [...current, createReferenceItem(file, counters)];
-    });
-    if (successMessage) Toast.success(successMessage);
+    const base = replace
+      ? referenceFiles.filter((item) => referenceMediaTypeOf(item) !== 'image')
+      : referenceFiles;
+    setReferenceFiles([
+      ...base,
+      createReferenceItem(file, nextReferenceCounters(base)),
+    ]);
+    if (replace || targetModel !== imageModel) setMaskFile(null);
     return true;
   }
 
-  function appendVideoReferenceFile(file, successMessage) {
-    if (!file) return false;
-    const imageOnlyWorkflow =
-      videoWorkflow === 'first-last' ||
-      magi2Selected ||
-      videoModel === 'seedance-sd2-fast-720p';
-    const type = fileMediaType(file);
+  async function appendVideoReferenceFile(result, ticket) {
+    // The inspector can be open in any workflow, including an image-only draft.
+    const targetCatalog = group === defaultGroup ? imageCatalog : videoCatalog;
+    if (!targetCatalog.models) {
+      if (targetCatalog.failed) {
+        targetCatalog.retry();
+        Toast.warning(t('模型列表加载失败'));
+      } else {
+        Toast.info(t('处理中…'));
+      }
+      return;
+    }
+    const acceptsReferences = (model) =>
+      !model.workflows || model.workflows.includes('image');
+    const target = targetCatalog.models.includes(videoModel)
+      ? activeVideoModel
+      : VIDEO_MODELS.find(
+          (model) =>
+            targetCatalog.models.includes(model.value) &&
+            acceptsReferences(model) &&
+            videoReferencePolicy(model).allowedTypes.includes(result.kind),
+        );
+    if (!target) {
+      Toast.warning(t('当前用户分组暂未开放这个模型。'));
+      return;
+    }
+    const policy = videoReferencePolicy(target);
     if (
-      !videoRefPolicy.allowedTypes.includes(type) ||
-      (imageOnlyWorkflow && type !== 'image')
+      !acceptsReferences(target) ||
+      !policy.allowedTypes.includes(result.kind)
     ) {
       Toast.warning(
-        t('当前视频模型支持 {{limit}}。', { limit: videoRefPolicy.limitLabel }),
+        t('当前视频模型支持 {{limit}}。', {
+          limit: acceptsReferences(target) ? policy.limitLabel : t('文生视频'),
+        }),
       );
-      return false;
+      return;
     }
-    const budgetError = referenceUploadBudgetError(
-      [...visibleReferenceFiles, file, visibleLastFrameFile],
-      mediaUploadPolicy,
-    );
-    if (budgetError) {
-      Toast.error(budgetError);
-      return false;
-    }
-    const counts = videoReferenceCounts(visibleReferenceFiles);
+
+    const replaceImage = result.kind === 'image' && policy.maxFiles === 1;
+    const base = replaceImage
+      ? referenceFiles.filter((item) => referenceMediaTypeOf(item) !== 'image')
+      : referenceFiles;
+    const references = filterReferenceItemsByPolicy(base, policy);
+    const counts = videoReferenceCounts(references);
     if (
-      visibleReferenceFiles.length >= referenceFileLimit ||
-      counts[type] >= (videoRefPolicy.limits[type] || 0)
+      references.length >= policy.maxFiles ||
+      counts[result.kind] >= policy.limits[result.kind]
     ) {
       Toast.warning(
         t('当前视频模型最多支持 {{limit}}。', {
-          limit: videoRefPolicy.limitLabel,
+          limit: policy.limitLabel,
         }),
       );
-      return false;
+      return;
     }
-    setReferenceFiles((current) => {
-      const candidates = imageOnlyWorkflow
-        ? current.filter((item) => referenceMediaTypeOf(item) === 'image')
-        : current;
-      const activeReferences = filterReferenceItemsByPolicy(
-        candidates,
-        videoRefPolicy,
-      );
-      const currentCounts = videoReferenceCounts(activeReferences);
-      if (
-        activeReferences.length >= referenceFileLimit ||
-        currentCounts[type] >= (videoRefPolicy.limits[type] || 0)
-      ) {
-        return current;
-      }
-      const counters = nextReferenceCounters(current);
-      return [...current, createReferenceItem(file, counters)];
-    });
-    if (successMessage) Toast.success(successMessage);
-    return true;
+
+    const file = await resultMediaFile(result, 'video');
+    if (ticket !== reuseSequence.current) return;
+    if (fileMediaType(file) !== result.kind)
+      throw new Error(t('结果文件暂时无法读取，请下载后手动上传。'));
+    const uploadPolicy =
+      mediaUploadPolicy.model === target.value &&
+      mediaUploadPolicy.workflow === 'video_image'
+        ? mediaUploadPolicy
+        : await loadMediaUploadPolicy(target.value, 'video_image');
+    if (ticket !== reuseSequence.current) return;
+    const budgetError = referenceUploadBudgetError(
+      [...references, file],
+      uploadPolicy,
+    );
+    if (budgetError) return Toast.error(budgetError);
+    setReferenceFiles([
+      ...base,
+      createReferenceItem(file, nextReferenceCounters(base)),
+    ]);
+    if (replaceImage) setMaskFile(null);
+    setVideoModel(target.value);
+    selectCreativeTask('video', 'image');
+    Toast.success(t('已加入视频参考素材。'));
+    scrollWorkbenchTo('mp-assets-workbench');
   }
 
   async function loadResultImageModelValue(result) {
@@ -6727,17 +6940,46 @@ const MediaPlayground = () => {
     setImageWorkflow('edit');
   }
 
+  // A slow download must not replace a newer draft, selection or permission set.
+  useEffect(
+    () => () => {
+      reuseSequence.current += 1;
+    },
+    [
+      creativeTask,
+      inspectedResultId,
+      resultFilter,
+      resultViewMode,
+      imageModel,
+      imageModels,
+      videoModel,
+      videoWorkflow,
+      group,
+      videoCatalog.models,
+      referenceFiles,
+      lastFrameFile,
+      maskFile,
+      reversePromptFile,
+      seedreamDraftKey,
+    ],
+  );
+
   async function reuseResultMedia(result, action) {
+    const ticket = ++reuseSequence.current;
     try {
+      if (action === 'video') {
+        await appendVideoReferenceFile(result, ticket);
+        return;
+      }
+      const reuseImage = action === 'edit' || action === 'reference';
       const sourceModelValue = resultImageModelValue(result);
       const hydratedSourceModelValue =
         sourceModelValue ||
-        (action === 'edit' || action === 'reference'
-          ? await loadResultImageModelValue(result)
-          : '');
+        (reuseImage ? await loadResultImageModelValue(result) : '');
+      if (ticket !== reuseSequence.current) return;
       const sourceModel = imageModelConfig(hydratedSourceModelValue);
-      const targetImageModel = sourceModel || activeImageModel;
-      if (action === 'edit' || action === 'reference') {
+      const seedreamSource = hydratedSourceModelValue === SEEDREAM_MODEL;
+      if (reuseImage) {
         if (!hydratedSourceModelValue) {
           Toast.warning(
             t(
@@ -6746,14 +6988,34 @@ const MediaPlayground = () => {
           );
           return;
         }
-        if (!sourceModel || !isImageModelAllowed(hydratedSourceModelValue)) {
+        if (
+          !isImageModelAllowed(hydratedSourceModelValue) ||
+          (!seedreamSource && !sourceModel)
+        ) {
           Toast.warning(t('原结果模型当前不可用，请先手动选择可用模型。'));
           return;
         }
-        if (!targetImageModel.edit) {
+        if (!seedreamSource && !sourceModel.edit) {
           Toast.warning(t('当前模型不支持图片编辑，请先更换模型。'));
           return;
         }
+      }
+      const file = await resultMediaFile(result, action);
+      if (ticket !== reuseSequence.current) return;
+      if (reuseImage && seedreamSource) {
+        const policy = await loadMediaUploadPolicy(
+          SEEDREAM_MODEL,
+          'image_edit',
+        );
+        if (ticket !== reuseSequence.current || !seedreamEditSourceRef.current)
+          return;
+        selectCreativeTask('seedream');
+        await seedreamEditSourceRef.current(file, action, policy);
+        return;
+      }
+      if (reuseImage) {
+        if (!applyImageResultFile(file, hydratedSourceModelValue, action))
+          return;
         imageEditModelLockRef.current = hydratedSourceModelValue;
         if (imageModel !== hydratedSourceModelValue) {
           setImageModel(hydratedSourceModelValue);
@@ -6761,29 +7023,13 @@ const MediaPlayground = () => {
             t('已切回原结果模型：{{model}}', { model: sourceModel.label }),
           );
         }
-      }
-      const file = await resultMediaFile(result, action);
-      if (action === 'edit') {
         activateImageEditWorkflow();
-        if (appendImageReferenceFile(file, t('已放入编辑源图。'))) {
-          scrollWorkbenchTo('mp-assets-workbench');
-        }
-        return;
-      }
-      if (action === 'reference') {
-        activateImageEditWorkflow();
-        if (
-          appendImageReferenceFile(file, t('已作为图生图参考放入编辑源图。'))
-        ) {
-          scrollWorkbenchTo('mp-assets-workbench');
-        }
-        return;
-      }
-      if (action === 'video') {
-        selectCreativeTask('video', 'image');
-        if (appendVideoReferenceFile(file, t('已加入视频参考素材。'))) {
-          scrollWorkbenchTo('mp-assets-workbench');
-        }
+        Toast.success(
+          action === 'edit'
+            ? t('已放入编辑源图。')
+            : t('已作为图生图参考放入编辑源图。'),
+        );
+        scrollWorkbenchTo('mp-assets-workbench');
         return;
       }
       if (action === 'reverse') {
@@ -6797,6 +7043,7 @@ const MediaPlayground = () => {
         Toast.success(t('已放入反推图。'));
       }
     } catch (error) {
+      if (ticket !== reuseSequence.current) return;
       Toast.error(
         generationErrorMessage(error) || t('结果复用失败，请下载后手动上传。'),
       );
@@ -6968,6 +7215,19 @@ const MediaPlayground = () => {
         : null;
   const previewVisible =
     usesStandardForm && !inspectorResult && (showPreview ?? !results.length);
+  const studioFrame = useStudioFrame(frameSource);
+  const frameRef = useRef(null);
+  function openFramePreview() {
+    setInspectedResultId(null);
+    setShowPreview(true);
+    window.requestAnimationFrame(() => {
+      frameRef.current?.focus({ preventScroll: true });
+      frameRef.current?.scrollIntoView({
+        block: 'center',
+        behavior: getWorkbenchScrollBehavior(),
+      });
+    });
+  }
   const modes = [
     {
       key: 'image-generate',
@@ -7091,7 +7351,7 @@ const MediaPlayground = () => {
             <ArrowLeft size={19} aria-hidden />
           </Button>
           <div className='mp-topbar-title-block'>
-            <img className='mp-site-logo' src='/logo.png' alt={t('星人')} />
+            <img className='mp-site-logo' src={studioBrand} alt={t('星人')} />
             <div>
               <strong>{t('媒体工坊')}</strong>
             </div>
@@ -7205,6 +7465,15 @@ const MediaPlayground = () => {
                 )}
               </div>
             </nav>
+            {usesStandardForm && catalog.failed && (
+              <div className='mp-catalog-error' role='alert'>
+                {t('模型列表加载失败')}
+                <button type='button' onClick={catalog.retry}>
+                  <IconRefresh aria-hidden />
+                  {t('重试')}
+                </button>
+              </div>
+            )}
             {usesStandardForm && creativeTask !== 'reverse' ? (
               <div
                 className='mp-studio-model'
@@ -7221,6 +7490,27 @@ const MediaPlayground = () => {
                   }}
                   mode={mode}
                 />
+                <button
+                  type='button'
+                  className='mp-frame-shortcut'
+                  aria-label={t('画幅预览')}
+                  onClick={openFramePreview}
+                >
+                  <img
+                    src={studioFrame.sourceUrl || studioFrame.example.thumbnail}
+                    srcSet={
+                      studioFrame.sourceUrl
+                        ? undefined
+                        : `${studioFrame.example.thumbnail} 272w, ${studioFrame.example.medium} ${studioFrame.example.mediumWidth}w, ${studioFrame.example.retina} ${studioFrame.example.retinaWidth}w, ${studioFrame.example.image} 1440w`
+                    }
+                    sizes='(max-width: 979px) calc(100vw - 24px), 1px'
+                    alt=''
+                  />
+                  <span>
+                    {studioFrame.sourceUrl ? t('参考图') : t('示例图')}
+                  </span>
+                  <ScanText size={17} aria-hidden />
+                </button>
               </div>
             ) : creativeTask === 'upscale' ? (
               <a
@@ -7238,6 +7528,7 @@ const MediaPlayground = () => {
               source={upscaleSource}
               resetKey={upscaleResetKey}
               onResult={(result) => {
+                if (removedResults.current[result.id]) return;
                 setResults((current) => [
                   result,
                   ...current.filter((item) => item.id !== result.id),
@@ -7254,6 +7545,8 @@ const MediaPlayground = () => {
               {seedreamAllowed && (
                 <SeedreamPanel
                   key={seedreamDraftKey}
+                  renderAspect={aspectRatioPreview}
+                  editSourceRef={seedreamEditSourceRef}
                   uploadPolicy={mediaUploadPolicy}
                   onSubmit={submitSeedream}
                   submitting={submitting}
@@ -7493,22 +7786,12 @@ const MediaPlayground = () => {
                           <OptionChips
                             label={t('尺寸')}
                             value={resolution}
-                            options={[
-                              ...toResolutionSelectOptions(
-                                activeImageModel.resolutions,
-                              ),
-                              ...(banana3Selected
-                                ? [
-                                    {
-                                      value: '8K',
-                                      label: banana3EightKEnabled
-                                        ? t('8K 超高清')
-                                        : t('8K · 待开放'),
-                                      disabled: !banana3EightKEnabled,
-                                    },
-                                  ]
-                                : []),
-                            ]}
+                            options={toResolutionSelectOptions(
+                              activeImageModel.resolutions,
+                              banana3Selected
+                                ? banana3EightKEnabled
+                                : undefined,
+                            )}
                             onChange={setResolution}
                             agentKey='media-resolution'
                             className='mp-param-control'
@@ -7658,17 +7941,6 @@ const MediaPlayground = () => {
                             />
                           </>
                         )}
-                        {mode === 'video' &&
-                        activeVideoModel.supportsAdvancedVideoParams !==
-                          false ? (
-                          <NativeSelect
-                            label={t('分组')}
-                            value={effectiveGroup}
-                            options={visibleGroupOptions}
-                            onChange={setGroup}
-                            agentKey='media-group'
-                          />
-                        ) : null}
                         {showImageCustomSize ? (
                           <label
                             className='mp-field'
@@ -7810,6 +8082,21 @@ const MediaPlayground = () => {
                                 customSizeError || banana3EightKSubmitError,
                               ) ||
                               promptOverLimit
+                        }
+                        aria-label={
+                          creativeTask === 'reverse'
+                            ? t('开始反推')
+                            : `${t(
+                                mode === 'video'
+                                  ? '立即生成视频'
+                                  : '立即生成图片',
+                              )}${
+                                modelAllowed && quote
+                                  ? ` — ${t('预计 {{price}}', {
+                                      price: studioPrice(quote),
+                                    })}`
+                                  : ''
+                              }`
                         }
                         className='mp-generate-main-button mp-btn-primary'
                         onClick={
@@ -7990,7 +8277,8 @@ const MediaPlayground = () => {
                       ? imageDisplayRatio
                       : size
                 }
-                source={frameSource}
+                frame={studioFrame}
+                frameRef={frameRef}
                 video={mode === 'video'}
                 onApply={creativeTask === 'reverse' ? undefined : applySample}
               />

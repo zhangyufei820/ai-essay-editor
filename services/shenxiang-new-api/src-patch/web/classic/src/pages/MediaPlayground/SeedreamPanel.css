@@ -1,5 +1,4 @@
 .mp-seedream {
-  container: seedream / inline-size;
   color: var(--mp-text-primary);
   font-size: 14px;
   line-height: 1.5;
@@ -8,28 +7,50 @@
 
 .mp-seedream .sd-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(396px, 39%, 560px);
-  grid-template-areas: 'preview controls';
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 24px;
+  gap: 16px;
 }
 
 .mp-seedream .sd-main {
-  grid-area: controls;
   min-width: 0;
   display: grid;
-  gap: 14px;
-  padding: 18px;
+  gap: 12px;
+  padding: 14px;
   border: 1px solid var(--mp-border-subtle);
-  border-radius: var(--mp-radius-lg);
+  border-radius: 18px;
   background: var(--mp-bg-card);
+  box-shadow: var(--mp-shadow-card);
 }
 
 .mp-seedream .sd-framing {
-  grid-area: preview;
-  position: sticky;
-  top: 0;
   min-width: 0;
+}
+
+body.mp-route-active .mp-page .sd-framing > .mp-studio-framing {
+  grid-template-rows: auto clamp(225px, 71vw, 395px) auto auto;
+}
+
+/* Share the workbench's preview track. When it shows results the sample
+   stays in the editor flow, where it remains available for reference edits. */
+@media (min-width: 980px) {
+  .mp-workbench.is-seedream[data-has-results='false'] {
+    position: relative;
+  }
+  .mp-workbench.is-seedream[data-has-results='false'] .sd-framing {
+    position: absolute;
+    inset: 0;
+    grid-area: inspector;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  body.mp-route-active
+    .mp-page
+    .is-seedream[data-has-results='false']
+    .sd-framing
+    > .mp-studio-framing {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
 }
 
 .mp-seedream .sd-blank-frame {
@@ -119,12 +140,13 @@
   cursor: pointer;
 }
 
-.mp-seedream :is(.sd-modes, .sd-options) span {
+.mp-seedream :is(.sd-modes, .sd-options) label > span {
   display: grid;
   place-items: center;
-  min-height: 36px;
-  border: 1px solid var(--mp-border-subtle);
-  border-radius: var(--mp-radius-sm);
+  min-height: 40px;
+  height: 100%;
+  border: 1px solid transparent;
+  border-radius: 9px;
   color: var(--mp-text-secondary);
   font-size: 13px;
   font-weight: 550;
@@ -133,11 +155,24 @@
   line-height: 1.25;
 }
 
-.mp-seedream .sd-modes span {
-  border-color: transparent;
+.mp-seedream .sd-options label > span {
+  background: var(--mp-bg-elevated);
 }
-.mp-seedream :is(.sd-modes, .sd-options) label:hover span {
+.mp-seedream .sd-options label > .mp-aspect-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.15;
+}
+.mp-seedream .sd-options .mp-aspect-preview {
+  zoom: 0.7;
+}
+.mp-seedream .sd-modes label:hover input:not(:checked) + span {
   background: var(--mp-accent-soft);
+}
+.mp-seedream .sd-options label:hover input:not(:checked) + span {
+  border-color: var(--mp-border-strong);
+  background: var(--mp-bg-card-hover);
 }
 .mp-seedream .sd-options input:checked + span {
   color: var(--mp-accent-primary);
@@ -180,7 +215,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 650;
 }
 
@@ -276,13 +311,28 @@
   background: var(--mp-accent-soft);
 }
 .mp-seedream .sd-main .sd-copy {
-  padding: 12px;
+  padding: 10px 12px;
   min-height: 46px;
-  border-radius: 24px;
+  border-radius: 12px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.4;
   color: var(--mp-text-on-accent);
-  background: var(--mp-accent-primary);
+  background: var(--mp-accent-primary-solid);
+}
+.mp-seedream .sd-copy > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 11px;
+}
+.mp-seedream .sd-copy .mp-cost {
+  padding-left: 9px;
+  border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  font-size: 14px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .mp-seedream .sd-main .sd-copy:enabled:hover {
   background: var(--mp-accent-primary-hover);
@@ -291,9 +341,9 @@
   cursor: not-allowed;
 }
 .mp-seedream .sd-main .sd-copy:disabled {
-  color: var(--mp-text-secondary);
+  color: var(--mp-text-muted);
   background: var(--mp-bg-elevated);
-  border: 1px solid var(--mp-border-strong);
+  border: 1px solid var(--mp-border-subtle);
 }
 .mp-seedream .sd-main .sd-link:disabled {
   color: var(--mp-text-muted);
@@ -334,30 +384,9 @@
   border-radius: 5px;
 }
 
-@container seedream (max-width: 860px) {
-  .mp-seedream .sd-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'controls' 'preview';
-    gap: 16px;
-  }
-  .mp-seedream .sd-framing {
-    position: static;
-  }
-}
-
-@container seedream (max-width: 480px) {
-  .mp-seedream .sd-main {
-    gap: 12px;
-    padding: 14px;
-  }
-  .mp-seedream .sd-title {
-    font-size: 16px;
-  }
+@media (max-width: 600px) {
   .mp-seedream .sd-options {
     gap: 5px;
-  }
-  .mp-seedream :is(.sd-modes, .sd-options) span {
-    min-height: 40px;
   }
   .mp-seedream .sd-grid {
     gap: 8px;
@@ -410,7 +439,7 @@
   .mp-seedream .sd-main textarea {
     height: 64px;
   }
-  .mp-seedream :is(.sd-modes, .sd-options) span {
+  .mp-seedream :is(.sd-modes, .sd-options) label > span {
     min-height: 36px;
   }
 }

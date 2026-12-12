@@ -107,7 +107,8 @@
 
 .mp-model-list {
   min-height: 0;
-  height: min(61dvh, 560px);
+  height: auto;
+  max-height: min(61dvh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
