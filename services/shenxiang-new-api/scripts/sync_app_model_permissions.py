@@ -320,17 +320,27 @@ GPT62_CHANNEL_MODEL_BY_TAG = {
 GPT62_CHANNEL_GROUP_BY_TAG = {
     tag: tag.rsplit("-", 2)[-2] for tag in GPT62_CHANNEL_MODEL_BY_TAG
 }
+GPT63_ASTRA_MODEL = "gpt-6.3-astra"
+GPT6_RECENT_MODELS = (*GPT62_MODELS, GPT63_ASTRA_MODEL)
+GPT6_RECENT_CHANNEL_MODEL_BY_TAG = {
+    **GPT62_CHANNEL_MODEL_BY_TAG,
+    **{
+        f"xingren-gpt63-astra-{group}-{index}": GPT63_ASTRA_MODEL
+        for group in GPT6_ASTRA_MANAGED_GROUPS
+        for index in range(1, 5)
+    },
+}
 GPT6_MANAGED_CHANNEL_GROUP_BY_TAG = {
     **GPT6_ASTRA_CHANNEL_GROUP_BY_TAG,
     **GPT6_SOL_CHANNEL_GROUP_BY_TAG,
     **GPT61_SOL_CHANNEL_GROUP_BY_TAG,
-    **GPT62_CHANNEL_GROUP_BY_TAG,
+    **{tag: tag.rsplit("-", 2)[-2] for tag in GPT6_RECENT_CHANNEL_MODEL_BY_TAG},
 }
 GPT6_MANAGED_CHANNEL_MODEL_BY_TAG = {
     **{tag: GPT6_ASTRA_MODEL for tag in GPT6_ASTRA_CHANNEL_TAGS},
     **{tag: GPT6_SOL_MODEL for tag in GPT6_SOL_CHANNEL_TAGS},
     **{tag: GPT61_SOL_MODEL for tag in GPT61_SOL_CHANNEL_TAGS},
-    **GPT62_CHANNEL_MODEL_BY_TAG,
+    **GPT6_RECENT_CHANNEL_MODEL_BY_TAG,
 }
 GPT6_MANAGED_CHANNEL_TAGS = tuple(GPT6_MANAGED_CHANNEL_GROUP_BY_TAG)
 GROK45_CHANNEL_TAG = "xingren-grok45"
@@ -440,7 +450,7 @@ CODEX_ALLOWED_MODELS = [
     "gpt-6-astra",
     "gpt-6-sol",
     "gpt-6.1-sol",
-    *GPT62_MODELS,
+    *GPT6_RECENT_MODELS,
     "kimi-k3",
     *ZWACA_GEMINI_MODELS,
     "gpt-5.5-openai-compact",
@@ -884,6 +894,10 @@ for _gpt62_model, _gpt62_scale in (("gpt-6.2-sol", Decimal("1")), ("gpt-6.2-astr
             "longcontext_cache_read_cny": Decimal("0.2"), "longcontext_cache_create_cny": Decimal("5"), "longcontext_cache_create_12h_cny": Decimal("10"),
         }.items()},
     }
+PUBLIC_OPENAI_TEXT_MODELS[GPT63_ASTRA_MODEL] = {
+    **PUBLIC_OPENAI_TEXT_MODELS["gpt-6.2-astra"],
+    "description": PUBLIC_OPENAI_TEXT_MODELS["gpt-6.2-astra"]["description"].replace("GPT-6.2 Astra", "GPT-6.3 Astra"),
+}
 PUBLIC_OPENAI_TEXT_MODELS[CODEX_AUTO_REVIEW_MODEL] = {
     **PUBLIC_OPENAI_TEXT_MODELS["gpt-5.5"],  # Preserve review retail pricing when replacing its upstream model.
     "description": "Codex 自动审批审查模型，仅供已授权的 Codex 令牌调用。",
@@ -3216,7 +3230,7 @@ def sync_tokens(
             continue
         if name == CODEX_AUTO_TOKEN_NAME or name in TOKEN_PROFILES["codex"]:
             candidates = (
-                [*SPECIAL_TEXT_ALLOWED_MODELS, *GPT62_MODELS, *(m for m in profiles["codex"] if m in ZWACA_GEMINI_MODELS)]
+                [*SPECIAL_TEXT_ALLOWED_MODELS, *GPT6_RECENT_MODELS, *(m for m in profiles["codex"] if m in ZWACA_GEMINI_MODELS)]
                 if raw_group == SPECIAL_TEXT_GROUP
                 else profiles["codex"]
             )
@@ -3283,7 +3297,7 @@ def sync_user_codex_tokens(
         candidates = required_models
         if raw_group == SPECIAL_TEXT_GROUP:
             candidates = [
-                *SPECIAL_TEXT_ALLOWED_MODELS, *GPT62_MODELS,
+                *SPECIAL_TEXT_ALLOWED_MODELS, *GPT6_RECENT_MODELS,
                 *(model for model in required_models if model in ZWACA_GEMINI_MODELS),
             ]
         if routable_by_group is not None:
@@ -3300,7 +3314,7 @@ def sync_user_codex_tokens(
         next_limits = (
             reconcile_codex_model_limits(raw_limits, scoped_models)
             if routable_by_group is not None
-            else ",".join((*SPECIAL_TEXT_ALLOWED_MODELS, *GPT62_MODELS))
+            else ",".join((*SPECIAL_TEXT_ALLOWED_MODELS, *GPT6_RECENT_MODELS))
             if raw_group == SPECIAL_TEXT_GROUP
             else ensure_codex_image_model_limits(raw_limits, required_models)
         )
@@ -3354,8 +3368,8 @@ def sync_astra_access_for_target_user_tokens(
     for token_id, token_key, raw_limits, raw_group in token_rows:
         next_limits = raw_limits
         access_models = (list(models) if models is not None else
-                         list(GPT62_MODELS) if set(raw_group.replace(" ", "").split(",")) == {"special"} else
-                         [GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT62_MODELS])
+                         list(GPT6_RECENT_MODELS) if set(raw_group.replace(" ", "").split(",")) == {"special"} else
+                         [GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT6_RECENT_MODELS])
         routable = set(
             routable_codex_models_for_group_chain(
                 raw_group,
@@ -3629,11 +3643,11 @@ def sync_abilities() -> None:
         + ") AND REPLACE(COALESCE(models, ''), ' ', '') = "
         + sql_quote(GPT61_SOL_MODEL)
     )
-    gpt62_enabled_predicate = " OR ".join(
+    recent_gpt_enabled_predicate = " OR ".join(
         "(model = " + sql_quote(model) + " AND channel_id IN (SELECT id FROM channels WHERE status=1 AND tag IN ("
-        + ",".join(sql_quote(tag) for tag, owned_model in GPT62_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)
+        + ",".join(sql_quote(tag) for tag, owned_model in GPT6_RECENT_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)
         + ") AND REPLACE(COALESCE(models,''),' ','')=" + sql_quote(model) + "))"
-        for model in GPT62_MODELS
+        for model in GPT6_RECENT_MODELS
     )
     statements = [
         "START TRANSACTION;",
@@ -4114,7 +4128,7 @@ def sync_abilities() -> None:
                 continue
             if tag == KIMI_K3_CHANNEL_TAG and model != KIMI_K3_MODEL:
                 continue
-            if model in {GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT62_MODELS} and GPT6_MANAGED_CHANNEL_MODEL_BY_TAG.get(tag) != model:
+            if model in {GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT6_RECENT_MODELS} and GPT6_MANAGED_CHANNEL_MODEL_BY_TAG.get(tag) != model:
                 continue
             if tag in GPT6_MANAGED_CHANNEL_MODEL_BY_TAG and model != GPT6_MANAGED_CHANNEL_MODEL_BY_TAG[tag]:
                 continue
@@ -4243,7 +4257,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + discount_channel_tags_sql
@@ -4285,7 +4299,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + special_channel_tags_sql
@@ -4327,7 +4341,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + gpt62_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + plus_channel_tags_sql
@@ -4400,7 +4414,7 @@ def sync_abilities() -> None:
                     (GPT6_ASTRA_MODEL, GPT6_ASTRA_CHANNEL_TAGS),
                     (GPT6_SOL_MODEL, GPT6_SOL_CHANNEL_TAGS),
                     (GPT61_SOL_MODEL, GPT61_SOL_CHANNEL_TAGS),
-                    *[(model, tuple(tag for tag, owned_model in GPT62_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)) for model in GPT62_MODELS],
+                    *[(model, tuple(tag for tag, owned_model in GPT6_RECENT_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)) for model in GPT6_RECENT_MODELS],
                 )
             ],
             *[
@@ -4413,7 +4427,7 @@ def sync_abilities() -> None:
                     (GPT6_ASTRA_MODEL, GPT6_ASTRA_CHANNEL_TAGS),
                     (GPT6_SOL_MODEL, GPT6_SOL_CHANNEL_TAGS),
                     (GPT61_SOL_MODEL, GPT61_SOL_CHANNEL_TAGS),
-                    *[(model, tuple(tag for tag, owned_model in GPT62_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)) for model in GPT62_MODELS],
+                    *[(model, tuple(tag for tag, owned_model in GPT6_RECENT_CHANNEL_MODEL_BY_TAG.items() if owned_model == model)) for model in GPT6_RECENT_MODELS],
                 )
             ],
             "UPDATE abilities AS ability JOIN channels AS channel ON channel.id = ability.channel_id "
@@ -4613,7 +4627,7 @@ def prefer_aihub_routes(*, apply: bool) -> list[list[str]]:
     """Promote enabled AIHub routes without changing the order of other providers."""
     # The GPT channel reconciler handles these separately using fresh upstream probes.
     managed_gpt_models = ", ".join(
-        sql_quote(model) for model in (GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT62_MODELS)
+        sql_quote(model) for model in (GPT6_ASTRA_MODEL, GPT6_SOL_MODEL, GPT61_SOL_MODEL, *GPT6_RECENT_MODELS)
     )
     aihub_origin = "LOWER(TRIM(COALESCE(c.base_url, ''))) REGEXP '^https://aihub[.]top(:443)?([/?#]|$)'"
     sql = f"""

@@ -956,6 +956,7 @@ export const calculateModelPrice = ({
   // These models keep the same marketplace price across routing groups.
   if ([
     'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra',
+    'gpt-6.3-astra',
     'gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen',
     'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash',
   ].includes(String(record?.model_name || '').trim().toLowerCase())) {

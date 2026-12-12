@@ -51,6 +51,9 @@ func TestXingrenCodexModelAcceptsAstra(t *testing.T) {
 	if got := xingrenCodexModel("gpt-6-sol"); got != "gpt-6-sol" {
 		t.Fatalf("xingrenCodexModel() = %q, want gpt-6-sol", got)
 	}
+	if got := xingrenCodexModel("gpt-6.3-astra"); got != "gpt-6.3-astra" {
+		t.Fatalf("xingrenCodexModel() = %q, want gpt-6.3-astra", got)
+	}
 }
 
 func TestXingrenOnboardingExplains413WithoutRetryingSamePayload(t *testing.T) {

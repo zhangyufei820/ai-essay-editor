@@ -10,7 +10,7 @@ const render=fs.readFileSync(path.join(root,'helpers/render.jsx'),'utf8');
 const context=vm.createContext({...registry,getPricingDisplayOverride:()=>null});
 vm.runInContext(utils.slice(utils.indexOf('export const calculateModelPrice ='),utils.indexOf('export const getModelPriceItems =')).replace('export const calculateModelPrice =','globalThis.calculateModelPrice ='),context);
 vm.runInContext(render.slice(render.indexOf('export function stripExprVersion'),render.indexOf('export const decodeFromBase64')).replace(/^export /gm,''),context);
-for (const model of ['gpt-6.2-sol','gpt-6.2-astra']) {
+for (const model of ['gpt-6.2-sol','gpt-6.2-astra','gpt-6.3-astra']) {
  for (const selectedGroup of ['default','discount','plus','special','all']) {
   const result=context.calculateModelPrice({record:{model_name:model,enable_groups:['discount','plus','default','special'],billing_mode:'tiered_expr',billing_expr:'test'},selectedGroup,groupRatio:{default:1,discount:.25,plus:.5,special:.01}});
   assert.equal(result.usedGroupRatio,1);

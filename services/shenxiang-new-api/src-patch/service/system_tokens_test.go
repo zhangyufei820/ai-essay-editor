@@ -218,9 +218,11 @@ func TestEnsureSystemTokensForCommonUserCreatesPublicProfilesOnly(t *testing.T) 
 		case model.CodexAutoTokenName:
 			require.Subset(t, strings.Split(token.ModelLimits, ","), model.CodexClaudeModels())
 			require.Contains(t, strings.Split(token.ModelLimits, ","), "gpt-6.2-sol")
+			require.Contains(t, strings.Split(token.ModelLimits, ","), Gpt63AstraModelName)
 			require.False(t, token.CrossGroupRetry)
 		case "星人 Codex 文本令牌":
 			require.NotContains(t, token.ModelLimits, "claude-")
+			require.Contains(t, strings.Split(token.ModelLimits, ","), Gpt63AstraModelName)
 		}
 	}
 }
@@ -253,6 +255,22 @@ func TestEnsureSystemTokensForSpecialUserCreatesExactCodexModels(t *testing.T) {
 	require.Equal(t, SpecialPricingGroupName, auto.Group)
 	require.Equal(t, append(SpecialPricingModels(), model.CodexClaudeModels()...), strings.Split(auto.ModelLimits, ","))
 	require.False(t, auto.CrossGroupRetry)
+
+	tag := "xingren-gpt63-astra-special-1"
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Tag: &tag, Status: common.ChannelStatusEnabled}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{
+		Group: SpecialPricingGroupName, Model: Gpt63AstraModelName, ChannelId: channel.Id, Enabled: true,
+	}).Error)
+
+	models, err := SpecialCodexTokenModelsWithActiveGemini(token.Name)
+	require.NoError(t, err)
+	require.Equal(t, append(SpecialPricingModels(), Gpt63AstraModelName), models)
+
+	_, err = EnsureSystemTokensForUserID(context.Background(), userID)
+	require.NoError(t, err)
+	require.NoError(t, model.DB.First(&token, token.Id).Error)
+	require.Equal(t, models, strings.Split(token.ModelLimits, ","))
 }
 
 func TestZwacaGeminiSystemTokenLimitsFollowPublishedRoutes(t *testing.T) {

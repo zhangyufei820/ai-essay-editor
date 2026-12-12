@@ -23,8 +23,10 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
 });
 
 test('the online configuration lets Codex fetch the catalog with the same provider and key', () => {
-  const catalog = buildCodexCatalog([{ id: 'gpt-6.1-sol' }, { id: 'gemini-4-neon' }]);
+  const catalog = buildCodexCatalog([{ id: 'gpt-6.1-sol' }, { id: 'gemini-4-neon' }, { id: 'gpt-6.3-astra' }]);
   const config = buildCodexConfig(catalog, { useLocalCatalog: false });
+  assert.deepEqual(catalog.models.map(({ slug }) => slug), ['gpt-6.1-sol', 'gemini-4-neon', 'gpt-6.3-astra']);
+  assert.match(config, /^model = "gpt-6\.1-sol"\n/);
   assert.doesNotMatch(config, /model_catalog_json/);
   assert.equal(config, buildCodexConfig(catalog).replace(/model_catalog_json = "xingren-models\.json"\n/, ''));
 });

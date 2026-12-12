@@ -129,7 +129,7 @@ func (profile SystemTokenProfile) isCodex() bool {
 }
 
 func SystemTokenProfiles() []SystemTokenProfile {
-	codexModels := []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.5-openai-compact", "codex-auto-review", codexImage15KModelName}
+	codexModels := []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", Gpt63AstraModelName, "gpt-5.5-openai-compact", "codex-auto-review", codexImage15KModelName}
 	return []SystemTokenProfile{
 		{
 			Mode:   "codex",
@@ -399,6 +399,9 @@ func systemTokenModelsWithActiveGemini(tx *gorm.DB, profile SystemTokenProfile, 
 	if !profile.isCodex() {
 		return models, nil
 	}
+	if strings.TrimSpace(group) == SpecialPricingGroupName {
+		return specialCodexTokenModelsWithActiveRoutes(tx, profile.Name)
+	}
 	return AppendActiveZwacaGeminiModels(tx, models, group)
 }
 
@@ -420,7 +423,29 @@ func hasPublishedBanana3Route(tx *gorm.DB, group string) (bool, error) {
 }
 
 func SpecialCodexTokenModelsWithActiveGemini(tokenName string) ([]string, error) {
-	return AppendActiveZwacaGeminiModels(model.DB, SpecialCodexTokenModels(tokenName), SpecialPricingGroupName)
+	return specialCodexTokenModelsWithActiveRoutes(model.DB, tokenName)
+}
+
+func specialCodexTokenModelsWithActiveRoutes(tx *gorm.DB, tokenName string) ([]string, error) {
+	models := SpecialCodexTokenModels(tokenName)
+	if tx == nil {
+		return models, nil
+	}
+	var count int64
+	err := tx.Model(&model.Ability{}).
+		Joins("JOIN channels ON channels.id = abilities.channel_id").
+		Where(clause.Eq{Column: clause.Column{Table: "abilities", Name: "group"}, Value: SpecialPricingGroupName}).
+		Where("abilities.model = ? AND abilities.enabled = ?", Gpt63AstraModelName, true).
+		Where("channels.status = ? AND channels.type = ? AND channels.tag LIKE ?",
+			common.ChannelStatusEnabled, constant.ChannelTypeOpenAI, "xingren-gpt63-astra-special-%").
+		Count(&count).Error
+	if err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		models = append(models, Gpt63AstraModelName)
+	}
+	return AppendActiveZwacaGeminiModels(tx, models, SpecialPricingGroupName)
 }
 
 func AppendActiveZwacaGeminiModels(tx *gorm.DB, models []string, group string) ([]string, error) {

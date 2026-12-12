@@ -110,6 +110,8 @@ case "$name" in
       exit_code="${TEST_SOL62_EXIT:-0}"
     elif [ "${GPT6_MODEL_PROFILE:-}" = "astra62" ]; then
       exit_code="${TEST_ASTRA62_EXIT:-0}"
+    elif [ "${GPT6_MODEL_PROFILE:-}" = "astra63" ]; then
+      exit_code="${TEST_ASTRA63_EXIT:-0}"
     else
       exit_code="${TEST_ASTRA_EXIT:-0}"
     fi
@@ -173,6 +175,7 @@ exit "$exit_code"
                 "configure_grok46_model.py",
                 "configure_gpt6_astra_channel.py",
                 "configure_gpt6_astra_channel.py",
+                "configure_gpt6_astra_channel.py",
             ],
             [line.split("|", 2)[1] for line in self._python_calls()],
         )
@@ -186,6 +189,7 @@ exit "$exit_code"
             ("TEST_SOL61_EXIT", "gpt-6.1-sol"),
             ("TEST_SOL62_EXIT", "gpt-6.2-sol"),
             ("TEST_ASTRA62_EXIT", "gpt-6.2-astra"),
+            ("TEST_ASTRA63_EXIT", "gpt-6.3-astra"),
             ("TEST_GROK45_EXIT", "grok-4.5"),
             ("TEST_GROK46_EXIT", "grok-4.6"),
         )
@@ -195,7 +199,7 @@ exit "$exit_code"
                 result = self._run(**{exit_variable: "3"})
 
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(9, len(self._python_calls()))
+                self.assertEqual(10, len(self._python_calls()))
                 self.assertIn(
                     f"warning: optional model reconcile failed model={model} exit_code=3",
                     result.stderr,
@@ -206,7 +210,7 @@ exit "$exit_code"
         result = self._run(TEST_KIMI_EXIT="3", TEST_GROK46_EXIT="4")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(9, len(self._python_calls()))
+        self.assertEqual(10, len(self._python_calls()))
         self.assertIn("optional_failures=kimi-k3:3,grok-4.6:4", result.stderr)
 
     def test_missing_optional_script_is_non_blocking(self) -> None:
@@ -215,7 +219,7 @@ exit "$exit_code"
         result = self._run()
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(9, len(self._python_calls()))
+        self.assertEqual(10, len(self._python_calls()))
         self.assertIn(
             "warning: optional model reconcile failed model=kimi-k3 exit_code=2",
             result.stderr,

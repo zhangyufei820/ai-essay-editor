@@ -12,6 +12,7 @@ const (
 	Gpt61SolModelName   = "gpt-6.1-sol"
 	Gpt62SolModelName   = "gpt-6.2-sol"
 	Gpt62AstraModelName = "gpt-6.2-astra"
+	Gpt63AstraModelName = "gpt-6.3-astra"
 	// Gpt6AstraPricingGroupName is retained for legacy-channel migration only.
 	// Astra still routes through the caller's selected public group.
 	Gpt6AstraPricingGroupName = "astra"
@@ -26,7 +27,7 @@ func IsGpt6AstraModel(modelName string) bool {
 
 func IsGpt6FixedMarketplaceModel(modelName string) bool {
 	name := strings.TrimSpace(modelName)
-	return strings.EqualFold(name, Gpt6AstraModelName) || strings.EqualFold(name, Gpt6SolModelName) || strings.EqualFold(name, Gpt61SolModelName) || strings.EqualFold(name, Gpt62SolModelName) || strings.EqualFold(name, Gpt62AstraModelName)
+	return strings.EqualFold(name, Gpt6AstraModelName) || strings.EqualFold(name, Gpt6SolModelName) || strings.EqualFold(name, Gpt61SolModelName) || strings.EqualFold(name, Gpt62SolModelName) || strings.EqualFold(name, Gpt62AstraModelName) || strings.EqualFold(name, Gpt63AstraModelName)
 }
 
 // IsGpt6AstraPricingGroup is retained for source compatibility only. Astra

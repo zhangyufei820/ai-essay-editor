@@ -31,9 +31,9 @@ func TestGpt62MarketplacePricingAllTiersAndMultipliers(t *testing.T) {
 	})
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"discount":0.25,"plus":0.5,"default":1,"special":0.01,"custom":3}`))
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"discount":0.1,"plus":0.2,"default":0.3,"custom":0.01}}`))
-	for _, model := range []string{service.Gpt62SolModelName, service.Gpt62AstraModelName} {
+	for _, model := range []string{service.Gpt62SolModelName, service.Gpt62AstraModelName, service.Gpt63AstraModelName} {
 		scale := 1.0
-		if model == service.Gpt62AstraModelName {
+		if model != service.Gpt62SolModelName {
 			scale = 4
 		}
 		expr := `len <= 272000 ? tier("base", (p * 2 + c * 10 + cr * 0.1 + cc * 2.5 + cc12h * 5) / 7.3) : tier("longcontext", (p * 4 + c * 15 + cr * 0.2 + cc * 5 + cc12h * 10) / 7.3)`

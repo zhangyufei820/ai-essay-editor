@@ -43,6 +43,7 @@ CODEX_ALLOWED_MODELS = (
     "gpt-6.1-sol",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
+    "gpt-6.3-astra",
     "kimi-k3",
     *ZWACA_GEMINI_MODELS,
     "gpt-5.5-openai-compact",

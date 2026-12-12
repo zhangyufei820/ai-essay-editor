@@ -24,8 +24,8 @@ import sync_app_model_permissions as sync
 import provider_monitor
 
 PROFILE_NAME = os.environ.get("GPT6_MODEL_PROFILE", "astra").strip().lower()
-if PROFILE_NAME not in {"astra", "sol", "sol61", "sol62", "astra62"}:
-    raise RuntimeError("GPT6_MODEL_PROFILE must be astra, sol, sol61, sol62 or astra62")
+if PROFILE_NAME not in {"astra", "sol", "sol61", "sol62", "astra62", "astra63"}:
+    raise RuntimeError("Unknown GPT6_MODEL_PROFILE")
 
 ASTRA_SOURCE_TAG = "xingren-gpt6-astra"
 AIHUB_SOURCE_TAG = "xingren-discount-text-aihub"
@@ -33,7 +33,17 @@ AIHUB_HOST = "aihub.top"
 WANGWANG_SOURCE_TAG = "xingren-plus-text-wangwang"
 PDHLZY_SOURCE_TAG = "xingren-plus-text-pdhlzy"
 
-if PROFILE_NAME in {"sol62", "astra62"}:
+if PROFILE_NAME == "astra63":
+    MODEL_NAME = "gpt-6.3-astra"
+    DISPLAY_NAME = "GPT-6.3 Astra"
+    SOURCE_CHANNEL_TAGS = (ASTRA_SOURCE_TAG, AIHUB_SOURCE_TAG, WANGWANG_SOURCE_TAG, PDHLZY_SOURCE_TAG)
+    MANAGED_TAG_PREFIX = "xingren-gpt63-astra-"
+    DISCOUNT_PRIMARY_SOURCE_TAG = ASTRA_SOURCE_TAG
+    DEPRECATED_CHANNEL_TAG = None
+    LOCK_PATH = "/tmp/shenxiang-new-api-gpt63-astra-channel.lock"
+    LOCK_HELD_ENV = "GPT63_ASTRA_CHANNEL_SYNC_LOCK_HELD"
+    SQL_VAR_PREFIX = "gpt63_astra"
+elif PROFILE_NAME in {"sol62", "astra62"}:
     _variant = "sol" if PROFILE_NAME == "sol62" else "astra"
     MODEL_NAME = "gpt-6.2-" + _variant
     DISPLAY_NAME = "GPT-6.2 " + _variant.title()
@@ -263,7 +273,7 @@ def probe_codex_tool_roundtrip(source: SourceChannel) -> bool:
                                   "required": ["a", "b"], "additionalProperties": False}, "strict": True}],
         "tool_choice": {"type": "function", "name": "audit_sum"},
     }
-    if PROFILE_NAME in {"sol62", "astra62"}:
+    if PROFILE_NAME in {"sol62", "astra62", "astra63"}:
         body["max_output_tokens"] = 1024
     first = codex_completed_response(source, body)
     output = (first or {}).get("output")
@@ -279,7 +289,7 @@ def probe_codex_tool_roundtrip(source: SourceChannel) -> bool:
         return False
     body["input"] += output + [{"type": "function_call_output", "call_id": calls[0]["call_id"], "output": "2"}]
     body.pop("tool_choice")
-    if PROFILE_NAME in {"sol62", "astra62"}:
+    if PROFILE_NAME in {"sol62", "astra62", "astra63"}:
         # End this deterministic probe after the tool result. Astra may validly
         # choose another function in auto mode; that is not a wire-format error.
         body["tool_choice"] = "none"
@@ -459,7 +469,9 @@ def build_apply_sql(
     group_routes = {}
     for group in groups:
         group_sources = sources_for_group(group, sources)
-        if group == "discount" and probe_results is not None:
+        if PROFILE_NAME == "astra63":
+            priorities, verified = astra63_route_policy(group_sources, probe_results, enabled_source_tags)
+        elif group == "discount" and probe_results is not None:
             priorities, verified = discount_route_policy(sources, probe_results, enabled_source_tags)
         else:
             verified = enabled_source_tags
@@ -501,6 +513,23 @@ def build_apply_sql(
             )
     statements.append("COMMIT;")
     return "\n".join(statements)
+
+
+def astra63_route_policy(sources, probe_results, enabled_source_tags):
+    latency = {}
+    for report in probe_results or ():
+        tag = report["tag"]
+        ttft = report.get("discount_ttft_ms")
+        if (tag in enabled_source_tags and report.get("discount_healthy") is True
+                and isinstance(ttft, (int, float)) and math.isfinite(ttft) and ttft > 0):
+            latency[tag] = ttft
+    if not latency:
+        raise ConfigurationError("No verified GPT-6.3 Astra latency samples")
+    ranked = sorted(sources, key=lambda source: (
+        source.tag not in latency, urllib.parse.urlsplit(source.base_url).hostname != AIHUB_HOST,
+        latency.get(source.tag, math.inf), source.tag,
+    ))
+    return {source.tag: CHAIN_PRIORITIES[index] for index, source in enumerate(ranked)}, set(latency)
 
 
 def discount_route_policy(sources, probe_results, enabled_source_tags):
@@ -554,7 +583,7 @@ def main() -> int:
     parser.add_argument("--discount-only", action="store_true", help=f"change only the public discount {DISPLAY_NAME} chain")
     args = parser.parse_args()
     with channel_lock():
-        if args.reconcile_if_configured and PROFILE_NAME in {"sol62", "astra62"}:
+        if args.reconcile_if_configured and PROFILE_NAME in {"sol62", "astra62", "astra63"}:
             existing = sync.mysql("SELECT COUNT(*) FROM channels WHERE tag LIKE " + sql_quote(MANAGED_TAG_PREFIX + "%"))
             if not existing or int(existing[0][0]) == 0:
                 print(json.dumps({"ok": True, "action": "not_configured", "model": MODEL_NAME}))
