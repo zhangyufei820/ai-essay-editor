@@ -18,6 +18,7 @@ const GEMINI_REASONING_MODELS = new Set([
   'gemini-3.6-flash',
 ]);
 const PREFERRED_MODEL = 'gpt-6.1-sol';
+const GPT_EXTENDED_REASONING_MODELS = new Set(['gpt-6.3-astra']);
 const REVIEWER_PRIORITY = ['codex-auto-review', 'gpt-5.6-sol', 'gpt-6.2-sol'];
 const STANDARD_EFFORTS = ['low', 'medium', 'high'];
 const ADAPTIVE_EFFORTS = [...STANDARD_EFFORTS, 'xhigh', 'max'];
@@ -56,9 +57,11 @@ export function buildCodexCatalog(rows) {
       const displayName = claude
         ? `Claude ${family[0].toUpperCase()}${family.slice(1)} ${version}`
         : geminiName ?? id;
-      const efforts = openai || GEMINI_REASONING_MODELS.has(id)
-        ? STANDARD_EFFORTS
-        : (CLAUDE_EFFORTS[id] ?? []);
+      const efforts = GPT_EXTENDED_REASONING_MODELS.has(id)
+        ? [...STANDARD_EFFORTS, 'xhigh', 'max']
+        : openai || GEMINI_REASONING_MODELS.has(id)
+          ? STANDARD_EFFORTS
+          : (CLAUDE_EFFORTS[id] ?? []);
       return {
         slug: id,
         display_name: displayName,
@@ -69,6 +72,7 @@ export function buildCodexCatalog(rows) {
         shell_type: 'shell_command',
         base_instructions: 'You are Codex, a coding assistant. Use the available tools to carry out the user’s request and verify your work.',
         supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })),
+        ...(id === 'gpt-6.3-astra' ? { multi_agent_reasoning_effort: 'max' } : {}),
         ...(reviewer ? { auto_review_model_override: reviewer } : {}),
         ...(efforts.length ? { default_reasoning_level: id === 'gemini-4-hydrogen' ? 'low' : 'medium' } : {}),
         ...(openai ? { apply_patch_tool_type: 'freeform' } : {}),
@@ -85,7 +89,7 @@ export function buildCodexCatalog(rows) {
   };
 }
 
-export function buildCodexConfig(catalog, { useLocalCatalog = true } = {}) {
+export function buildCodexConfig(catalog, { useLocalCatalog = false } = {}) {
   const model = catalog.models[0]?.slug;
   if (!model) throw new Error('此令牌当前没有可导入的 Codex 模型。');
   return [
@@ -93,9 +97,11 @@ export function buildCodexConfig(catalog, { useLocalCatalog = true } = {}) {
     'model_provider = "aiphui"',
     ...(useLocalCatalog ? ['model_catalog_json = "' + CODEX_CATALOG_FILENAME + '"'] : []),
     '',
+    ...(useLocalCatalog ? [] : ['[features]', 'api_key_model_discovery = true', '']),
     '[model_providers.aiphui]',
     'name = "AIPHUI"',
     'base_url = "https://api.aiphui.top/v1"',
+    ...(!useLocalCatalog ? ['model_catalog_url = "https://api.aiphui.top/v1/models"'] : []),
     'env_key = "AIPHUI_API_KEY"',
     'wire_api = "responses"',
     '',

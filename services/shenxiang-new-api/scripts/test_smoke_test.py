@@ -26,8 +26,12 @@ class SmokeModelSelectionTest(unittest.TestCase):
 import json,os,sys
 args=sys.argv[1:]
 url=args[-1]
-if url.endswith('/v1/models'):
- print(json.dumps({'data':[{'id':m} for m in json.loads(os.environ['TEST_MODELS'])]}))
+if '/v1/models' in url:
+ models=json.loads(os.environ['TEST_MODELS'])
+ if '?' in url:
+  print(json.dumps({'data':[{'id':m} for m in models], 'models':[{'slug':'gpt-6.3-astra','supported_reasoning_levels':[{'effort':effort} for effort in ['low','medium','high','xhigh','max']], 'multi_agent_reasoning_effort':'max'}]}))
+ else:
+  print(json.dumps({'data':[{'id':m} for m in models]}))
 elif url.endswith('/v1/responses'):
  payload=json.loads(args[args.index('-d')+1])
  with open(os.environ['TEST_INFERENCE_LOG'],'w') as f: f.write(payload['model'])
@@ -65,6 +69,32 @@ else:
                 result, model = self.run_smoke(models)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIsNone(model)
+
+    def test_codex_catalog_mode_checks_gpt63_and_ultra_mapping(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.env').write_text('')
+            binary = root / 'bin'
+            binary.mkdir()
+            docker = binary / 'docker'
+            docker.write_text('#!/bin/sh\nprintf "52\\t1\\t1\\tsk-test-admin-fixture\\n"\n')
+            docker.chmod(0o755)
+            curl = binary / 'curl'
+            curl.write_text('#!' + sys.executable + '''
+import json,sys
+url=sys.argv[-1]
+if url.endswith('/v1/models?client_version=0.177.0'):
+ print(json.dumps({'models':[{'slug':'gpt-6.3-astra','supported_reasoning_levels':[{'effort':effort} for effort in ['low','medium','high','xhigh','max']], 'multi_agent_reasoning_effort':'max'}]}))
+else:
+ print('HTTP/1.1 200 OK')
+''')
+            curl.chmod(0o755)
+            env = {**os.environ, 'PATH': str(binary) + ':' + os.environ['PATH'], 'APP_DIR': str(root)}
+            result = subprocess.run(['bash', str(SCRIPT), '--profile', 'codex', '--mode', 'catalog'],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Ultra maps to max', result.stdout)
+            self.assertNotIn('sk-test-admin-fixture', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':

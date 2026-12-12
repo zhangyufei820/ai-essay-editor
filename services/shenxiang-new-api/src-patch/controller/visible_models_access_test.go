@@ -22,7 +22,7 @@ import (
 func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 	withSelfUseModeEnabled(t)
 	db := setupModelListControllerTestDB(t)
-	models := []string{"gpt-6.1-sol", "claude-opus-5-5", "gemini-4-neon", "gemini-4-argon"}
+	models := []string{"gpt-6.1-sol", "gpt-6.3-astra", "claude-opus-5-5", "gemini-4-neon", "gemini-4-argon"}
 	require.NoError(t, db.Create(&model.Channel{
 		Id: 101, Name: "codex-catalog", Type: constant.ChannelTypeOpenAI,
 		Status: common.ChannelStatusEnabled, Group: "default", Models: strings.Join(models, ","),
@@ -39,7 +39,7 @@ func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
 		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{
-			"gpt-6.1-sol": true, "claude-opus-5-5": true, "gemini-4-neon": true,
+			"gpt-6.1-sol": true, "gpt-6.3-astra": true, "claude-opus-5-5": true, "gemini-4-neon": true,
 		})
 		ListVisibleModels(ctx, constant.ChannelTypeOpenAI)
 		require.Equal(t, http.StatusOK, recorder.Code)
@@ -64,12 +64,27 @@ func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 		Modalities []string `json:"input_modalities"`
 	}
 	require.NoError(t, json.Unmarshal(native["models"], &catalog))
-	require.Len(t, catalog, 3)
+	require.Len(t, catalog, 4)
 	require.Equal(t, "gpt-6.1-sol", catalog[0].Slug)
 	require.Equal(t, "claude-opus-5-5", catalog[1].Slug)
 	require.Equal(t, []string{"text", "image"}, catalog[1].Modalities)
 	require.Equal(t, "gemini-4-neon", catalog[2].Slug)
 	require.Equal(t, []string{"text"}, catalog[2].Modalities)
+	require.Equal(t, "gpt-6.3-astra", catalog[3].Slug)
+	require.Equal(t, []string{"text", "image"}, catalog[3].Modalities)
+}
+
+func TestCodexCatalogAdvertisesReasoningForGPT63Astra(t *testing.T) {
+	model := codexNativeModel("gpt-6.3-astra")
+	require.Equal(t, []gin.H{
+		{"effort": "low", "description": "low"},
+		{"effort": "medium", "description": "medium"},
+		{"effort": "high", "description": "high"},
+		{"effort": "xhigh", "description": "xhigh"},
+		{"effort": "max", "description": "max"},
+	}, model["supported_reasoning_levels"])
+	require.Equal(t, "medium", model["default_reasoning_level"])
+	require.Equal(t, "max", model["multi_agent_reasoning_effort"])
 }
 
 func TestCodexCatalogAdvertisesReasoningForPublishedGeminiModels(t *testing.T) {
