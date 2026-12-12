@@ -304,6 +304,10 @@
     "run": "^TestMagi2"
   },
   {
+    "package": "./dto",
+    "run": "^TestHappyWanPromptValidationCountsRunes$"
+  },
+  {
     "package": "./relay/channel/task/sora",
     "run": "^TestMagi2"
   },

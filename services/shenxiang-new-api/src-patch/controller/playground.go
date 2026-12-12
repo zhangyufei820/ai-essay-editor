@@ -40,6 +40,7 @@ type playgroundVideoMediaMarker struct {
 }
 
 const playgroundPromptMaxRunes = 10000
+const playgroundMoonVideoPromptMaxRunes = 15000
 
 func playgroundPromptTooLong(prompt string) bool {
 	return len([]rune(strings.TrimSpace(prompt))) > playgroundPromptMaxRunes
@@ -236,14 +237,25 @@ func validatePlaygroundVideoPromptLimit(c *gin.Context) *types.NewAPIError {
 	if err := json.Unmarshal(bodyBytes, &payload); err != nil {
 		return nil
 	}
-	maxRunes := playgroundPromptMaxRunes
-	if payload.Model == "moon-video-2.5-480p" || payload.Model == "moon-video-2.5-720p" {
-		maxRunes = 15000
-	}
+	maxRunes := playgroundVideoPromptMaxRunes(payload.Model)
 	if len([]rune(strings.TrimSpace(payload.Prompt))) > maxRunes {
 		return types.NewErrorWithStatusCode(errors.New("prompt is too long"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	return nil
+}
+
+func playgroundVideoPromptMaxRunes(model string) int {
+	model = strings.TrimSpace(model)
+	switch {
+	case dto.IsMagi2Model(model):
+		return dto.Magi2PromptMaxRunes
+	case dto.IsHappyWanModel(model):
+		return dto.HappyWanPromptMaxRunes
+	case model == "moon-video-2.5-480p", model == "moon-video-2.5-720p":
+		return playgroundMoonVideoPromptMaxRunes
+	default:
+		return playgroundPromptMaxRunes
+	}
 }
 
 func PlaygroundVideoFetch(c *gin.Context) {

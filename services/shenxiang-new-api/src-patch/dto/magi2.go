@@ -11,6 +11,7 @@ import (
 )
 
 const Magi2Model = "magi-2"
+const Magi2PromptMaxRunes = 15000
 const Magi2BaseURL = "https://api.tu-zi.com"
 const Magi2ChannelTag = "xingren-tuzi-magi-2-video"
 const Magi2PriceVersion = "magi-2-cny-20261211"
@@ -71,5 +72,5 @@ func Magi2ReferenceURL(raw string) (string, error) {
 
 func Magi2PromptValid(prompt string) bool {
 	prompt = strings.TrimSpace(prompt)
-	return prompt != "" && utf8.RuneCountInString(prompt) <= 25000
+	return prompt != "" && utf8.RuneCountInString(prompt) <= Magi2PromptMaxRunes
 }

@@ -28,7 +28,7 @@ func validateMagi2VideoRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 	}
 	if !dto.Magi2PromptValid(trimmedString(body["prompt"])) {
-		return localVideoValidationError("Magi-2 提示词必须为 1–25000 字。")
+		return localVideoValidationError("Magi-2 提示词必须为 1–15000 字。")
 	}
 	duration, ok := integerFromAny(body["duration"])
 	ratio := trimmedString(body["aspect_ratio"])

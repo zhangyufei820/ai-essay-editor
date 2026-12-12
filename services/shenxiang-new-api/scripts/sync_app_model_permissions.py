@@ -646,14 +646,10 @@ PUBLIC_VIDEO_MODEL_CONFIGS = {
         "tags": "video,grok",
         "vendor_id": 3,
     },
-    MAGI2_VIDEO_MODEL: {
-        "description": "Magi-2 单图生视频｜人民币 ¥0.616/秒｜4 或 6 秒、横屏或竖屏、1080P H.264 MP4",
-        "icon": "",
-        "tags": "video,magi",
-        "vendor_id": 13,
-    },
 }
-PUBLIC_VIDEO_MODELS = tuple(PUBLIC_VIDEO_MODEL_CONFIGS)
+# Only configure_magi2_channel.publish writes the receipt-specific catalog row
+# and price. Periodic sync still grants the model after channel publication.
+PUBLIC_VIDEO_MODELS = (*PUBLIC_VIDEO_MODEL_CONFIGS, MAGI2_VIDEO_MODEL)
 GROK46_MEDIA_CHANNEL_MODEL_BY_TAG = {
     GROK46_IMAGE_CHANNEL_TAG: GROK46_IMAGE_PUBLIC_MODEL,
     PUBLIC_GROK46_VIDEO_CHANNEL_TAG: PUBLIC_GROK46_VIDEO_MODEL,

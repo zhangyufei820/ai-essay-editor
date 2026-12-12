@@ -26,7 +26,7 @@ mp-video-preview-modal
 /pg/media/upload
 /pg/media/policy
 生成请求只会提交 URL
-总安全阈值约 60MB
+上传总量上限 {{total}}
 媒体工坊已更新。为避免继续使用旧上传限制
 xingren-grok-video-15-6s
 xingren-grok-video-15-10s
@@ -34,6 +34,8 @@ user.register
 mp-upscale-workbench
 doubao-seedream-5-5-261028
 mp-seedream
+mp-studio-framing
+mp-example-strip
 sd-framing
 seedream-aspect-ratio
 gemini-nano-banana-3

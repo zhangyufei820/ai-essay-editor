@@ -44,7 +44,6 @@ import Pricing from './pages/Pricing';
 import Task from './pages/Task';
 import ModelPage from './pages/Model';
 import ModelDeploymentPage from './pages/ModelDeployment';
-import MediaPlayground from './pages/MediaPlayground';
 import Subscription from './pages/Subscription';
 import OAuth2Callback from './components/auth/OAuth2Callback';
 import PersonalSetting from './components/settings/PersonalSetting';
@@ -56,6 +55,12 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const About = lazy(() => import('./pages/About'));
 const UserAgreement = lazy(() => import('./pages/UserAgreement'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const MediaPlayground = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "media-playground" */ './pages/MediaPlayground'
+    ),
+);
 
 function DynamicOAuth2Callback() {
   const { provider } = useParams();
@@ -80,7 +85,11 @@ function GlobalThemeToggle() {
   const location = useLocation();
   const [isDark, setIsDark] = useThemePreference();
 
-  if (location.pathname === '/') return null;
+  if (
+    location.pathname === '/' ||
+    location.pathname === '/console/media-playground'
+  )
+    return null;
 
   return (
     <button
@@ -372,9 +381,7 @@ function App() {
           element={
             pricingRequireAuth ? (
               <PrivateRoute>
-                <Suspense
-                  fallback={<Loading></Loading>}
-                >
+                <Suspense fallback={<Loading></Loading>}>
                   <Pricing />
                 </Suspense>
               </PrivateRoute>

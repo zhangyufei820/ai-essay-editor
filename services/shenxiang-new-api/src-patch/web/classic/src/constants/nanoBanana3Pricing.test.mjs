@@ -18,7 +18,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 test('Nano Banana 3 displays the same CNY tiers as server settlement', () => {
   const goSource = read('../../../../dto/nano_banana3.go');
   const serverModel = goSource.match(/const NanoBanana3Model = "([^"]+)"/)?.[1];
-  const pricing = goSource.split('func NanoBanana3PriceCNY(')[1]?.split('\nfunc ')[0];
+  const pricing = goSource
+    .split('func NanoBanana3PriceCNY(')[1]
+    ?.split('\nfunc ')[0];
   const serverRates = Object.fromEntries(
     Array.from(
       pricing.matchAll(/case "(\dK)":\s*return ([\d.]+), nil/g),
@@ -31,20 +33,7 @@ test('Nano Banana 3 displays the same CNY tiers as server settlement', () => {
 });
 
 test('model plaza keeps fixed prices across groups and gates the 8K price on publication', () => {
-  const source = read('../helpers/utils.jsx');
-  const displayOverrides = source.slice(
-    source.indexOf('const PRICING_DISPLAY_OVERRIDES ='),
-    source.indexOf('export function applyPricingDisplayOverrides('),
-  );
-  const calculators = source.slice(
-    source.indexOf('export const calculateModelPrice ='),
-    source.indexOf('export const formatDynamicPriceSummary ='),
-  );
-  const { calculateModelPrice, getModelPriceItems } = runInNewContext(
-    `${displayOverrides}${calculators}
-    ({ calculateModelPrice, getModelPriceItems })`.replace(/^export /gm, ''),
-    { NANO_BANANA_3_MODEL, NANO_BANANA_3_OUTPUT_CNY, ...tuziMediaPricing },
-  );
+  const { calculateModelPrice, getModelPriceItems } = loadMediaPricingHelpers();
   const groupRatio = { default: 1, discount: 0.25, plus: 0.5, pro: 2 };
   for (const selectedGroup of ['all', ...Object.keys(groupRatio)]) {
     for (const enabled of [undefined, false, true]) {
@@ -61,7 +50,12 @@ test('model plaza keeps fixed prices across groups and gates the 8K price on pub
       const items = getModelPriceItems(result, (label) => label);
       assert.deepEqual(
         Array.from(items, ({ value, suffix }) => value + suffix),
-        ['¥0.132 / 张', '¥0.176 / 张', '¥0.231 / 张', enabled ? '¥0.253 / 张' : '预留，暂未开放'],
+        [
+          '¥0.132 / 张',
+          '¥0.176 / 张',
+          '¥0.231 / 张',
+          enabled ? '¥0.253 / 张' : '预留，暂未开放',
+        ],
       );
       assert.equal(items[3].label, '8K');
       assert.equal(Boolean(items[3].unavailable), !enabled);
@@ -69,7 +63,7 @@ test('model plaza keeps fixed prices across groups and gates the 8K price on pub
   }
 });
 
-test('Tuzi media prices are fixed CNY retail values across every group', () => {
+function loadMediaPricingHelpers() {
   const source = read('../helpers/utils.jsx');
   const displayOverrides = source.slice(
     source.indexOf('const PRICING_DISPLAY_OVERRIDES ='),
@@ -79,14 +73,21 @@ test('Tuzi media prices are fixed CNY retail values across every group', () => {
     source.indexOf('export const calculateModelPrice ='),
     source.indexOf('export const formatDynamicPriceSummary ='),
   );
-  const { calculateModelPrice, getModelPriceItems } = runInNewContext(
-    `${displayOverrides}${calculators}\n({ calculateModelPrice, getModelPriceItems })`.replace(/^export /gm, ''),
+  return runInNewContext(
+    `${displayOverrides}${calculators}\n({ calculateModelPrice, getModelPriceItems })`.replace(
+      /^export /gm,
+      '',
+    ),
     {
       NANO_BANANA_3_MODEL,
       NANO_BANANA_3_OUTPUT_CNY,
       ...tuziMediaPricing,
     },
   );
+}
+
+test('Tuzi media prices are fixed CNY retail values across every group', () => {
+  const { calculateModelPrice, getModelPriceItems } = loadMediaPricingHelpers();
   for (const [model, price, unit] of [
     [tuziMediaPricing.FLUX_31_MODEL, '¥0.165', '张'],
     [tuziMediaPricing.MAGI_2_MODEL, '¥0.616', '秒'],
@@ -107,12 +108,41 @@ test('Tuzi media prices are fixed CNY retail values across every group', () => {
       assert.equal(item.suffix, ` / ${unit}`);
     }
   }
-  for (const [model, expected] of [['happywan', ['¥0.33/秒', '¥0.66/秒', '¥1.32/秒']], ['happywan-prime', ['¥0.495/秒', '¥0.99/秒', '¥1.98/秒']]]) {
-    const result = calculateModelPrice({ record: { model_name: model }, selectedGroup: 'discount', groupRatio: { discount: 0.25 } });
-    assert.equal(result.usedGroupRatio, 1);
-    assert.deepEqual(Array.from(getModelPriceItems(result, (label) => label), item => item.value), expected);
-  }
+});
 
+test('model plaza shows one billing unit for every video and image tier', () => {
+  const { calculateModelPrice, getModelPriceItems } = loadMediaPricingHelpers();
+  for (const [model, expected] of [
+    ['happywan', ['480P ¥0.33 / 秒', '720P ¥0.66 / 秒', '1080P ¥1.32 / 秒']],
+    [
+      'happywan-prime',
+      ['480P ¥0.495 / 秒', '720P ¥0.99 / 秒', '1080P ¥1.98 / 秒'],
+    ],
+    [
+      'doubao-seedream-5-5-261028',
+      ['参考图 ¥0.0385 / 张', '低档出图 ¥0.1001 / 张', '高档出图 ¥0.1771 / 张'],
+    ],
+  ]) {
+    for (const selectedGroup of ['all', 'default', 'discount', 'pro']) {
+      const result = calculateModelPrice({
+        record: {
+          model_name: model,
+          enable_groups: ['default', 'discount', 'pro'],
+        },
+        selectedGroup,
+        groupRatio: { default: 1, discount: 0.25, pro: 2 },
+      });
+      assert.equal(result.usedGroupRatio, 1);
+      const items = getModelPriceItems(result, (label) => label);
+      assert.deepEqual(
+        Array.from(
+          items,
+          ({ label, value, suffix }) => `${label} ${value}${suffix}`,
+        ),
+        expected,
+      );
+    }
+  }
 });
 
 test('8K keeps the selected aspect ratio, transparency and output format', () => {
@@ -123,13 +153,22 @@ test('8K keeps the selected aspect ratio, transparency and output format', () =>
     ['1:1', 'auto', 'png', 'image/png'],
   ]) {
     const payload = banana3ImageConfig({
-      resolution: '8K', quality: 'MEDIUM', aspectRatio, background, format, compression: 78,
+      resolution: '8K',
+      quality: 'MEDIUM',
+      aspectRatio,
+      background,
+      format,
+      compression: 78,
     });
     assert.equal(payload.image_size, '8K');
     assert.deepEqual(payload.generationConfig.imageConfig, {
-      imageSize: '8K', aspectRatio,
+      imageSize: '8K',
+      aspectRatio,
       ...(background === 'transparent' ? { background: 'TRANSPARENT' } : {}),
-      imageOutputOptions: { mimeType, ...(mimeType === 'image/jpeg' ? { compressionQuality: 78 } : {}) },
+      imageOutputOptions: {
+        mimeType,
+        ...(mimeType === 'image/jpeg' ? { compressionQuality: 78 } : {}),
+      },
     });
   }
 });
@@ -138,6 +177,7 @@ test('workshop model card shows the published 8K price and output limits', () =>
   const details = banana3ModelCardDetails(true);
 
   assert.equal(details.badge, '8K');
+  assert.deepEqual(details.resolutions, ['1K', '2K', '4K', '8K', 'custom']);
   assert.equal(
     details.priceLabel,
     '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231 / 8K ¥0.253',
@@ -149,6 +189,7 @@ test('workshop model card keeps 8K marked unavailable before publication', () =>
   const details = banana3ModelCardDetails(false);
 
   assert.equal(details.badge, '4K');
+  assert.deepEqual(details.resolutions, ['1K', '2K', '4K', 'custom']);
   assert.equal(details.priceLabel, '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231');
   assert.match(details.hint, /8K 暂未开放/);
 });

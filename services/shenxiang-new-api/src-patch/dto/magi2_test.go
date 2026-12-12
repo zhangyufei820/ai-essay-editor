@@ -37,5 +37,6 @@ func TestMagi2ReferenceURLRequiresPublicHTTPSAddress(t *testing.T) {
 func TestMagi2PromptValidationCountsRunes(t *testing.T) {
 	require.True(t, Magi2PromptValid("一条河流穿过草地"))
 	require.False(t, Magi2PromptValid("  "))
-	require.False(t, Magi2PromptValid(string(make([]rune, 25001))))
+	require.True(t, Magi2PromptValid(string(make([]rune, Magi2PromptMaxRunes))))
+	require.False(t, Magi2PromptValid(string(make([]rune, Magi2PromptMaxRunes+1))))
 }

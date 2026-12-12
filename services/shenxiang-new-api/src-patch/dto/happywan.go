@@ -10,6 +10,7 @@ import (
 
 const HappyWanModel = "happywan"
 const HappyWanPrimeModel = "happywan-prime"
+const HappyWanPromptMaxRunes = 25000
 const HappyWanBaseURL = "https://api.tu-zi.com"
 const HappyWanPriceVersion = "happywan-cny-20261210"
 const HappyWanBillingSeconds = "happywan_seconds"
@@ -51,7 +52,7 @@ func HappyWanOutputHeight(resolution string) int {
 
 func (request *HappyWanRequest) Normalize() error {
 	request.Prompt = strings.TrimSpace(request.Prompt)
-	if request.Prompt == "" || utf8.RuneCountInString(request.Prompt) > 25000 {
+	if request.Prompt == "" || utf8.RuneCountInString(request.Prompt) > HappyWanPromptMaxRunes {
 		return errors.New("HappyWan 提示词必须为 1–25000 字")
 	}
 	if request.Duration < 2 || request.Duration > 45 {

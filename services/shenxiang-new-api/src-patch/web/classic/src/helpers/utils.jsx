@@ -76,7 +76,7 @@ const PRICING_DISPLAY_OVERRIDES = {
         price_unit_label: '秒',
         billing_label: '按秒计费',
         price_components: ['480P', '720P', '1080P'].map((tier) => ({
-          key: tier, label: tier, value: `¥${happyWanRate(model, tier)}/秒`,
+          key: tier, label: tier, value: `¥${happyWanRate(model, tier)}`,
         })),
         description: '文生视频、图片参考和首尾帧。支持 6 种画幅和 2–45 秒，按所选分辨率及成功输出秒数计费。',
       },
@@ -968,6 +968,7 @@ export const calculateModelPrice = ({
 
   if (displayOverride?.price_components) {
     return {
+      priceUnitLabel: displayOverride.price_unit_label,
       priceComponents:
         record.model_name === NANO_BANANA_3_MODEL &&
         record.nano_banana3_8k_enabled !== true
@@ -1131,7 +1132,7 @@ export const getModelPriceItems = (
         key,
         label: t(label),
         value: unavailable ? t(value) : value,
-        suffix: unavailable ? '' : ' / ' + t('张'),
+        suffix: unavailable ? '' : ' / ' + t(priceData.priceUnitLabel || '张'),
         unavailable,
       }),
     );

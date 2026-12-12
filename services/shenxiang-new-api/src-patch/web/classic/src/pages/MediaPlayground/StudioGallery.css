@@ -1,0 +1,295 @@
+/* Keep the artwork and its toolbar in the same scrolling column. */
+body.mp-route-active
+  .mp-page
+  .mp-inspector:has(.mp-results-section:not([hidden]))
+  > .mp-stage-switch {
+  position: static;
+  width: fit-content;
+  margin: 0 auto 10px;
+  transform: none;
+  box-shadow: none;
+}
+body.mp-route-active .mp-page .mp-results-section:not([hidden]) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 0 4px 12px !important;
+  border: none !important;
+  overflow: visible;
+}
+body.mp-route-active .mp-results-section::before {
+  content: none;
+}
+.mp-collection-tools,
+.mp-collection-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.mp-collection-tools {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+body.mp-route-active .mp-page .mp-collection-tools .mp-gallery-filters {
+  max-width: 100%;
+  margin: 0;
+  padding: 3px;
+  gap: 2px;
+}
+.mp-collection-actions,
+.mp-collection-actions button,
+body.mp-route-active .mp-page .mp-collection-tools .mp-gallery-filters button,
+.mp-detail-back,
+.mp-detail-download,
+.mp-preview-failure button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--mp-text-secondary);
+}
+.mp-collection-actions button,
+body.mp-route-active .mp-page .mp-collection-tools .mp-gallery-filters button,
+.mp-detail-back,
+.mp-detail-download,
+.mp-preview-failure button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 6px 9px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+}
+.mp-collection-actions button:hover,
+.mp-detail-back:hover,
+body.mp-route-active
+  .mp-page
+  .mp-collection-tools
+  .mp-gallery-filters
+  button:hover {
+  background: var(--mp-bg-card);
+  color: var(--mp-text-primary);
+}
+.mp-collection-actions button[aria-pressed='true'],
+.mp-preview-failure button,
+body.mp-route-active
+  .mp-page
+  .mp-collection-tools
+  .mp-gallery-filters
+  button[aria-pressed='true'] {
+  background: var(--mp-accent-soft);
+  color: var(--mp-accent-primary);
+}
+.mp-collection-actions button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.mp-artworks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+.mp-artwork {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1.12;
+  border-radius: 15px;
+  background: var(--mp-bg-preview);
+  isolation: isolate;
+}
+.mp-artwork-open {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+.mp-artwork-open img,
+.mp-artwork-open video {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  object-position: center;
+  background: var(--mp-bg-preview);
+}
+.mp-artwork-caption {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 42px 13px 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: linear-gradient(transparent, rgb(0 0 0 / 68%));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 550;
+}
+.mp-artwork-caption svg {
+  display: inline;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.mp-artwork-failed,
+.mp-preview-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--mp-text-secondary);
+}
+.mp-artwork-check,
+.mp-artwork-save {
+  position: absolute;
+  top: 7px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: rgb(14 15 20 / 65%);
+  color: white;
+  cursor: pointer;
+}
+.mp-artwork-check {
+  left: 7px;
+}
+.mp-artwork-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--mp-accent-primary);
+  cursor: pointer;
+}
+.mp-artwork-save {
+  right: 7px;
+}
+.mp-artwork[data-selected='true'],
+.mp-artwork:focus-within,
+.mp-collection-tools button:focus-visible,
+#mp-result-detail button:focus-visible {
+  outline: 2px solid var(--mp-accent-primary);
+  outline-offset: 2px;
+}
+.mp-artwork[data-selected='true'] .mp-artwork-check {
+  background: var(--mp-accent-primary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mp-artwork:not(:hover, :focus-within, [data-selected='true'])
+    :is(.mp-artwork-check, .mp-artwork-save) {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mp-artwork-open img,
+  .mp-artwork-open video,
+  .mp-artwork-check,
+  .mp-artwork-save {
+    transition: opacity 0.14s ease;
+  }
+}
+#mp-result-detail .mp-queue-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.mp-detail-download {
+  color: var(--mp-text-on-accent);
+  background: var(--mp-accent-primary);
+  padding-inline: 15px;
+}
+#mp-result-detail .mp-result-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#mp-result-detail .mp-result-inspector-preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: clamp(220px, 44vh, 640px);
+  min-height: 0;
+  padding: 0;
+}
+#mp-result-detail .mp-result-inspector-preview > button {
+  background: transparent;
+  border: 0;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  cursor: zoom-in;
+}
+#mp-result-detail .mp-result-inspector-preview video {
+  min-height: 0;
+}
+#mp-result-detail .mp-result-inspector-meta {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+}
+#mp-result-detail .mp-result-inspector-meta > div {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+#mp-result-detail .mp-result-inspector-prompt p {
+  max-height: 9em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: block;
+}
+body.mp-route-active
+  .mp-page
+  .mp-result-grid.is-list-view
+  .mp-result-prompt.is-expanded {
+  max-height: none;
+  overflow: visible;
+}
+@media (max-width: 620px) {
+  .mp-artworks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .mp-artwork {
+    aspect-ratio: 1;
+    border-radius: 12px;
+  }
+  .mp-artwork-caption {
+    font-size: 12px;
+    padding: 26px 10px 9px;
+  }
+  .mp-collection-tools {
+    margin-bottom: 8px;
+  }
+  .mp-collection-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  body.mp-route-active
+    .mp-page
+    .mp-collection-tools
+    .mp-gallery-filters
+    button {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+  .mp-artwork-failed {
+    font-size: 12px;
+  }
+}

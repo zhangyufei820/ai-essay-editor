@@ -17,7 +17,9 @@ function readText(file) {
 
 function missingMarkerErrors(label, text, markers) {
   return markers
-    .filter((marker) => !text.includes(marker))
+    .filter((marker) =>
+      marker instanceof RegExp ? !marker.test(text) : !text.includes(marker),
+    )
     .map((marker) => `${label}: missing ${marker}`)
 }
 
@@ -80,8 +82,10 @@ function main() {
       'const imageEditModelLockRef = useRef(\'\')',
       'const lockedEditModel =',
       'const effectiveRequestPayload =',
-      'Object.entries(effectiveRequestPayload)',
-      'const submittedPrompt = firstPromptText(effectiveRequestPayload.prompt, prompt)',
+      /const storedRequest = \{\s*\.\.\.effectiveRequestPayload,\s*image_urls: uploadedReferences\.map\(\(item\) => item\.url\)/,
+      /API\.post\(\s*'\/pg\/images\/tasks\/edits',\s*storedRequest,/,
+      /API\.post\(\s*'\/pg\/images\/tasks\/generations',\s*effectiveRequestPayload,/,
+      /const submittedPrompt = firstPromptText\(\s*effectiveRequestPayload\.prompt,\s*prompt,?\s*\)/,
       'const submittedModel = effectiveRequestPayload.model || imageModel',
       'const submittedModelLabel =',
       'pollImageTask(',
@@ -94,7 +98,12 @@ function main() {
 
   errors.push(
     ...missingMarkerErrors('result model reuse', classic, [
-      'const isImageModelAllowed = (modelValue) =>',
+      "API.get('/api/user/models', { params: { group } })",
+      'const defaultGroup = IMAGE_GENERATION_GROUP.value',
+      'const imageModels = useGroupModels(defaultGroup)',
+      /const isImageModelAllowed = \(value\) =>\s*imageModels\?\.includes\(value\) === true/,
+      'if (!sourceModel || !isImageModelAllowed(hydratedSourceModelValue))',
+      'if (lockedEditModel && !isImageModelAllowed(lockedEditModel))',
       'async function loadResultImageModelValue(result)',
       'const sourceModelValue = resultImageModelValue(result)',
       'await loadResultImageModelValue(result)',
@@ -108,8 +117,9 @@ function main() {
 
   errors.push(
     ...missingMarkerErrors('result model display', classic, [
-      'model: resultModelLabel(item, activeImageModel, activeVideoModel)',
-      'resultModelLabel(inspectorResult, activeImageModel, activeVideoModel)',
+      'model: submittedModelLabel,',
+      /className='mp-artwork-caption'[\s\S]{0,400}?result\.modelLabel \|\| kindLabel/,
+      /resultModelLabel\(\s*inspectorResult,\s*activeImageModel,\s*activeVideoModel,?\s*\)/,
     ]),
   )
 
@@ -120,9 +130,11 @@ function main() {
       'result.revisedPrompt',
       'result.prompt',
       'const [promptExpanded, setPromptExpanded] = useState(false)',
-      "className={promptExpanded ? 'mp-result-prompt is-expanded' : 'mp-result-prompt'}",
-      'Prompt 摘要',
-      "{promptExpanded ? '收起' : '展开'}",
+      /className=\{\s*promptExpanded \? 'mp-result-prompt is-expanded' : 'mp-result-prompt'\s*\}/,
+      '提示词摘要',
+      /\{\s*promptExpanded\s*\?\s*t\(['"]收起['"]\)\s*:\s*t\(['"]展开['"]\)\s*\}/,
+      /firstPromptText\(\s*inspectorResult\.displayPrompt,\s*inspectorResult\.revisedPrompt,\s*inspectorResult\.prompt,?\s*\)/,
+      '<p>{inspectorResultPrompt}</p>',
     ]),
   )
 

@@ -20,7 +20,9 @@ function readText(file) {
 
 function markerErrors(label, text, markers) {
   return markers
-    .filter((marker) => !text.includes(marker))
+    .filter((marker) =>
+      marker instanceof RegExp ? !marker.test(text) : !text.includes(marker),
+    )
     .map((marker) => `${label}: missing ${marker}`)
 }
 
@@ -483,9 +485,14 @@ async function main() {
       'planImageUploadTargets(',
       'image_urls: uploadedReferences.map((item) => item.url)',
       '生成请求只会提交 URL',
-      '总安全阈值约 60MB',
+      '上传总量上限 {{total}}',
+      /single:\s*mediaBytesLabel\(\s*mediaUploadPolicy\.max_image_bytes,?\s*\)/,
+      /total:\s*mediaBytesLabel\(\s*Math\.min\(\s*mediaUploadPolicy\.max_total_bytes,\s*mediaUploadPolicy\.global_total_bytes,?\s*\),?\s*\)/,
     ]),
   )
+  if (classic.includes('总安全阈值约 60MB')) {
+    errors.push('Stored URL image upload contract: stale fixed upload limit')
+  }
   const mb = 1024 * 1024
   const uploadPolicy = {
     max_image_bytes: 18 * mb,
@@ -509,10 +516,10 @@ async function main() {
   }
   errors.push(
     ...markerErrors('Media workbench stale-build protection', classic, [
-      'webBuildEntryFromHtml(document.documentElement.outerHTML)',
+      /webBuildEntryFromHtml\(\s*document\.documentElement\.outerHTML,?\s*\)/,
       'sx_build_check=',
       'setStaleBuild(true)',
-      'if (staleBuild) return Toast.warning',
+      /if\s*\(staleBuild\)\s*return Toast\.warning\(/,
       '为避免继续使用旧上传限制，请刷新页面后再生成。',
     ]),
   )

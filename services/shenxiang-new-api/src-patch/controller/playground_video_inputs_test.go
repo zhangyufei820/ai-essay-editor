@@ -22,6 +22,12 @@ func TestPlaygroundMoon25PromptLimitMatchesModelContract(t *testing.T) {
 		{"moon-video-2.5-480p", 15001, true},
 		{"moon-video-2.5-720p", 15000, false},
 		{"moon-video-2.5-720p", 15001, true},
+		{"magi-2", 15000, false},
+		{"magi-2", 15001, true},
+		{"happywan", 25000, false},
+		{"happywan", 25001, true},
+		{"happywan-prime", 25000, false},
+		{"happywan-prime", 25001, true},
 		{"grok-video-1.5", 10000, false},
 		{"grok-video-1.5", 10001, true},
 	} {

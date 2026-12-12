@@ -1,11 +1,13 @@
 package sora
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
@@ -66,5 +68,38 @@ func TestMagi2VideoRequestRejectsUnsupportedOptionsAndMissingReferences(t *testi
 		context.Request.Header.Set("Content-Type", "application/json")
 		err := validateMagi2VideoRequest(context, &relaycommon.RelayInfo{})
 		require.NotNil(t, err)
+	}
+}
+
+func TestMagi2VideoRequestEnforcesFifteenThousandRuneLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, test := range []struct {
+		length   int
+		rejected bool
+	}{
+		{length: dto.Magi2PromptMaxRunes},
+		{length: dto.Magi2PromptMaxRunes + 1, rejected: true},
+	} {
+		body, err := json.Marshal(map[string]interface{}{
+			"model":        dto.Magi2Model,
+			"prompt":       strings.Repeat("字", test.length),
+			"duration":     4,
+			"resolution":   "1080p",
+			"aspect_ratio": "16:9",
+			"ref":          []map[string]string{{"type": "image", "url": "https://images.example/subject.png"}},
+		})
+		require.NoError(t, err)
+
+		context, _ := gin.CreateTestContext(httptest.NewRecorder())
+		context.Request = httptest.NewRequest("POST", "/v1/videos", strings.NewReader(string(body)))
+		context.Request.Header.Set("Content-Type", "application/json")
+		t.Cleanup(func() { common.CleanupBodyStorage(context) })
+		info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+		taskErr := validateMagi2VideoRequest(context, info)
+		if test.rejected {
+			require.NotNil(t, taskErr, "length=%d", test.length)
+		} else {
+			require.Nil(t, taskErr, "length=%d", test.length)
+		}
 	}
 }

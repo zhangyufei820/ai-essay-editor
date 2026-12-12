@@ -20,11 +20,11 @@ GROUPS = permissions.MAGI2_VIDEO_GROUPS
 BASE_URL = permissions.MAGI2_VIDEO_BASE_URL
 LEGACY_PRICE_VERSION = "magi-2-cny-20261210"
 PRICE_VERSION = "magi-2-cny-20261211"
-TOKEN_NAME = "星人视频生成令牌"
+TOKEN_NAME = permissions.TOKEN_PROFILES["video"][0]
 ADMIN_USER = permissions.ADMIN_SYSTEM_TOKEN_USER_ID
 PRICE_PER_SECOND_CNY = Decimal("0.616")
 LEGACY_DESCRIPTION = "Magi-2 1080P 参考生视频｜人民币 ¥2.464/次｜必须上传 1 张参考图片；固定 4 秒、16:9、1080P H.264 MP4"
-DESCRIPTION = permissions.PUBLIC_VIDEO_MODEL_CONFIGS[MODEL]["description"]
+DESCRIPTION = "Magi-2 单图生视频｜人民币 ¥0.616/秒｜4 或 6 秒、横屏或竖屏、1080P H.264 MP4"
 q = permissions.sql_quote
 
 
@@ -64,7 +64,7 @@ def ensure_isolated(channel_id: int, staged: bool) -> None:
             "0",
             "0",
         ]
-        # The release registers this gated catalog row before publication. Reuse only an exact match.
+        # Older releases could register the row before publication. Reuse only an exact match.
         legacy_catalog_row = [LEGACY_DESCRIPTION, *expected_catalog_row[1:]]
         if len(catalog_rows) > 1 or (catalog_rows and catalog_rows[0] not in (expected_catalog_row, legacy_catalog_row)):
             raise ConfigurationError("Magi-2 已有冲突的模型或路由")
@@ -108,13 +108,21 @@ def check_receipt(channel_id: int, receipt: int) -> bool:
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.playground_media.item.metadata.output_verified')) ,"
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.playground_media.item.metadata.actual_bytes')) ,"
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.playground_media.item.metadata.duration')) "
-        "FROM logs l JOIN tokens tok ON tok.id=l.token_id JOIN channels c ON c.id=l.channel_id "
+        "FROM logs l JOIN tokens ON tokens.id=l.token_id "
+        f"{permissions.canonical_media_token_join('video')} "
+        "JOIN channels c ON c.id=l.channel_id "
         "JOIN tasks t ON t.task_id=JSON_UNQUOTE(JSON_EXTRACT(l.other,'$.task_id')) "
         "AND t.user_id=l.user_id AND t.channel_id=l.channel_id "
+        "AND JSON_EXTRACT(t.private_data,'$.token_id')=l.token_id "
         f"WHERE l.id={receipt} AND l.channel_id={channel_id} AND l.model_name={q(MODEL)} "
-        f"AND l.user_id={ADMIN_USER} AND l.type=2 AND tok.user_id={ADMIN_USER} "
-        f"AND tok.name={q(TOKEN_NAME)} AND tok.status=1 AND tok.deleted_at IS NULL "
-        "AND l.created_at>=c.created_time AND t.created_at>=c.created_time"
+        f"AND l.user_id={ADMIN_USER} AND l.type=2 AND tokens.user_id={ADMIN_USER} "
+        "AND tokens.status=1 "
+        "AND l.created_at>=c.created_time AND t.created_at>=c.created_time "
+        # A completion record may share the task ID and carry zero quota.
+        "AND NOT EXISTS (SELECT 1 FROM logs adjustment WHERE adjustment.user_id=l.user_id "
+        "AND adjustment.id<>l.id AND adjustment.type IN (2,6) AND adjustment.quota<>0 "
+        "AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(adjustment.other),adjustment.other,'{}'),"
+        "'$.task_id'))=t.task_id)"
     )
     if len(rows) != 1:
         raise ConfigurationError("没有找到该渠道对应的管理员 Magi-2 流水")

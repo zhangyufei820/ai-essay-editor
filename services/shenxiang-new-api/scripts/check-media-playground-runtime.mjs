@@ -23,7 +23,7 @@ const requiredBundleMarkers = [
   '/pg/media/upload',
   '/pg/media/policy',
   '生成请求只会提交 URL',
-  '总安全阈值约 60MB',
+  '上传总量上限 {{total}}',
   '无法识别参考图比例，请重新上传图片后再试。',
   '当前模型仅支持文生图，请切换到文生图或更换支持图片编辑的模型。',
   'imageTaskTerminal',
@@ -211,14 +211,14 @@ function printHelp() {
 
 Checks the deployed New API media playground runtime:
   - /api/status reports the classic theme
-  - /console/media-playground serves a business index bundle
+  - /console/media-playground serves the index and its named media JS and CSS chunks
   - the served bundle still contains Gemini/Banana image markers and task endpoints
   - the served styles keep Edge/short-viewport layout guards
   - optional MySQL channel config still maps MoonApiX Gemini image models correctly`)
 }
 
 async function fetchText(url, timeoutMs) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' })
   if (!response.ok) {
     throw new Error(`${url} returned HTTP ${response.status}`)
   }
@@ -231,6 +231,39 @@ async function checkStatus(baseUrl, timeoutMs) {
     return ['api status does not report theme classic']
   }
   return []
+}
+
+// Rspack emits a literal path, or a name expression and a hash table indexed
+// by chunk ID. Read these values without executing served JS.
+function mediaChunkPath(index, extension) {
+  const prefix = `static/${extension}/async/`
+  const literal = index.match(
+    new RegExp(String.raw`["'](${prefix}media-playground\.[a-f0-9]+\.${extension})["']`),
+  )
+  if (literal) return literal[1]
+
+  const mapping = index.match(new RegExp(
+    String.raw`["']${prefix}["']\+\(([^;]+?)\)` +
+    String.raw`\+["']\.["']\+\(\{([^}]+)\}\)\[[\w$]+\]\+["']\.${extension}["']`,
+  ))
+  if (!mapping) throw new Error(`index missing media-playground ${extension} chunk mapping`)
+  const [, names, hashes] = mapping
+  // One named chunk uses a ternary, multiple named chunks use a lookup table.
+  const id = names.match(/(?:^|[{,])(\d+)(?::|===[\w$]+\?)["']media-playground["']/)?.[1]
+  if (!id) throw new Error(`index missing media-playground ${extension} chunk ID`)
+  const hash = hashes.match(new RegExp(`(?:^|,)${id}:["']([a-f0-9]+)["']`))?.[1]
+  if (!hash) throw new Error(`index missing media-playground ${extension} chunk hash`)
+  return `${prefix}media-playground.${hash}.${extension}`
+}
+
+async function fetchMediaChunk(baseUrl, index, extension, timeoutMs) {
+  const path = mediaChunkPath(index, extension)
+  const content = await fetchText(`${baseUrl}/${path}`, timeoutMs)
+  const marker = extension === 'css' ? '.mp-studio-framing' : '/pg/images/tasks/generations'
+  if (!content.includes(marker) || /^\s*</.test(content)) {
+    throw new Error(`served asset is not the media playground chunk: ${path}`)
+  }
+  return content
 }
 
 async function checkBundle(baseUrl, timeoutMs) {
@@ -251,9 +284,14 @@ async function checkBundle(baseUrl, timeoutMs) {
   }
 
   const bundleParts = []
+  const indexParts = []
   for (const script of scripts) {
-    bundleParts.push(await fetchText(`${baseUrl}/${script}`, timeoutMs))
+    const part = await fetchText(`${baseUrl}/${script}`, timeoutMs)
+    bundleParts.push(part)
+    if (indexScripts.includes(script)) indexParts.push(part)
   }
+  const index = indexParts.join('\n')
+  bundleParts.push(await fetchMediaChunk(baseUrl, index, 'js', timeoutMs))
   const bundle = bundleParts.join('\n')
 
   for (const marker of requiredBundleMarkers) {
@@ -272,6 +310,7 @@ async function checkBundle(baseUrl, timeoutMs) {
   for (const style of styles) {
     styleParts.push(await fetchText(`${baseUrl}/${style}`, timeoutMs))
   }
+  styleParts.push(await fetchMediaChunk(baseUrl, index, 'css', timeoutMs))
   const styleBundle = styleParts.join('\n')
 
   for (const required of requiredStylePatterns) {

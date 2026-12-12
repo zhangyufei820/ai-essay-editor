@@ -1,8 +1,10 @@
 # 兔子媒体模型与经典主题媒体工坊逐项对照
 
-2026-12-11 核对兔子公开模型广场的 `/api/pricing` 快照，逐项比对精确模型 ID、声明端点与工坊入口。图像理解模型不计作生图，异步图片任务即使使用 `/v1/videos` 也归图像。Midjourney 的快慢档、变体、放大、平移和视频按钮均保留供应商 ID，一个动作不等同一个独立基础模型。[兔子实时模型广场](https://api.tu-zi.com/api/pricing)
+2026-12-12 核对兔子公开模型广场的 `/api/pricing` 快照，逐项比对精确模型 ID、声明端点与工坊入口。图像理解模型不计作生图，异步图片任务即使使用 `/v1/videos` 也归图像。Midjourney 的快慢档、变体、放大、平移和视频按钮均保留供应商 ID，一个动作不等同一个独立基础模型。[兔子实时模型广场](https://api.tu-zi.com/api/pricing)
 
-此快照共 513 项。其中图像 138 项、视频 44 项，含 80 个 MJ 动作 ID。182 个图像和视频 ID 中，6 个有工坊专用兔子渠道，5 个在工坊有其他同名配置，171 个仅在供应商目录中找到。其余 331 项在文末单列。快照标识 `sha256:d49c0614e06e1c4dfa427099697a3d9061214079d92655f13c01711ee6eaf7bf`。
+此快照共 516 项。其中图像 138 项、视频 44 项，含 80 个 MJ 动作 ID。182 个图像和视频 ID 中，6 个有工坊专用兔子渠道，5 个在工坊有其他同名配置，171 个仅在供应商目录中找到。其余 334 项在文末单列。快照标识 `sha256:ac19b982c645418ce5d00d8336c161345e4cf57e5184f5dfc013c716e9f8d997`。
+
+相较 2026-12-11 的 513 项快照 `sha256:d49c0614e06e1c4dfa427099697a3d9061214079d92655f13c01711ee6eaf7bf`，新增 `claude-sonnet-4-5`、`gpt-5.6` 和 `gpt-6.3-astra` 三项文本模型。原有 513 项的 ID、标签和声明端点逐项一致。本次复核使用公开目录和已有账单，未发起新的生成请求。
 
 ## 当前专用渠道的功能差异
 
@@ -11,8 +13,16 @@
 | Nano Banana 3 | 8K 广幅参考图、真透明 PNG、超宽 JPEG 已出图，供应商 SVG 不支持 | 文生图、参考图、透明背景、14 种画幅与自定义尺寸；1K / 2K / 4K / 8K 每张 ¥0.132 / ¥0.176 / ¥0.231 / ¥0.253。按实际交付核验。[验收记录](NANO-BANANA-3-MEDIA.md) |
 | 豆包 5.5 | 显式关闭可见水印，验证 3840×2160 PNG；开启水印的 WebP + GIF 双参考图已出图 | 文生、参考、拆图可选水印；输入每张 ¥0.0385，低 / 高档成功输出 ¥0.1001 / ¥0.1771。[参数和计价](SEEDREAM-55-MEDIA.md) |
 | FLUX 3.1 | 供应商列出生成、编辑、聊天、原生、异步五种形式。3.1 原生入口返回 HTTP 400，报错指定 flux-3-image。横向、竖向生成及方形单图编辑均交付 JPEG。聊天端点返回 404。异步端点另交付 1024×1024 JPEG | 工坊异步任务调用上游同步图片生成或编辑。横图生成和方图编辑各有一笔 ¥0.15 上游账单，用户每张 ¥0.165。[图像记录](TUZI-MEDIA-MODELS.md) |
-| MAGI-2 | 目录宣称 1080p、4–30 秒。实测纯文本被拒。单参考图的 4 秒横屏、6 秒竖屏均返回 1080P H.264 MP4，对应供应商账单 ¥2.24、¥3.36 | 4 秒 ¥2.464、6 秒 ¥3.696，其他时长待核验。[视频记录](TUZI-MEDIA-MODELS.md) |
-| HappyWan / Prime | 三档分辨率，支持图像参考。标准版单首帧、Prime 单尾帧和首尾双帧均已有供应商成片。另有自动时长、参考音视频、编辑和延长 | 工坊支持首帧或尾帧单独上传及双帧引导，六种画幅、2–45 秒，按档位和成功秒数核费。参考视频还须核算输入秒数，Prime 的输入秒价和输出秒价不同。两款输入视频与智能时长尚待用量和退款闭环。[视频记录](TUZI-MEDIA-MODELS.md) |
+| MAGI-2 | 目录宣称 1080P、4–30 秒。实测纯文本被拒。单参考图的 4 秒横屏、6 秒竖屏均返回 1080P H.264 MP4，对应供应商账单 ¥2.24、¥3.36 | 4 秒 ¥2.464、6 秒 ¥3.696，可选 16:9 或 9:16。扩展发布依据为 6 秒竖屏生产流水 `441157`，其他时长待核验。[验收记录](MAGI-2-MEDIA.md) |
+| HappyWan / Prime | 三档分辨率，支持图像参考。标准版单首帧、Prime 单尾帧和首尾双帧均已有供应商成片。另有自动时长、参考音视频、编辑和延长 | 工坊支持文生视频、参考图、单帧及双帧引导，六种画幅、2–45 秒，可开关音频和水印。480P 生产流水 `440794` 验证标准版纯文本，`443120` 验证标准版单首帧，`443121` 验证 Prime 单尾帧。智能时长与参考音视频仍待结算及退款验证，Prime 输入视频和输出视频的秒价不同。[视频记录](TUZI-MEDIA-MODELS.md) |
+
+### 2026-12-12 分组报价复核
+
+六款模型的已验收组合按对应线路的人民币成本加价 10%。核价时需读取 `group_model_pricing.default` 的分组覆盖和实际生效分组，并与[既有账单和生产验收范围](TUZI-MEDIA-MODELS.md)对照。
+
+- Nano Banana 3 默认分组按 1K、2K、4K、8K 四档计费。FLUX 3.1 的模型顶层标记 `pricing_unavailable`，默认分组另有按张覆盖价，与已有每张 ¥0.15 的上游账单相符。豆包 5.5 默认路由使用官方优惠分组，输入、低档输出、高档输出成本分别为每张 ¥0.035、¥0.091、¥0.161。
+- MAGI-2 目录简介写有“暂不可用”和每次 ¥4，分档表达式按秒区分有无参考视频。本站单参考图的两次成片账单均为每秒 ¥0.56。参考视频、其他时长与当前服务可用性仍需实测。
+- HappyWan 智能时长按 45 秒预扣，参考视频输入另按最多 45 秒预扣。标准版的输入与输出同价。Prime 在 480P / 720P / 1080P 的输入成本依次为每秒 ¥0.27 / ¥0.54 / ¥1.08，输出成本为每秒 ¥0.45 / ¥0.90 / ¥1.80。编辑要求自适应画幅与智能时长，延长仅接收视频参考。上线这些组合前须核对实际输入和输出秒数、成功补退差额与失败退款。[供应商参数与计费说明](https://api.tu-zi.com/docs/api/video-happywan)
 
 ### 其余工坊同名的五项
 
@@ -22,7 +32,7 @@
 | Gemini 3 Pro Image Preview | 另外声明独立图像编辑端点 | 生成和参考图编辑，1K / 2K / 4K |
 | GPT Image 2.5 Flare、Sunburst | 绘画分组列有质量、背景、格式、压缩等选项，另列异步任务端点 | 生成、编辑、多档质量、透明背景、PNG / JPEG / WebP 和压缩 |
 
-这五项须按每次请求实际命中的渠道核账。以下“目录”表示本次按精确 ID 未找到对应的工坊入口。171 项中有 80 个 Midjourney 动作；其中变体、放大、平移等操作需要原始任务和动作参数。其余图像和视频条目包括独立生成端点、聊天兼容端点和异步任务，表中保留各自声明。“按次基值”取自目录字段 `model_price`，分组和币种换算后才可与实际人民币账单核对。
+这五项须按每次请求实际命中的渠道核账。未找到精确同名工坊入口的 171 项中，80 项标为“MJ 操作，目录”，91 项标为“目录”。前者包含需要原始任务和动作参数的变体、放大、平移等操作。后者包括独立生成端点、聊天兼容端点和异步任务，表中保留各自声明。“按次基值”取自目录字段 `model_price`，分组和币种换算后才可与实际人民币账单核对。
 
 ## 图像目录
 
@@ -38,7 +48,7 @@
 | `doubao-seedream-5-0-pro-260628` | 生图 | /v1/images/generations | 目录 | 分档表达式 |
 | `doubao-seedream-5-5-261028` | 生图,图像编辑,多参考图,透明背景,图层拆分,OCR | /v1/images/generations、/api/v3/images/generations | 专用兔子渠道 | 分档表达式 |
 | `flux-3-image` | 生图,图片编辑 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/flux/v1/{model_name}、/v1/videos | 目录 | 分档表达式 |
-| `flux-3.1-image` | 生图 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/flux/v1/{model_name}、/v1/videos | 专用兔子渠道 | 目录缺价 |
+| `flux-3.1-image` | 生图 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/flux/v1/{model_name}、/v1/videos | 专用兔子渠道 | 默认分组每张 ¥0.15 |
 | `gemini-2.5-flash-image` | 生图 | /v1/chat/completions、/v1beta/models/{model}:generateContent、/v1/images/edits、/v1/images/generations | 目录 | 分组定价，需核账 |
 | `gemini-2.5-flash-image-vip` | 生图 | /v1/chat/completions、/v1beta/models/{model}:generateContent、/v1/images/edits、/v1/images/generations | 目录 | 按次基值 0.1028（目录单位） |
 | `gemini-3-pro-image` | 多模态,推理,文件,131.1K | /v1beta/models/{model}:generateContent、/v1/images/generations、/v1/chat/completions | 工坊同名 | 分组定价，需核账 |
@@ -54,7 +64,7 @@
 | `gemini-3.1-flash-image-preview-4k` | 生图 | /v1/chat/completions、/v1beta/models/{model}:generateContent、/v1/images/edits、/v1/images/generations | 目录 | 按次基值 0.141428571429（目录单位） |
 | `gemini-3.1-flash-lite-image` | 生图 | /v1beta/models/{model}:generateContent、/v1/images/generations、/v1/chat/completions | 目录 | 分组定价，需核账 |
 | `gemini-nano-banana-2.1` | 生图,图片编辑,低延迟,文字渲染,多模态 | /v1/chat/completions、/v1/images/edits、/v1beta/models/{model}:generateContent、/v1/images/generations | 目录 | 分组定价，需核账 |
-| `gemini-nano-banana-3` | 图片生成,图片编辑,多轮编辑,高分辨率,多模态 | /v1/chat/completions、/v1/images/edits、/v1beta/models/{model}:generateContent、/v1/images/generations | 专用兔子渠道 | 分组定价，需核账 |
+| `gemini-nano-banana-3` | 图片生成,图片编辑,多轮编辑,高分辨率,多模态 | /v1/chat/completions、/v1/images/edits、/v1beta/models/{model}:generateContent、/v1/images/generations | 专用兔子渠道 | 默认分组 1K / 2K / 4K / 8K 每张 ¥0.12 / ¥0.16 / ¥0.21 / ¥0.23 |
 | `gpt-4o-image` | 生图 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/v1/videos | 目录 | 按次基值 0.04（目录单位） |
 | `gpt-4o-image-vip` | 生图 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/v1/videos | 目录 | 按次基值 0.1（目录单位） |
 | `gpt-image-1` | 生图 | /v1/chat/completions、/v1/images/edits、/v1/images/generations、/v1/videos | 目录 | 分组定价，需核账 |
@@ -216,7 +226,7 @@
 | `viduq4-preview` | 视频生成,图生视频,参考生视频 | /v1/videos | 目录 | 分档表达式 |
 | `wan3.0-video` | 视频生成,文生视频,图生视频 | /v1/videos | 目录 | 分档表达式 |
 
-## 其余 331 项供应商目录
+## 其余 334 项供应商目录
 
 含音频、音乐、歌词、识图、文本推理及工具模型。逐项列出供应商标注与端点，便于辨别是否适合作为独立创作入口。
 
@@ -271,6 +281,7 @@
 | `claude-opus-5-5` | 文本,智能体,工具 | /v1/chat/completions、/v1/messages |
 | `claude-sonnet-4-20250514` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
 | `claude-sonnet-4-20250514-thinking` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
+| `claude-sonnet-4-5` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
 | `claude-sonnet-4-5-20250929` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
 | `claude-sonnet-4-5-20250929-thinking` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
 | `claude-sonnet-4-5-all` | 文本,代码,推理,智能体,工具 | /v1/messages、/v1/chat/completions |
@@ -437,6 +448,7 @@
 | `gpt-5.5-medium` | 文本,推理,智能体,工具 | /v1/chat/completions |
 | `gpt-5.5-pro` | 文本,代码,推理,智能体,工具 | /v1/chat/completions |
 | `gpt-5.5-xhigh` | 文本,推理,智能体,工具 | /v1/chat/completions |
+| `gpt-5.6` | 文本,推理,智能体,工具 | /v1/chat/completions |
 | `gpt-5.6-luna` | 文本,代码,推理,智能体,工具 | /v1/chat/completions、/v1/messages、/v1/responses |
 | `gpt-5.6-sol` | 文本,代码,推理,智能体,工具 | /v1/chat/completions、/v1/messages、/v1/responses |
 | `gpt-5.6-terra` | 文本,代码,推理,智能体,工具 | /v1/chat/completions、/v1/messages、/v1/responses |
@@ -447,6 +459,7 @@
 | `gpt-6.1-terra` | 文本,图像,视觉推理,computer use,代码,推理,智能体,工具,长上下文 | /v1/chat/completions |
 | `gpt-6.2-astra` | 文本 | /v1/chat/completions、/v1/responses |
 | `gpt-6.2-sol` | 文本 | /v1/chat/completions、/v1/responses |
+| `gpt-6.3-astra` | 文本,推理 | /v1/chat/completions、/v1/responses |
 | `gpt-audio` | 音频 | /v1/chat/completions |
 | `gpt-oss-120b` | 文本 | /v1/chat/completions |
 | `gpt-oss-20b` | 文本,推理,智能体,工具 | /v1/chat/completions |

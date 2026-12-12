@@ -42,12 +42,21 @@ import {
   IconRefresh,
   IconUpload,
 } from '@douyinfe/semi-icons';
+import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
+import {
+  studioText as t,
+  studioPrice,
+  ensureStudioLocale,
+} from './studioLocale';
 import { useNavigate } from 'react-router-dom';
 import { API, copy } from '../../helpers';
 import { StatusContext } from '../../context/Status';
 import { UserContext } from '../../context/User';
+import { useThemePreference } from '../../context/Theme';
 import './MediaPlayground.css';
 import './MediaPlayground-design.css';
+import './StudioGallery.css';
 import '../../styles/media-tokens.css';
 import {
   PromptComposer,
@@ -74,10 +83,40 @@ import {
   MAGI_2_CNY_PER_SECOND,
 } from '../../constants/tuziMediaPricing.js';
 import { generationQuote } from './generation-quote.js';
-import framingExample from './seedream-framing.webp';
+import StudioFraming from './StudioFraming';
+import {
+  ArrowLeft,
+  Image as ImageIcon,
+  Images,
+  Film,
+  Aperture,
+  ImageUpscale,
+  ScanText,
+  WandSparkles,
+  Plus,
+  FolderOpen,
+  History,
+  SlidersHorizontal,
+  Sparkles,
+  Bot,
+  ChevronDown,
+  LayoutGrid,
+  List,
+  Download,
+  Trash2,
+  ArrowDownUp,
+  Play,
+  Sun,
+  Moon,
+} from 'lucide-react';
 import UpscalePanel from './UpscalePanel';
 import SeedreamPanel from './SeedreamPanel';
-import { buildSeedreamRequest, SEEDREAM_MODEL, seedreamLayers, seedreamLayerText } from './seedream.js';
+import {
+  buildSeedreamRequest,
+  SEEDREAM_MODEL,
+  seedreamLayers,
+  seedreamLayerText,
+} from './seedream.js';
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -303,6 +342,7 @@ const IMAGE_MODELS = [
     defaultResolution: '1K',
     defaultQuality: 'MEDIUM',
     maxCount: 1,
+    maxReferenceImages: 14,
     countParam: 'none',
     sizeParam: 'responseFormat',
     backgroundOptions: ['auto', 'transparent'],
@@ -869,7 +909,7 @@ function resultModelLabel(result, fallbackImageModel, fallbackVideoModel) {
       imageModelConfig(modelValue)?.label ||
       modelValue ||
       fallbackImageModel?.label ||
-      '图片模型'
+      t('图片模型')
     );
   }
   const modelValue = resultVideoModelValue(result);
@@ -878,7 +918,7 @@ function resultModelLabel(result, fallbackImageModel, fallbackVideoModel) {
     videoModelConfig(modelValue)?.label ||
     modelValue ||
     fallbackVideoModel?.label ||
-    '视频模型'
+    t('视频模型')
   );
 }
 
@@ -1001,26 +1041,26 @@ async function imageAspectRatioFromFile(file) {
 
 function gptImage2CustomSizeError(value) {
   const parsed = parsePixelSize(value);
-  if (!parsed) return '请输入有效尺寸，例如 3840x2160。';
+  if (!parsed) return t('请输入有效尺寸，例如 3840x2160。');
   const { width, height } = parsed;
   const pixels = width * height;
   if (width < GPT_IMAGE_2_MIN_SIDE || height < GPT_IMAGE_2_MIN_SIDE) {
-    return '尺寸边长不能小于 16px。';
+    return t('尺寸边长不能小于 16px。');
   }
   if (width > GPT_IMAGE_2_MAX_SIDE || height > GPT_IMAGE_2_MAX_SIDE) {
-    return 'GPT Image 最大边不能超过 3840px。';
+    return t('GPT Image 最大边不能超过 3840px。');
   }
   if (width % 16 !== 0 || height % 16 !== 0) {
-    return 'GPT Image 的宽高都必须是 16px 的倍数。';
+    return t('GPT Image 的宽高都必须是 16px 的倍数。');
   }
   if (
     Math.max(width, height) / Math.min(width, height) >
     GPT_IMAGE_2_MAX_RATIO
   ) {
-    return 'GPT Image 的长短边比例不能超过 3:1。';
+    return t('GPT Image 的长短边比例不能超过 3:1。');
   }
   if (pixels < GPT_IMAGE_2_MIN_PIXELS || pixels > GPT_IMAGE_2_MAX_PIXELS) {
-    return 'GPT Image 总像素必须在 655,360 到 8,294,400 之间。';
+    return t('GPT Image 总像素必须在 655,360 到 8,294,400 之间。');
   }
   return '';
 }
@@ -1092,10 +1132,17 @@ function imagePixelSizeForModel(
   customSize = '',
 ) {
   if (modelValue === BANANA_3_MODEL && imageSize === '8K') {
-    return ({ '1:1': '8192×8192', '16:9': '10880×6120', '3:2': '9984×6656', '8:1': '22528×2816' })[aspectRatio] || '';
+    return (
+      {
+        '1:1': '8192×8192',
+        '16:9': '10880×6120',
+        '3:2': '9984×6656',
+        '8:1': '22528×2816',
+      }[aspectRatio] || ''
+    );
   }
   if (modelValue === BANANA_3_MODEL && imageSize === 'custom') {
-    return banana3CustomSize(customSize) || '自定义尺寸待输入';
+    return banana3CustomSize(customSize) || t('自定义尺寸待输入');
   }
   if (isFlexibleGptImageSizeModel(modelValue)) {
     const pixelSize = flexibleGptImageSizeFor(
@@ -1105,7 +1152,7 @@ function imagePixelSizeForModel(
       customSize,
     );
     if (pixelSize === 'auto') return '';
-    return pixelSize || '自定义尺寸待输入';
+    return pixelSize || t('自定义尺寸待输入');
   }
   if (
     modelValue === 'gemini-3-pro-image-preview' ||
@@ -1216,13 +1263,16 @@ const VIDEO_MODELS = [
     promptMaxLength: 25000,
     supportsAdvancedVideoParams: false,
     billingLabel: '按秒计费',
-    priceLabel: `¥${HAPPYWAN_OUTPUT_CNY_PER_SECOND[model.value]}/秒`,
-    hint: `支持文生视频、参考图和首尾帧，2–45 秒。480P / 720P / 1080P 每秒分别 ¥${['480P','720P','1080P'].map((tier) => happyWanRate(model.value, tier)).join(' / ¥')}。`,
+    priceLabel: ['480P', '720P', '1080P']
+      .map((tier) => `${tier} ¥${happyWanRate(model.value, tier)}/秒`)
+      .join(' / '),
+    hint: '支持文生视频、参考图和首尾帧，2–45 秒。',
   })),
   {
     value: MAGI_2_MODEL,
     label: 'MAGI-2',
     vendor: 'Sand.ai',
+    promptMaxLength: 15000,
     sizes: ['16:9', '9:16'],
     durations: [4, 6],
     defaultDuration: 4,
@@ -1503,7 +1553,6 @@ const BUILTIN_NEGATIVE_PROMPTS = [
   DEFAULT_IMAGE_NEGATIVE_PROMPT,
   DEFAULT_VIDEO_NEGATIVE_PROMPT,
 ];
-const EMPTY_MODELS = [];
 
 function defaultNegativePromptForMode(mode) {
   return mode === 'video'
@@ -1521,7 +1570,7 @@ function toCountSelectOptions(maxCount = 1) {
     { length: Math.max(1, Number(maxCount) || 1) },
     (_, index) => {
       const value = index + 1;
-      return { value, label: `${value} 张` };
+      return { value, label: t('{{value}} 张', { value }) };
     },
   );
 }
@@ -1681,31 +1730,32 @@ const REVERSE_PROMPT_REFERENCE_PHRASE_REPLACEMENTS = [
   [/参考图参考图/g, '参考图'],
 ];
 
-function toSelectOptions(values) {
-  return values.map((value) => ({ value, label: String(value) }));
+const PARAMETER_LABELS = {
+  auto: '自动',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '超高',
+  max: '最高',
+  MINIMAL: '轻量思考',
+  MEDIUM: '适度思考',
+  HIGH: '深度思考',
+  transparent: '透明',
+  opaque: '不透明',
+  png: 'PNG',
+  jpeg: 'JPEG',
+  webp: 'WebP',
+  url: 'URL',
+};
+
+function parameterLabel(value) {
+  return Object.hasOwn(PARAMETER_LABELS, value)
+    ? t(PARAMETER_LABELS[value])
+    : String(value);
 }
 
-function StudioFraming({ value, source }) {
-  const [preview, setPreview] = useState(null);
-  useEffect(() => {
-    if (!(source instanceof Blob) || !source.type.startsWith('image/')) return;
-    const url = URL.createObjectURL(source);
-    setPreview({ source, url });
-    return () => URL.revokeObjectURL(url);
-  }, [source]);
-  const dimensions = /^(\d+)\s*[:x×]\s*(\d+)$/.exec(value || '');
-  const ratio = dimensions && Number(dimensions[2]) > 0 ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
-  const sourceUrl = source && preview?.source === source ? preview.url : '';
-  return (
-    <figure className='mp-studio-framing'>
-      <div className='mp-studio-frame-stage'>
-        <div style={{ aspectRatio: ratio, width: `min(100%, ${ratio * 240}px)` }}>
-          <img src={sourceUrl || framingExample} alt={sourceUrl ? '参考图取景预览' : '用于预览构图的示例照片'} />
-        </div>
-      </div>
-      <figcaption><strong>画幅预览</strong><span>{sourceUrl ? '参考图' : '示例图'} · {dimensions ? value : '自动画幅'}</span></figcaption>
-    </figure>
-  );
+function toSelectOptions(values) {
+  return values.map((value) => ({ value, label: parameterLabel(value) }));
 }
 
 function aspectRatioPreview(value) {
@@ -1734,7 +1784,7 @@ function toAspectRatioSelectOptions(values) {
     value,
     label: (
       <span className='mp-aspect-option'>
-        <span>{String(value)}</span>
+        <span>{value === 'auto' ? t('自动') : String(value)}</span>
         {aspectRatioPreview(value)}
       </span>
     ),
@@ -1745,7 +1795,11 @@ function toResolutionSelectOptions(values) {
   return values.map((value) => ({
     value,
     label:
-      value === 'auto' ? '默认' : value === 'custom' ? '自定义' : String(value),
+      value === 'auto'
+        ? t('默认')
+        : value === 'custom'
+          ? t('自定义')
+          : String(value),
   }));
 }
 
@@ -1766,8 +1820,8 @@ function toSizeSelectOptions(values, model) {
 function userFacingGenerationError(error) {
   const message =
     typeof error === 'string'
-      ? error || '生成失败'
-      : error?.message || '生成失败';
+      ? error || t('生成失败')
+      : error?.message || t('生成失败');
   const lower = String(message).toLowerCase();
   const code =
     typeof error === 'string' ? '' : String(error?.code || '').toLowerCase();
@@ -1777,7 +1831,9 @@ function userFacingGenerationError(error) {
     lower.includes('content too large') ||
     lower.includes('request entity too large')
   ) {
-    return '请求内容过大。请压缩或移除重复图片、视频和文件后重新提交；不要原样重试。';
+    return t(
+      '请求内容过大。请压缩或移除重复图片、视频和文件后重新提交；不要原样重试。',
+    );
   }
   if (
     lower.includes('prompt_blocked') ||
@@ -1787,24 +1843,28 @@ function userFacingGenerationError(error) {
     lower.includes('rejected by the safety system') ||
     lower.includes('safety_violations=')
   ) {
-    return '提示词或参考图被安全策略拒绝，请调整内容后重试。';
+    return t('提示词或参考图被安全策略拒绝，请调整内容后重试。');
   }
   if (lower.includes('current status: failure')) {
-    return '视频任务已失败，没有返回可下载视频；请调整提示词或参考图后重试。';
+    return t(
+      '视频任务已失败，没有返回可下载视频；请调整提示词或参考图后重试。',
+    );
   }
   if (
     code === 'econnaborted' ||
     lower.includes('timeout') ||
     lower.includes('network error')
   ) {
-    return '本次生成等待时间过长，请稍后刷新媒体工坊查看结果；如果没有结果，再降低分辨率或重试。';
+    return t(
+      '本次生成等待时间过长，请稍后刷新媒体工坊查看结果；如果没有结果，再降低分辨率或重试。',
+    );
   }
   if (
     lower.includes('no access to model') ||
     lower.includes('has no access to model') ||
     lower.includes('token has no access')
   ) {
-    return '当前账号暂未开通该模型，请联系管理员或切换模型。';
+    return t('当前账号暂未开通该模型，请联系管理员或切换模型。');
   }
   if (
     lower.includes('upstream') ||
@@ -1815,7 +1875,7 @@ function userFacingGenerationError(error) {
     String(message).includes('供应商') ||
     String(message).includes('渠道')
   ) {
-    return '模型服务暂时不可用，请稍后重试。';
+    return t('模型服务暂时不可用，请稍后重试。');
   }
   return message;
 }
@@ -1830,7 +1890,7 @@ function userFacingReversePromptError(error) {
     lower.includes('access denied') ||
     lower.includes('forbidden')
   ) {
-    return '当前用户分组暂未开放图像反推模型。';
+    return t('当前用户分组暂未开放图像反推模型。');
   }
   if (
     lower.includes('context length') ||
@@ -1838,7 +1898,9 @@ function userFacingReversePromptError(error) {
     lower.includes('payload') ||
     lower.includes('413')
   ) {
-    return '参考图超过当前识别模型限制，系统已尝试自动压缩；请降低图片尺寸后重试。';
+    return t(
+      '参考图超过当前识别模型限制，系统已尝试自动压缩；请降低图片尺寸后重试。',
+    );
   }
   if (
     lower.includes('content policy') ||
@@ -1846,12 +1908,12 @@ function userFacingReversePromptError(error) {
     lower.includes('blocked') ||
     lower.includes('moderation')
   ) {
-    return '参考图可能触发安全审核，请更换图片后再试。';
+    return t('参考图可能触发安全审核，请更换图片后再试。');
   }
   if (lower.includes('timeout') || lower.includes('network')) {
-    return '图像反推连接超时，请稍后重试。';
+    return t('图像反推连接超时，请稍后重试。');
   }
-  return message || '图像反推失败，请稍后重试。';
+  return message || t('图像反推失败，请稍后重试。');
 }
 
 function isPersistentMediaURL(url) {
@@ -1869,7 +1931,8 @@ function restoreStoredResults() {
     return parsed.filter((item) => {
       const url = item?.cachedUrl || item?.url;
       return (
-        item?.id && item.model !== SEEDREAM_MODEL &&
+        item?.id &&
+        item.model !== SEEDREAM_MODEL &&
         ['image', 'video'].includes(item.kind) &&
         typeof item.createdAt === 'number' &&
         now - item.createdAt < MEDIA_RESULT_TTL_MS &&
@@ -1885,7 +1948,11 @@ function persistResults(results) {
   try {
     const now = Date.now();
     const storable = results
-      .filter((item) => item.model !== SEEDREAM_MODEL && now - (item.createdAt || now) < MEDIA_RESULT_TTL_MS)
+      .filter(
+        (item) =>
+          item.model !== SEEDREAM_MODEL &&
+          now - (item.createdAt || now) < MEDIA_RESULT_TTL_MS,
+      )
       .map((item) => {
         const durableUrl = item.cachedUrl || item.url;
         if (!isPersistentMediaURL(durableUrl)) return null;
@@ -1923,10 +1990,10 @@ function dataURLToBlobURL(dataURL) {
 }
 
 function validateReversePromptImage(file) {
-  if (!file) return '请先上传一张参考图。';
+  if (!file) return t('请先上传一张参考图。');
   const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
   if (!allowedTypes.includes(file.type)) {
-    return '仅支持 PNG / JPG / WebP 图片。';
+    return t('仅支持 PNG / JPG / WebP 图片。');
   }
   return '';
 }
@@ -1989,7 +2056,7 @@ function mediaBytesLabel(bytes) {
 function canvasToBlob(canvas, type, quality) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('图片压缩失败'))),
+      (blob) => (blob ? resolve(blob) : reject(new Error(t('图片压缩失败')))),
       type,
       quality,
     );
@@ -2001,7 +2068,9 @@ async function compressImageForPolicy(file, targetBytes, options = {}) {
     return { file, compressed: false, originalBytes: Number(file?.size || 0) };
   }
   if (!String(file.type || '').startsWith('image/')) {
-    throw new Error(`${file.name || '素材'} 不是可压缩图片。`);
+    throw new Error(
+      t('{{name}} 不是可压缩图片。', { name: file.name || t('素材') }),
+    );
   }
 
   let bitmap;
@@ -2009,7 +2078,9 @@ async function compressImageForPolicy(file, targetBytes, options = {}) {
     bitmap = await createImageBitmap(file);
   } catch {
     throw new Error(
-      `${file.name || '图片'} 无法在浏览器中解码，请转换为标准 PNG / JPG / WebP 后重试。`,
+      t('{{name}} 无法在浏览器中解码，请转换为标准 PNG / JPG / WebP 后重试。', {
+        name: file.name || t('图片'),
+      }),
     );
   }
   try {
@@ -2035,13 +2106,14 @@ async function compressImageForPolicy(file, targetBytes, options = {}) {
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext('2d', { alpha: true });
-      if (!context) throw new Error('浏览器无法创建图片压缩画布。');
+      if (!context) throw new Error(t('浏览器无法创建图片压缩画布。'));
       context.drawImage(bitmap, 0, 0, width, height);
       lastBlob = await canvasToBlob(canvas, outputType, quality);
       canvas.width = 1;
       canvas.height = 1;
       if (lastBlob.size <= targetBytes) {
-        const extension = outputType === 'image/jpeg' ? 'jpg' : outputType.split('/')[1];
+        const extension =
+          outputType === 'image/jpeg' ? 'jpg' : outputType.split('/')[1];
         return {
           file: new File([lastBlob], `${baseName}.${extension}`, {
             type: outputType,
@@ -2075,7 +2147,10 @@ async function compressImageForPolicy(file, targetBytes, options = {}) {
       quality = 0.94;
     }
     throw new Error(
-      `${file.name || '图片'} 自动压缩后仍超过 ${mediaBytesLabel(targetBytes)}，请降低图片尺寸后重试。`,
+      t('{{name}} 自动压缩后仍超过 {{before}}，请降低图片尺寸后重试。', {
+        name: file.name || t('图片'),
+        before: mediaBytesLabel(targetBytes),
+      }),
     );
   } finally {
     bitmap.close?.();
@@ -2113,7 +2188,9 @@ async function prepareImagesForUpload(files, policy, maskIndex = -1) {
   );
   if (totalBytes > effectiveTotal) {
     throw new Error(
-      `自动压缩后图片总量仍超过当前模型 ${mediaBytesLabel(effectiveTotal)} 限制，请减少参考图。`,
+      t('自动压缩后图片总量仍超过当前模型 {{name}} 限制，请减少参考图。', {
+        name: mediaBytesLabel(effectiveTotal),
+      }),
     );
   }
   return { files: prepared, compressed };
@@ -2134,7 +2211,7 @@ async function uploadMediaFile(file, options = {}) {
     timeout: IMAGE_REQUEST_TIMEOUT_MS,
   });
   if (!res.data?.success || !res.data?.data?.url) {
-    throw new Error(res.data?.message || '参考素材上传失败。');
+    throw new Error(res.data?.message || t('参考素材上传失败。'));
   }
   return res.data.data;
 }
@@ -2248,11 +2325,12 @@ function parseReversePromptResult(payload) {
 function askReversePromptReferenceMode() {
   return new Promise((resolve) => {
     Modal.confirm({
-      title: '是否把这张图作为生成参考图？',
-      content:
+      title: t('是否把这张图作为生成参考图？'),
+      content: t(
         '选择“是”会把反推图自动加入下方参考图，并生成“按参考图生成图片”的提示词；选择“否”则只生成纯文生图提示词。',
-      okText: '是，作为参考图',
-      cancelText: '否，仅文生图',
+      ),
+      okText: t('是，作为参考图'),
+      cancelText: t('否，仅文生图'),
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
     });
@@ -2260,35 +2338,36 @@ function askReversePromptReferenceMode() {
 }
 
 function promptWithReferenceImages(value, count) {
-  if (count <= 0) return clampPromptText(value);
+  const prompt = String(value || '');
+  if (count <= 0) return prompt;
   const markers = Array.from(
     { length: count },
     (_, index) => `@image${index + 1}`,
   );
-  const missing = markers.filter(
-    (marker) => !String(value || '').includes(marker),
-  );
-  if (missing.length === 0) return clampPromptText(value);
-  return clampPromptText(`${missing.join(' ')} ${value || ''}`.trim());
+  const missing = markers.filter((marker) => !prompt.includes(marker));
+  if (missing.length === 0) return prompt;
+  return `${missing.join(' ')} ${prompt}`.trim();
 }
 
 function promptWithReferenceAliases(value, aliases) {
+  const prompt = String(value || '');
   const markers = aliases
     .map((alias) => String(alias || '').trim())
     .filter(Boolean)
     .map((alias) => `@${alias}`);
-  const missing = markers.filter(
-    (marker) => !String(value || '').includes(marker),
-  );
-  if (missing.length === 0) return clampPromptText(value);
-  return clampPromptText(`${missing.join(' ')} ${value || ''}`.trim());
+  const missing = markers.filter((marker) => !prompt.includes(marker));
+  if (missing.length === 0) return prompt;
+  return `${missing.join(' ')} ${prompt}`.trim();
 }
 
-function clampPromptText(value, maxLength = MEDIA_PROMPT_MAX_LENGTH) {
-  const text = String(value || '');
-  const chars = Array.from(text);
-  if (chars.length <= maxLength) return text;
-  return chars.slice(0, maxLength).join('');
+function promptCharacterCount(value) {
+  return Array.from(String(value || '').trim()).length;
+}
+
+function promptLengthError(limit) {
+  return t('当前模型最多支持 {{limit}} 个字符，请精简提示词后再生成。', {
+    limit: limit.toLocaleString(),
+  });
 }
 
 function normalizeURL(url) {
@@ -2361,7 +2440,10 @@ function referenceUploadBudgetError(
     const maxBytes = Number(policy.max_file_bytes || REFERENCE_MEDIA_MAX_BYTES);
     if (Number(file?.size || 0) > maxBytes) {
       const limitMb = Math.floor(maxBytes / (1024 * 1024));
-      return `${file?.name || '参考素材'} 超过 ${limitMb}MB，请压缩后再上传。`;
+      return t('{{name}} 超过 {{limitMb}}MB，请压缩后再上传。', {
+        name: file?.name || t('参考素材'),
+        limitMb,
+      });
     }
   }
   const nonImageBytes = files
@@ -2372,7 +2454,9 @@ function referenceUploadBudgetError(
     Number(policy.global_total_bytes || REFERENCE_MEDIA_TOTAL_MAX_BYTES),
   );
   if (nonImageBytes > maxTotalBytes) {
-    return `非图片参考素材总量不能超过 ${mediaBytesLabel(maxTotalBytes)}；图片会在提交前自动压缩。`;
+    return t('非图片参考素材总量不能超过 {{name}}；图片会在提交前自动压缩。', {
+      name: mediaBytesLabel(maxTotalBytes),
+    });
   }
   return '';
 }
@@ -2491,11 +2575,13 @@ function reservedLastFrameImageSlots(modelValue, workflow) {
 }
 
 function videoReferencePolicy(model, options = {}) {
-  const baseLimits = options.firstFrameOnly ? { image: 1, video: 0, audio: 0 } : model?.referenceLimits || {
-    image: VIDEO_REFERENCE_LIMIT,
-    video: 0,
-    audio: 0,
-  };
+  const baseLimits = options.firstFrameOnly
+    ? { image: 1, video: 0, audio: 0 }
+    : model?.referenceLimits || {
+        image: VIDEO_REFERENCE_LIMIT,
+        video: 0,
+        audio: 0,
+      };
   const reservedImageSlots = Math.max(
     0,
     Number(options.reservedImageSlots) || 0,
@@ -2516,16 +2602,18 @@ function videoReferencePolicy(model, options = {}) {
     ? Math.min(typeLimitTotal, configuredMaxFiles)
     : typeLimitTotal;
   const typeLabel = {
-    image: '图片',
-    video: '视频',
-    audio: '音频',
+    image: t('图片'),
+    video: t('视频'),
+    audio: t('音频'),
   };
   const limitLabel = allowedTypes
     .map((type) => `${limits[type]} ${typeLabel[type]}`)
     .join(' / ');
   const reservedHint =
     reservedImageSlots > 0
-      ? `；尾帧会占用 ${reservedImageSlots} 张图片额度`
+      ? t('；尾帧会占用 {{reservedImageSlots}} 张图片额度', {
+          reservedImageSlots,
+        })
       : '';
   const accept = [
     ...(limits.image ? VIDEO_IMAGE_TYPES : []),
@@ -2536,11 +2624,19 @@ function videoReferencePolicy(model, options = {}) {
     limits,
     allowedTypes,
     maxFiles: maxFiles || VIDEO_REFERENCE_LIMIT,
-    limitLabel: limitLabel || `${VIDEO_REFERENCE_LIMIT} 图片`,
+    limitLabel:
+      limitLabel ||
+      t('{{VIDEO_REFERENCE_LIMIT}} 图片', { VIDEO_REFERENCE_LIMIT }),
     accept: accept || VIDEO_REFERENCE_ACCEPT,
     hint: allowedTypes.includes('audio')
-      ? `已选素材，支持 ${limitLabel}${reservedHint}；音频必须搭配图片或视频。`
-      : `已选素材，支持 ${limitLabel}${reservedHint}。`,
+      ? t(
+          '已选素材，支持 {{limitLabel}}{{reservedHint}}；音频必须搭配图片或视频。',
+          { limitLabel, reservedHint },
+        )
+      : t('已选素材，支持 {{limitLabel}}{{reservedHint}}。', {
+          limitLabel,
+          reservedHint,
+        }),
   };
 }
 
@@ -2592,17 +2688,50 @@ function getPreviewURLs(result) {
   return Array.from(new Set(urls));
 }
 
+function resultFileFormat(result) {
+  for (const value of [
+    result.downloadUrl,
+    result.cachedUrl,
+    result.url,
+    result.displayUrl,
+  ]) {
+    if (typeof value !== 'string' || !value) continue;
+    const mime =
+      /^data:(?:image|video)\/(jpeg|png|webp|gif|avif|mp4|webm)(?=[;,])/i.exec(
+        value,
+      );
+    const extension =
+      mime ||
+      /\.(jpe?g|png|webp|gif|avif|mp4|webm|mov)$/i.exec(
+        value.split(/[?#]/, 1)[0],
+      );
+    if (extension) {
+      const format = extension[1].toUpperCase();
+      return format === 'JPG' ? 'JPEG' : format;
+    }
+  }
+  return result.kind === 'image' ? t('图像') : t('视频');
+}
+
+function resultDownloadName(result) {
+  const format = resultFileFormat(result).toLowerCase();
+  const ext = /^(jpeg|png|webp|gif|avif|mp4|webm|mov)$/.test(format)
+    ? `.${format}`
+    : '';
+  return `xingren-${result.kind}${ext}`;
+}
+
 async function resultMediaFile(result, purpose = 'reference') {
   const sourceUrl =
     getPreviewURLs(result)[0] || normalizeURL(result?.url || '');
-  if (!sourceUrl) throw new Error('这个结果没有可复用的媒体链接。');
+  if (!sourceUrl) throw new Error(t('这个结果没有可复用的媒体链接。'));
   const absoluteUrl = toAbsoluteMediaURL(sourceUrl);
   const response = await fetch(absoluteUrl, { credentials: 'include' });
   if (!response.ok) {
-    throw new Error('结果文件暂时无法读取，请下载后手动上传。');
+    throw new Error(t('结果文件暂时无法读取，请下载后手动上传。'));
   }
   const blob = await response.blob();
-  if (!blob.size) throw new Error('结果文件为空，请下载后手动上传。');
+  if (!blob.size) throw new Error(t('结果文件为空，请下载后手动上传。'));
   const fallbackType = result?.kind === 'video' ? 'video/mp4' : 'image/png';
   const mime = blob.type || fallbackType;
   const ext = mime.includes('webp')
@@ -2885,7 +3014,7 @@ function videoPollErrorMessage(error) {
   const status = videoPollErrorStatus(error);
   const message = generationErrorMessage(error);
   if (message) return message;
-  return status ? `HTTP ${status}` : '查询请求暂时失败';
+  return status ? `HTTP ${status}` : t('查询请求暂时失败');
 }
 
 function isTransientImagePollError(error) {
@@ -2897,7 +3026,7 @@ function imagePollErrorMessage(error) {
 }
 
 function createTerminalImageTaskError(message) {
-  const error = new Error(message || '图像任务失败。');
+  const error = new Error(message || t('图像任务失败。'));
   error.imageTaskTerminal = true;
   return error;
 }
@@ -2993,6 +3122,7 @@ function createVideoResult(
   taskId = '',
   fallbackModel = '',
   fallbackModelLabel = '',
+  outputSpec = '',
 ) {
   const id = taskId || getVideoTaskId(response) || `direct-${Date.now()}`;
   const modelValue = String(
@@ -3018,6 +3148,7 @@ function createVideoResult(
       modelValue,
     ),
     taskId,
+    outputSpec,
     status: 'completed',
     createdAt: Date.now(),
   };
@@ -3034,18 +3165,21 @@ function downloadURL(url, filename) {
 }
 
 function formatResultTime(createdAt) {
-  if (!createdAt) return '刚刚';
+  if (!createdAt) return t('刚刚');
   const elapsed = Math.max(0, Date.now() - Number(createdAt));
   const minutes = Math.floor(elapsed / 60000);
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return t('刚刚');
+  const relative = new Intl.RelativeTimeFormat(i18n.language, {
+    style: 'short',
+  });
+  if (minutes < 60) return relative.format(-minutes, 'minute');
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
+  if (hours < 24) return relative.format(-hours, 'hour');
+  return relative.format(-Math.floor(hours / 24), 'day');
 }
 
 function parseProgressPercent(message) {
-  const match = String(message || '').match(/进度\s*(\d{1,3})%/);
+  const match = String(message || '').match(/(\d{1,3})\s*%/);
   if (!match) return undefined;
   return Math.min(100, Math.max(0, Number(match[1])));
 }
@@ -3098,9 +3232,13 @@ function OptionChips({
   className = '',
 }) {
   const [expanded, setExpanded] = useState(false);
-  const visibleOptions = preferredValues && !expanded
-    ? options.filter((option) => preferredValues.includes(option.value) || option.value === value)
-    : options;
+  const visibleOptions =
+    preferredValues && !expanded
+      ? options.filter(
+          (option) =>
+            preferredValues.includes(option.value) || option.value === value,
+        )
+      : options;
   const classes = ['mp-chip-field', compact ? 'is-compact' : '', className]
     .filter(Boolean)
     .join(' ');
@@ -3131,11 +3269,17 @@ function OptionChips({
             </button>
           );
         })}
-        {preferredValues && (expanded || visibleOptions.length < options.length) && (
-          <button className='mp-ratio-more' type='button' aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? '收起比例' : '更多比例'}
-          </button>
-        )}
+        {preferredValues &&
+          (expanded || visibleOptions.length < options.length) && (
+            <button
+              className='mp-ratio-more'
+              type='button'
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? t('收起比例') : t('更多比例')}
+            </button>
+          )}
       </div>
     </div>
   );
@@ -3177,7 +3321,7 @@ function FileDrop({ label, file, onFile, compact = false }) {
       >
         {previewUrl ? (
           <div className='mp-upload-preview'>
-            <img src={previewUrl} alt={`${label}预览`} />
+            <img src={previewUrl} alt={t('{{label}}预览', { label })} />
           </div>
         ) : (
           <div className='mp-upload-placeholder'>
@@ -3186,7 +3330,7 @@ function FileDrop({ label, file, onFile, compact = false }) {
         )}
         <span className='mp-upload-title'>{label}</span>
         <span className='mp-upload-hint'>
-          {file ? file.name : '拖入图片，或点击上传 PNG / JPG / WebP'}
+          {file ? file.name : t('拖入图片，或点击上传 PNG / JPG / WebP')}
         </span>
         <input
           type='file'
@@ -3217,7 +3361,12 @@ function ReferenceThumbCard({ item, index, onInsertMention, onRemove }) {
 
   const renderMedia = () => {
     if (mediaType === 'image' && previewUrl) {
-      return <img src={previewUrl} alt={file?.name || `${alias} 参考图`} />;
+      return (
+        <img
+          src={previewUrl}
+          alt={file?.name || t('{{alias}} 参考图', { alias })}
+        />
+      );
     }
     if (mediaType === 'video' && previewUrl) {
       return <video src={previewUrl} muted playsInline preload='metadata' />;
@@ -3235,14 +3384,14 @@ function ReferenceThumbCard({ item, index, onInsertMention, onRemove }) {
             <span />
             <span />
           </div>
-          <strong>音频素材</strong>
+          <strong>{t('音频素材')}</strong>
         </div>
       );
     }
     return (
       <div className='mp-upload-generic-card'>
         <IconUpload />
-        <strong>素材文件</strong>
+        <strong>{t('素材文件')}</strong>
       </div>
     );
   };
@@ -3262,7 +3411,7 @@ function ReferenceThumbCard({ item, index, onInsertMention, onRemove }) {
           </span>
         </div>
         <span className='mp-upload-thumb-name' title={file?.name || ''}>
-          {file?.name || '未命名文件'}
+          {file?.name || t('未命名文件')}
         </span>
       </div>
       <div className='mp-upload-thumb-actions'>
@@ -3272,7 +3421,7 @@ function ReferenceThumbCard({ item, index, onInsertMention, onRemove }) {
             theme='borderless'
             onClick={() => onInsertMention(item)}
           >
-            @引用
+            {t('@引用')}
           </Button>
         ) : null}
         <Button
@@ -3280,7 +3429,7 @@ function ReferenceThumbCard({ item, index, onInsertMention, onRemove }) {
           theme='borderless'
           onClick={() => onRemove(item?.id || index)}
         >
-          移除
+          {t('移除')}
         </Button>
       </div>
     </div>
@@ -3327,7 +3476,9 @@ function MultiFileDrop({
             <div className='mp-upload-placeholder'>
               <IconUpload size='extra-large' />
             </div>
-            <strong>{`已选 ${files.length} 个素材`}</strong>
+            <strong>
+              {t('已选 {{amount}} 个素材', { amount: files.length })}
+            </strong>
           </div>
         ) : (
           <div className='mp-upload-placeholder'>
@@ -3337,7 +3488,10 @@ function MultiFileDrop({
         <span className='mp-upload-title'>{label}</span>
         <span className='mp-upload-hint'>
           {hint ||
-            `已选 ${files.length} / ${maxFiles} 张，拖入或点击上传 PNG / JPG / WebP`}
+            t(
+              '已选 {{amount}} / {{maxFiles}} 张，拖入或点击上传 PNG / JPG / WebP',
+              { amount: files.length, maxFiles },
+            )}
         </span>
         <input
           type='file'
@@ -3373,9 +3527,13 @@ function MultiFileDrop({
 function MentionMenu({ visible, items, activeIndex, query, onPick, onClose }) {
   if (!visible) return null;
   return (
-    <div className='mp-mention-menu' role='listbox' aria-label='可能@的内容'>
+    <div
+      className='mp-mention-menu'
+      role='listbox'
+      aria-label={t('可能@的内容')}
+    >
       <div className='mp-mention-title'>
-        <span>可能@的内容</span>
+        <span>{t('可能@的内容')}</span>
         {query ? <em>{query}</em> : null}
       </div>
       {items.length > 0 ? (
@@ -3398,10 +3556,10 @@ function MentionMenu({ visible, items, activeIndex, query, onPick, onClose }) {
             >
               <span className={`mp-mention-icon is-${item.mediaType}`}>
                 {item.mediaType === 'audio'
-                  ? '音'
+                  ? t('音')
                   : item.mediaType === 'video'
-                    ? '视'
-                    : '图'}
+                    ? t('视')
+                    : t('图')}
               </span>
               <span>
                 <strong>{item.alias}</strong>
@@ -3411,7 +3569,7 @@ function MentionMenu({ visible, items, activeIndex, query, onPick, onClose }) {
           ))}
         </div>
       ) : (
-        <div className='mp-mention-empty'>当前没有可引用素材</div>
+        <div className='mp-mention-empty'>{t('当前没有可引用素材')}</div>
       )}
       <button
         type='button'
@@ -3421,8 +3579,166 @@ function MentionMenu({ visible, items, activeIndex, query, onPick, onClose }) {
           onClose();
         }}
       >
-        关闭
+        {t('关闭菜单')}
       </button>
+    </div>
+  );
+}
+
+function ResultLayers({ result }) {
+  if (
+    !result.layers?.length ||
+    (result.workflow !== '图层拆分' && result.layers.length === 1)
+  )
+    return null;
+  return (
+    <details className='mp-seedream-layers'>
+      <summary>
+        {t('查看和下载全部 {{amount}} 张（含底图）', {
+          amount: result.layers.length,
+        })}
+      </summary>
+      <p>{t('底图位于最下方。将各图层按层序从小到大叠放，可以还原设计稿。')}</p>
+      <ol>
+        {result.layers.map((layer) => (
+          <li key={layer.index}>
+            <img loading='lazy' src={layer.url} alt={layer.label} />
+            <div>
+              <strong>{layer.label}</strong>
+              {layer.description && <p>{layer.description}</p>}
+              {Number.isInteger(layer.z_index) && (
+                <p>
+                  {t('层序')} {layer.z_index}
+                </p>
+              )}
+              {Array.isArray(layer.bounding_box?.absolute) && (
+                <p>
+                  {t('在底图上的位置（左、上、右、下，像素）')}{' '}
+                  {layer.bounding_box.absolute.join('，')}
+                </p>
+              )}
+              {seedreamLayerText(layer.text_recognition) && (
+                <p>
+                  {t('识别文字：')}
+                  {seedreamLayerText(layer.text_recognition)}
+                </p>
+              )}
+              {layer.text_recognition && (
+                <details>
+                  <summary>{t('文字位置与样式数据')}</summary>
+                  <pre>{JSON.stringify(layer.text_recognition, null, 2)}</pre>
+                </details>
+              )}
+              <button
+                type='button'
+                className='mp-btn-tool'
+                onClick={() =>
+                  downloadURL(layer.url, layer.filename || 'layer.png')
+                }
+              >
+                {t('下载')}
+                {layer.label}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function LazyVideoPreview({
+  src,
+  controls = false,
+  muted = true,
+  onPlay,
+  onLoadedData,
+  onError,
+  ariaLabel,
+  ariaHidden,
+}) {
+  const videoRef = useRef(null);
+  const [shouldLoadMetadata, setShouldLoadMetadata] = useState(false);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShouldLoadMetadata(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setShouldLoadMetadata(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '240px' },
+    );
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [src]);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      controls={controls}
+      muted={muted}
+      playsInline
+      preload={shouldLoadMetadata ? 'metadata' : 'none'}
+      onPlay={onPlay}
+      onLoadedData={onLoadedData}
+      onError={onError}
+      aria-label={ariaLabel}
+      aria-hidden={ariaHidden}
+    />
+  );
+}
+
+function DetailPreview({ result }) {
+  const [index, setIndex] = useState(0);
+  const url = getPreviewURLs(result)[index];
+  const onError = () => setIndex((current) => current + 1);
+  return (
+    <div className='mp-result-inspector-preview'>
+      {!url ? (
+        <div className='mp-preview-failure' role='status'>
+          <IconEyeOpened />
+          <strong>{t('预览暂不可用')}</strong>
+          <button type='button' onClick={() => setIndex(0)}>
+            {t('重试预览')}
+          </button>
+          {normalizeURL(result.url) && (
+            <button
+              type='button'
+              onClick={() => openMediaUrl(normalizeURL(result.url))}
+            >
+              {t('打开原始链接')}
+            </button>
+          )}
+        </div>
+      ) : result.kind === 'image' ? (
+        <button
+          type='button'
+          aria-label={t('查看原图')}
+          onClick={() => openMediaUrl(normalizeURL(result.url) || url)}
+        >
+          <img key={url} src={url} alt={t('结果详情预览')} onError={onError} />
+        </button>
+      ) : (
+        <video
+          key={url}
+          src={url}
+          controls
+          playsInline
+          preload='metadata'
+          onError={onError}
+          aria-label={t('播放视频作品')}
+        />
+      )}
     </div>
   );
 }
@@ -3433,6 +3749,7 @@ function ResultCard({
   onUseAsReference,
   onUpscale,
   onInspect,
+  compact,
   selected = false,
   onToggleSelect,
 }) {
@@ -3453,12 +3770,19 @@ function ResultCard({
     result.prompt,
   );
   const statusText = cacheFailed
-    ? '临时缓存不可用，作品已生成，请用原始链接保存。'
-    : '浏览器暂时无法直接预览，请打开原始链接保存。';
-  const kindLabel = result.workflow === 'upscale' ? `${result.scaleFactor || 2} 倍高清放大` : result.kind === 'image' ? '图片作品' : '视频作品';
-  const fileLabel = result.kind === 'image' ? 'PNG / URL' : 'MP4 / URL';
+    ? t('临时缓存不可用，作品已生成，请用原始链接保存。')
+    : t('浏览器暂时无法直接预览，请打开原始链接保存。');
+  const kindLabel =
+    result.workflow === 'upscale'
+      ? t('{{factor}} 倍高清放大', { factor: result.scaleFactor || 2 })
+      : result.kind === 'image'
+        ? t('图片作品')
+        : t('视频作品');
+  const fileLabel = resultFileFormat(result);
   const createdLabel = formatResultTime(result.createdAt);
-  const taskLabel = result.taskId ? `任务 ${result.taskId}` : '即时结果';
+  const taskLabel = result.taskId
+    ? t('任务 {{taskId}}', { taskId: result.taskId })
+    : t('即时结果');
   const promptFoldable = displayPrompt.length > 86;
 
   useEffect(() => {
@@ -3476,6 +3800,74 @@ function ResultCard({
     setPreviewFailed(true);
   };
 
+  if (compact) {
+    const label = `${kindLabel} · ${result.modelLabel || fileLabel} · ${createdLabel}`;
+    const download =
+      result.downloadUrl ||
+      (previewUnavailable ? originalUrl : displayUrl) ||
+      displayUrl;
+    return (
+      <article className='mp-artwork' data-selected={selected}>
+        <button
+          type='button'
+          className='mp-artwork-open'
+          aria-label={t('查看{{label}}', { label })}
+          onClick={(event) => onInspect(result, event.currentTarget)}
+        >
+          {previewUnavailable ? (
+            <span className='mp-artwork-failed'>
+              <IconEyeOpened />
+              {t('预览暂不可用')}
+            </span>
+          ) : result.kind === 'image' ? (
+            <img
+              key={displayUrl}
+              loading='lazy'
+              decoding='async'
+              src={displayUrl}
+              alt=''
+              onError={handlePreviewError}
+            />
+          ) : (
+            <LazyVideoPreview
+              key={displayUrl}
+              src={displayUrl}
+              onError={handlePreviewError}
+              ariaHidden='true'
+            />
+          )}
+          <span className='mp-artwork-caption'>
+            {result.kind === 'video' && (
+              <Play size={14} fill='currentColor' aria-hidden />
+            )}
+            {result.workflow === 'upscale'
+              ? kindLabel
+              : result.modelLabel || kindLabel}
+          </span>
+        </button>
+        <label className='mp-artwork-check'>
+          <input
+            type='checkbox'
+            checked={selected}
+            onChange={() => onToggleSelect(result.id)}
+            aria-label={t('选择作品 · {{label}}', { label })}
+          />
+        </label>
+        {download && (
+          <button
+            type='button'
+            className='mp-artwork-save'
+            title={t('下载')}
+            aria-label={t('下载{{label}}', { label })}
+            onClick={() => downloadURL(download, resultDownloadName(result))}
+          >
+            <Download size={17} aria-hidden />
+          </button>
+        )}
+      </article>
+    );
+  }
+
   return (
     <div className={selected ? 'mp-result-card is-selected' : 'mp-result-card'}>
       <div className='mp-result-card-head'>
@@ -3484,7 +3876,7 @@ function ResultCard({
             type='checkbox'
             checked={selected}
             onChange={() => onToggleSelect?.(result.id)}
-            aria-label='选择作品'
+            aria-label={t('选择作品')}
           />
           <span />
         </label>
@@ -3493,7 +3885,7 @@ function ResultCard({
           <span>{taskLabel}</span>
         </div>
         <Tag color={cacheFailed ? 'orange' : 'green'}>
-          {cacheFailed ? '原始链接' : '已完成'}
+          {cacheFailed ? t('原始链接') : t('已完成')}
         </Tag>
       </div>
       <div className='mp-result-frame'>
@@ -3502,23 +3894,25 @@ function ResultCard({
             type='button'
             className='mp-result-open-media'
             onClick={() => openMediaUrl(openUrl)}
-            aria-label='查看原图'
+            aria-label={t('查看原图')}
           >
             <img
+              loading='lazy'
+              decoding='async'
               key={displayUrl}
               src={displayUrl}
-              alt='生成结果'
+              alt={t('生成结果')}
               onLoad={() => setPreviewFailed(false)}
               onError={handlePreviewError}
             />
           </button>
         ) : displayUrl ? (
-          <video
+          <LazyVideoPreview
             key={displayUrl}
             src={displayUrl}
             controls
-            playsInline
-            aria-label='视频作品，点击播放后放大'
+            muted={false}
+            ariaLabel={t('视频作品，点击播放后放大')}
             onPlay={(event) => {
               event.currentTarget.pause();
               setVideoPreviewOpen(true);
@@ -3530,7 +3924,7 @@ function ResultCard({
         {previewUnavailable ? (
           <div className='mp-media-error'>
             <IconEyeOpened />
-            <strong>作品已生成，预览暂不可用</strong>
+            <strong>{t('作品已生成，预览暂不可用')}</strong>
             <span>{statusText}</span>
             <Space spacing={8}>
               {originalUrl ? (
@@ -3539,7 +3933,7 @@ function ResultCard({
                   icon={<IconExternalOpen />}
                   onClick={() => openMediaUrl(originalUrl)}
                 >
-                  打开原始链接
+                  {t('打开原始链接')}
                 </Button>
               ) : null}
               <Button
@@ -3547,10 +3941,10 @@ function ResultCard({
                 icon={<IconCopy />}
                 onClick={async () => {
                   const ok = await copy(originalUrl || displayUrl);
-                  if (ok) Toast.success('链接已复制');
+                  if (ok) Toast.success(t('链接已复制'));
                 }}
               >
-                复制链接
+                {t('复制链接')}
               </Button>
             </Space>
           </div>
@@ -3558,13 +3952,13 @@ function ResultCard({
       </div>
       {(cacheFailed || usedFallbackPreview) && !previewUnavailable ? (
         <div className='mp-media-notice' role='status'>
-          已使用原始链接预览，请尽快下载保存。
+          {t('已使用原始链接预览，请尽快下载保存。')}
         </div>
       ) : null}
       <div className='mp-result-meta'>
         <span>{fileLabel}</span>
         <span>{createdLabel}</span>
-        <span>72 小时内有效</span>
+        <span>{t('72 小时内有效')}</span>
       </div>
       {displayPrompt ? (
         <div
@@ -3573,41 +3967,22 @@ function ResultCard({
           }
         >
           <div className='mp-result-prompt-head'>
-            <span>提示词摘要</span>
+            <span>{t('提示词摘要')}</span>
             {promptFoldable ? (
               <button
                 type='button'
                 onClick={() => setPromptExpanded((value) => !value)}
               >
-                {promptExpanded ? '收起' : '展开'}
+                {promptExpanded ? t('收起') : t('展开')}
               </button>
             ) : null}
           </div>
           <p>{displayPrompt}</p>
         </div>
       ) : null}
-      {!!result.layers?.length && (result.workflow === '图层拆分' || result.layers.length > 1) && (
-        <details className='mp-seedream-layers'>
-          <summary>查看和下载全部 {result.layers.length} 张（含底图）</summary>
-          <p>底图位于最下方。将各图层按层序从小到大叠放，可以还原设计稿。</p>
-          <ol>{result.layers.map((layer) => (
-            <li key={layer.index}>
-              <img loading='lazy' src={layer.url} alt={layer.label} />
-              <div>
-                <strong>{layer.label}</strong>
-                {layer.description && <p>{layer.description}</p>}
-                {Number.isInteger(layer.z_index) && <p>层序 {layer.z_index}</p>}
-                {Array.isArray(layer.bounding_box?.absolute) && <p>在底图上的位置（左、上、右、下，像素） {layer.bounding_box.absolute.join('，')}</p>}
-                {seedreamLayerText(layer.text_recognition) && <p>识别文字：{seedreamLayerText(layer.text_recognition)}</p>}
-                {layer.text_recognition && <details><summary>文字位置与样式数据</summary><pre>{JSON.stringify(layer.text_recognition, null, 2)}</pre></details>}
-                <button type='button' className='mp-btn-tool' onClick={() => downloadURL(layer.url, layer.filename || 'layer.png')}>下载{layer.label}</button>
-              </div>
-            </li>
-          ))}</ol>
-        </details>
-      )}
+      <ResultLayers result={result} />
       <div className='mp-result-action-stack'>
-        <div className='mp-result-next-actions' aria-label='下一步创作'>
+        <div className='mp-result-next-actions' aria-label={t('下一步创作')}>
           {result.kind === 'image' ? (
             <>
               <Button
@@ -3615,21 +3990,21 @@ function ResultCard({
                 className='mp-btn-secondary'
                 onClick={() => onUpscale?.(result)}
               >
-                高清放大
+                {t('高清放大')}
               </Button>
               <Button
                 size='small'
                 className='mp-btn-secondary is-strong'
                 onClick={() => onContinueEdit?.(result)}
               >
-                继续编辑
+                {t('继续编辑')}
               </Button>
               <Button
                 size='small'
                 className='mp-btn-secondary'
                 onClick={() => onUseAsReference?.(result)}
               >
-                作为参考图
+                {t('作为参考图')}
               </Button>
             </>
           ) : (
@@ -3638,11 +4013,11 @@ function ResultCard({
               className='mp-btn-secondary'
               onClick={() => onUseAsReference?.(result)}
             >
-              作为视频参考
+              {t('作为视频参考')}
             </Button>
           )}
         </div>
-        <div className='mp-result-tool-actions' aria-label='作品工具'>
+        <div className='mp-result-tool-actions' aria-label={t('作品工具')}>
           <Button
             size='small'
             theme='borderless'
@@ -3651,28 +4026,26 @@ function ResultCard({
             onClick={() =>
               downloadURL(
                 result.downloadUrl || displayUrl || originalUrl,
-                result.kind === 'image'
-                  ? 'xingren-image.png'
-                  : 'xingren-video.mp4',
+                resultDownloadName(result),
               )
             }
           >
-            下载
+            {t('下载')}
           </Button>
           <Button
             size='small'
             theme='borderless'
             className='mp-btn-ghost'
             icon={<IconExternalOpen />}
-            onClick={() => onInspect?.(result)}
+            onClick={(event) => onInspect(result, event.currentTarget)}
           >
-            更多
+            {t('更多')}
           </Button>
         </div>
       </div>
       {result.kind === 'video' && displayUrl ? (
         <Modal
-          title='放大播放视频'
+          title={t('放大播放视频')}
           visible={videoPreviewOpen}
           onCancel={() => setVideoPreviewOpen(false)}
           footer={null}
@@ -3686,7 +4059,7 @@ function ResultCard({
             controls
             autoPlay
             playsInline
-            aria-label='放大播放视频作品'
+            aria-label={t('放大播放视频作品')}
           />
         </Modal>
       ) : null}
@@ -3694,7 +4067,34 @@ function ResultCard({
   );
 }
 
+function useGroupModels(group) {
+  const [loaded, setLoaded] = useState(null);
+  useEffect(() => {
+    if (!group) return;
+    let cancelled = false;
+    API.get('/api/user/models', { params: { group } })
+      .then(({ data }) => {
+        if (data?.success === false || !Array.isArray(data?.data))
+          throw new Error();
+        if (!cancelled) setLoaded({ group, models: data.data });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoaded({ group, models: [] });
+        Toast.error(t('模型列表加载失败，请刷新页面。'));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [group]);
+  return loaded?.group === group ? loaded?.models : null;
+}
+
 const MediaPlayground = () => {
+  useTranslation('studio');
+  const language = i18n.language;
+  ensureStudioLocale(language);
+  const [isDark, setIsDark] = useThemePreference();
   const navigate = useNavigate();
   const [statusState] = useContext(StatusContext);
   const [userState] = useContext(UserContext);
@@ -3709,8 +4109,13 @@ const MediaPlayground = () => {
   const [videoModel, setVideoModel] = useState(VIDEO_MODELS[0].value);
   const [group, setGroup] = useState('');
   const [groups, setGroups] = useState([]);
-  const [models, setModels] = useState(EMPTY_MODELS);
-  const seedreamAllowed = models.includes(SEEDREAM_MODEL);
+  const defaultGroup = IMAGE_GENERATION_GROUP.value;
+  const imageModels = useGroupModels(defaultGroup);
+  const videoModels = useGroupModels(group === defaultGroup ? '' : group);
+  const models =
+    mode === 'image' || group === defaultGroup ? imageModels : videoModels;
+  const seedreamAllowed = imageModels?.includes(SEEDREAM_MODEL);
+  const reverseAllowed = imageModels?.includes(REVERSE_PROMPT_MODEL) === true;
   const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
   const promptTextareaRef = useRef(null);
   const pollingCancelledRef = useRef(false);
@@ -3760,9 +4165,14 @@ const MediaPlayground = () => {
   const [results, setResults] = useState([]);
   const [resultsLoaded, setResultsLoaded] = useState(false);
   const [selectedResultIds, setSelectedResultIds] = useState([]);
+  const [inspectedResultId, setInspectedResultId] = useState(null);
+  const galleryTrigger = useRef(null);
+  const galleryRef = useRef(null);
+  const detailBackRef = useRef(null);
   const [resultViewMode, setResultViewMode] = useState('grid');
   const [resultSort, setResultSort] = useState('newest');
   const [resultFilter, setResultFilter] = useState('all');
+  const [showPreview, setShowPreview] = useState(null);
   const [upscaleSource, setUpscaleSource] = useState(null);
   const [upscaleResetKey, setUpscaleResetKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -3822,68 +4232,106 @@ const MediaPlayground = () => {
       VIDEO_MODELS.find((item) => item.value === videoModel) || VIDEO_MODELS[0],
     [videoModel],
   );
-  const isImageModelAllowed = (modelValue) =>
-    (!imageModelConfig(modelValue)?.private && models.length === 0) ||
-    models.some((item) => item === modelValue);
-  const isVideoModelAllowed = (modelValue) =>
-    (!videoModelConfig(modelValue)?.private && models.length === 0) ||
-    models.some((item) => item === modelValue);
+  const isImageModelAllowed = (value) => imageModels?.includes(value) === true;
   const activeModel = mode === 'image' ? activeImageModel : activeVideoModel;
   const flux31Selected = mode === 'image' && imageModel === FLUX_31_MODEL;
   const happyWanSelected =
-    mode === 'video' && Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
+    mode === 'video' &&
+    Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
   const magi2Selected = mode === 'video' && videoModel === MAGI_2_MODEL;
-  const fixedMediaParameters = flux31Selected || happyWanSelected || magi2Selected;
+  const fixedMediaParameters =
+    flux31Selected || happyWanSelected || magi2Selected;
   const currentModelId = mode === 'image' ? imageModel : videoModel;
   const modelAllowed =
-    mode === 'image'
-      ? isImageModelAllowed(imageModel)
-      : isVideoModelAllowed(videoModel);
+    models?.includes(currentModelId) === true &&
+    (mode !== 'image' ||
+      imageModelSupportsWorkflow(activeImageModel, imageWorkflow));
   const effectiveGroup =
     mode === 'image' ? IMAGE_GENERATION_GROUP.value : group;
   const reversePromptGroup = IMAGE_GENERATION_GROUP.value;
   const visibleGroupOptions =
     mode === 'image' ? [IMAGE_GENERATION_GROUP] : groups;
   const defaultNegativePrompt = defaultNegativePromptForMode(mode);
-  const activeNegativePrompt = negativePromptEnabled && !fixedMediaParameters
-    ? negativePrompt.trim()
-    : '';
+  const supportsNegativePrompt =
+    !fixedMediaParameters &&
+    (mode === 'image'
+      ? imageModel !== BANANA_3_MODEL &&
+        !isGrokImageModel(imageModel) &&
+        !isGptImage25Model(imageModel)
+      : !videoModel.startsWith('moon-video-2.5-') &&
+        !videoModel.startsWith('grok-video-1.5'));
+  const activeNegativePrompt =
+    negativePromptEnabled && supportsNegativePrompt
+      ? negativePrompt.trim()
+      : '';
   const visibleResults = useMemo(() => {
-    const sorted = results.filter((item) => resultFilter === 'all' || (resultFilter === 'upscale' ? item.workflow === 'upscale' : resultFilter === 'image' ? item.kind === 'image' && item.workflow !== 'upscale' : item.kind === 'video')).sort((left, right) => {
+    const filtered = results.filter((item) => {
+      if (resultFilter === 'upscale') return item.workflow === 'upscale';
+      if (resultFilter === 'image') {
+        return item.kind === 'image' && item.workflow !== 'upscale';
+      }
+      if (resultFilter === 'video') return item.kind === 'video';
+      return true;
+    });
+    return filtered.sort((left, right) => {
       const leftTime = Number(left.createdAt || 0);
       const rightTime = Number(right.createdAt || 0);
       return resultSort === 'oldest'
         ? leftTime - rightTime
         : rightTime - leftTime;
     });
-    return sorted;
-  }, [results, resultSort, resultFilter]);
-  const inspectorResult = useMemo(
-    () =>
-      visibleResults.find((item) => selectedResultIds.includes(item.id)) ||
-      null,
-    [selectedResultIds, visibleResults],
+  }, [results, resultFilter, resultSort]);
+  const resultFilterOptions = useMemo(
+    () => [
+      { key: 'all', label: t('全部'), count: results.length },
+      {
+        key: 'image',
+        label: t('图像'),
+        count: results.filter(
+          (item) => item.kind === 'image' && item.workflow !== 'upscale',
+        ).length,
+      },
+      {
+        key: 'video',
+        label: t('视频'),
+        count: results.filter((item) => item.kind === 'video').length,
+      },
+      {
+        key: 'upscale',
+        label: t('高清放大'),
+        count: results.filter((item) => item.workflow === 'upscale').length,
+      },
+    ],
+    [results, language],
   );
+  const inspectorResult = results.find((item) => item.id === inspectedResultId);
 
   useEffect(() => {
-    if (
-      mode !== 'video' ||
-      models.length === 0 ||
-      isVideoModelAllowed(videoModel)
-    )
-      return;
-    const nextModel = VIDEO_MODELS.find(
+    if (!inspectorResult) return;
+    detailBackRef.current?.focus({ preventScroll: true });
+    scrollWorkbenchTo('mp-result-detail');
+  }, [inspectorResult?.id]);
+
+  const availableModels = useMemo(() => {
+    if (!models) return [];
+    const candidates = mode === 'image' ? IMAGE_MODELS : VIDEO_MODELS;
+    return candidates.filter(
       (item) =>
-        (!item.private || models.some((model) => model === item.value)) &&
-        isVideoModelAllowed(item.value),
+        models.includes(item.value) &&
+        (mode !== 'image' || imageModelSupportsWorkflow(item, imageWorkflow)),
     );
-    if (!nextModel?.value || nextModel.value === videoModel) return;
-    const previousLabel = videoModelConfig(videoModel)?.label || videoModel;
-    setVideoModel(nextModel.value);
-    Toast.info(
-      `当前分组未开放 ${previousLabel}，已切换到 ${nextModel.label}。`,
-    );
-  }, [mode, models, videoModel]);
+  }, [models, mode, imageWorkflow]);
+
+  useEffect(() => {
+    if (!usesStandardForm || !availableModels.length || modelAllowed) return;
+    const next = availableModels[0];
+    if (mode === 'image') {
+      imageEditModelLockRef.current = '';
+      setImageModel(next.value);
+    } else {
+      setVideoModel(next.value);
+    }
+  }, [availableModels, mode, modelAllowed, usesStandardForm]);
 
   const reservedVideoImageSlots = reservedLastFrameImageSlots(
     videoModel,
@@ -3895,19 +4343,80 @@ const MediaPlayground = () => {
         reservedImageSlots: reservedVideoImageSlots,
         firstFrameOnly: happyWanSelected && videoWorkflow === 'first-last',
       }),
-    [activeVideoModel, reservedVideoImageSlots, happyWanSelected, videoWorkflow],
+    [
+      activeVideoModel,
+      reservedVideoImageSlots,
+      language,
+      happyWanSelected,
+      videoWorkflow,
+    ],
   );
-  const mentionCandidates = useMemo(() => {
-    if (mode !== 'video' || videoWorkflow === 'text') return [];
-    return referenceFiles
-      .filter((item) =>
-        videoRefPolicy.allowedTypes.includes(referenceMediaTypeOf(item)),
-      )
-      .map((item) => ({
+  const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
+  const imageReferenceLimit =
+    imageModel === BANANA_3_MODEL
+      ? BANANA_3_REFERENCE_LIMIT
+      : flux31Selected
+        ? 1
+        : IMAGE_EDIT_REFERENCE_LIMIT;
+  const referenceFileLimit =
+    mode === 'image'
+      ? imageReferenceLimit
+      : videoWorkflow === 'first-last'
+        ? 1
+        : videoRefPolicy.maxFiles;
+  const visibleReferenceFiles = useMemo(() => {
+    if (mode === 'image') {
+      if (imageWorkflow !== 'edit') return [];
+      return referenceFiles
+        .filter((item) => referenceMediaTypeOf(item) === 'image')
+        .slice(0, imageReferenceLimit);
+    }
+    if (creativeTask !== 'video' || videoWorkflow === 'text') return [];
+    const imageOnlyWorkflow =
+      videoWorkflow === 'first-last' ||
+      magi2Selected ||
+      videoModel === 'seedance-sd2-fast-720p';
+    const candidates = imageOnlyWorkflow
+      ? referenceFiles.filter((item) => referenceMediaTypeOf(item) === 'image')
+      : referenceFiles;
+    const allowed = filterReferenceItemsByPolicy(candidates, videoRefPolicy);
+    return videoWorkflow === 'first-last' || magi2Selected
+      ? allowed.slice(0, 1)
+      : allowed;
+  }, [
+    creativeTask,
+    imageReferenceLimit,
+    imageWorkflow,
+    magi2Selected,
+    mode,
+    referenceFiles,
+    videoModel,
+    videoRefPolicy,
+    videoWorkflow,
+  ]);
+  const visibleMaskFile =
+    mode === 'image' &&
+    creativeTask === 'image-edit' &&
+    imageWorkflow === 'edit' &&
+    ![BANANA_3_MODEL, FLUX_31_MODEL].includes(imageModel) &&
+    fileMediaType(maskFile) === 'image'
+      ? maskFile
+      : null;
+  const visibleLastFrameFile =
+    mode === 'video' &&
+    creativeTask === 'video' &&
+    videoWorkflow === 'first-last' &&
+    fileMediaType(lastFrameFile) === 'image'
+      ? lastFrameFile
+      : null;
+  const mentionCandidates = useMemo(
+    () =>
+      visibleReferenceFiles.map((item) => ({
         ...item,
         mediaType: referenceMediaTypeOf(item),
-      }));
-  }, [mode, referenceFiles, videoRefPolicy, videoWorkflow]);
+      })),
+    [visibleReferenceFiles],
+  );
   const mentionMenuItems = useMemo(() => {
     const query = mentionState.query.trim().toLowerCase();
     if (!query) return mentionCandidates;
@@ -3923,23 +4432,19 @@ const MediaPlayground = () => {
       );
     });
   }, [mentionCandidates, mentionState.query]);
-  const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
-  const imageReferenceLimit = imageModel === BANANA_3_MODEL
-    ? BANANA_3_REFERENCE_LIMIT
-    : flux31Selected ? 1 : IMAGE_EDIT_REFERENCE_LIMIT;
-  const referenceFileLimit = mode === 'image' ? imageReferenceLimit : videoRefPolicy.maxFiles;
   const banana3EightKStatus = statusState?.status?.nano_banana3_8k_enabled;
-  const banana3EightKEnabled = banana3EightKStatus === true ||
+  const banana3EightKEnabled =
+    banana3EightKStatus === true ||
     (banana3EightKStatus === false && Number(userState?.user?.id) === 1);
-  const banana3CardDetails = banana3ModelCardDetails(banana3EightKEnabled);
+
   const banana3EightKSelected = banana3Selected && resolution === '8K';
-  const banana3Price = banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
-    ? banana3TierPrice(resolution, customImageSize)
-    : '';
+  const banana3Price =
+    banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
+      ? banana3TierPrice(resolution, customImageSize)
+      : '';
   const effectiveBanana3Format = background === 'transparent' ? 'png' : format;
-  const banana3EightKSubmitError = banana3EightKSelected && !banana3EightKEnabled
-    ? '8K 尚未开放。'
-    : '';
+  const banana3EightKSubmitError =
+    banana3EightKSelected && !banana3EightKEnabled ? t('8K 尚未开放。') : '';
   const imageRatioOptions = activeImageModel.aspectRatios?.length
     ? activeImageModel.aspectRatios
     : activeImageModel.sizes || [];
@@ -3970,17 +4475,30 @@ const MediaPlayground = () => {
     (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
     resolution === 'custom' &&
     imagePixelLabel &&
-    imagePixelLabel !== '自定义尺寸待输入'
+    imagePixelLabel !== t('自定义尺寸待输入')
       ? aspectRatioLabelForPixelSize(imagePixelLabel)
       : imageRatioValue;
   const showImageRatioOptions =
     mode === 'image' &&
     imageRatioSelectOptions.length > 0 &&
-    !((banana3Selected || isFlexibleGptImageSizeModel(imageModel)) && resolution === 'custom');
+    !(
+      (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
+      resolution === 'custom'
+    );
   const showImageCustomSize =
     mode === 'image' &&
     (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
     resolution === 'custom';
+
+  const customSizeError = showImageCustomSize
+    ? banana3Selected
+      ? banana3CustomSize(customImageSize)
+        ? ''
+        : t(
+            '请填写宽 × 高，宽高比须在 1:8 到 8:1 之间，总像素为 262144–1048576。',
+          )
+      : gptImage2CustomSizeError(customImageSize)
+    : '';
 
   function promptTextarea() {
     const current = promptTextareaRef.current;
@@ -4032,10 +4550,7 @@ const MediaPlayground = () => {
     const needsLeadingSpace = before && !/\s$/.test(before);
     const needsTrailingSpace = after && !/^\s/.test(after);
     const insertion = `${needsLeadingSpace ? ' ' : ''}${text}${needsTrailingSpace ? ' ' : ''}`;
-    const nextPrompt = clampPromptText(
-      `${before}${insertion}${after}`,
-      mode === 'video' ? activeVideoModel.promptMaxLength : undefined,
-    );
+    const nextPrompt = `${before}${insertion}${after}`;
     const nextCursor = Math.min(
       before.length + insertion.length,
       nextPrompt.length,
@@ -4059,12 +4574,8 @@ const MediaPlayground = () => {
   }
 
   function handlePromptChange(value) {
-    const nextPrompt = clampPromptText(
-      value,
-      mode === 'video' ? activeVideoModel.promptMaxLength : undefined,
-    );
-    setPrompt(nextPrompt);
-    window.requestAnimationFrame(() => syncMentionAtCursor(nextPrompt));
+    setPrompt(value);
+    window.requestAnimationFrame(() => syncMentionAtCursor(value));
   }
 
   function handleNegativePromptEnabledChange(checked) {
@@ -4136,17 +4647,20 @@ const MediaPlayground = () => {
           value,
         }));
         setGroups(options);
-        setGroup((current) => current || options[0]?.value || '');
+        setGroup(
+          (current) =>
+            current ||
+            (data[defaultGroup] ? defaultGroup : options[0]?.value) ||
+            '',
+        );
       })
       .catch(() => {});
-
-    API.get('/api/user/models')
-      .then((res) => setModels(res.data?.data || []))
-      .catch(() => {});
-  }, []);
+  }, [defaultGroup]);
 
   useEffect(() => {
-    const loadedEntry = webBuildEntryFromHtml(document.documentElement.outerHTML);
+    const loadedEntry = webBuildEntryFromHtml(
+      document.documentElement.outerHTML,
+    );
     if (!loadedEntry) return undefined;
     let cancelled = false;
     let checking = false;
@@ -4175,7 +4689,7 @@ const MediaPlayground = () => {
     void checkBuild();
     window.addEventListener('focus', onResume);
     document.addEventListener('visibilitychange', onResume);
-    const timer = window.setInterval(onResume, 60_000);
+    const timer = window.setInterval(onResume, 60000);
     return () => {
       cancelled = true;
       window.removeEventListener('focus', onResume);
@@ -4186,9 +4700,14 @@ const MediaPlayground = () => {
 
   useEffect(() => {
     let cancelled = false;
-    const model = isSeedream ? SEEDREAM_MODEL : mode === 'image' ? imageModel : videoModel;
-    const workflow = isSeedream ? 'image_edit' :
-      mode === 'image'
+    const model = isSeedream
+      ? SEEDREAM_MODEL
+      : mode === 'image'
+        ? imageModel
+        : videoModel;
+    const workflow = isSeedream
+      ? 'image_edit'
+      : mode === 'image'
         ? imageWorkflow === 'edit'
           ? 'image_edit'
           : 'image_generate'
@@ -4224,7 +4743,6 @@ const MediaPlayground = () => {
       if (activeImageModel.value === BANANA_3_MODEL) {
         setCustomImageSize('768x512');
         setBackground('auto');
-        setMaskFile(null);
       } else if (isFlexibleGptImageSizeModel(activeImageModel.value)) {
         setCustomImageSize('3840x2160');
       }
@@ -4244,25 +4762,9 @@ const MediaPlayground = () => {
   }, [activeModel, activeImageModel, activeVideoModel, mode]);
 
   useEffect(() => {
-    setReferenceFiles((files) => {
-      if (mode !== 'video') {
-        return files.length > referenceFileLimit
-          ? files.slice(0, referenceFileLimit)
-          : files;
-      }
-      const allowed = filterReferenceItemsByPolicy(files, videoRefPolicy);
-      return allowed.length > referenceFileLimit
-        ? allowed.slice(0, referenceFileLimit)
-        : allowed;
-    });
-  }, [mode, referenceFileLimit, videoRefPolicy]);
-
-  useEffect(() => {
     let cancelled = false;
-    const imageReference = referenceFiles.find(
-      (item) => fileMediaType(referenceFileOf(item)) === 'image',
-    );
-    if (imageWorkflow !== 'edit' || !imageReference) {
+    const imageReference = visibleReferenceFiles[0];
+    if (mode !== 'image' || imageWorkflow !== 'edit' || !imageReference) {
       setReferenceImageAspectRatio('');
       return () => {
         cancelled = true;
@@ -4278,7 +4780,7 @@ const MediaPlayground = () => {
     return () => {
       cancelled = true;
     };
-  }, [imageWorkflow, referenceFiles]);
+  }, [imageWorkflow, mode, visibleReferenceFiles]);
 
   useEffect(() => {
     if (!mentionState.visible) return;
@@ -4318,16 +4820,28 @@ const MediaPlayground = () => {
         const items = response.data?.data?.items;
         if (cancelled || !Array.isArray(items)) return;
         const previous = items
-          .filter((task) => task.model === SEEDREAM_MODEL && getImageTaskStatus(task) === 'completed')
-          .map((task) => imageTaskToResult(task, '', SEEDREAM_MODEL, '豆包绘图 5.5'))
+          .filter(
+            (task) =>
+              task.model === SEEDREAM_MODEL &&
+              getImageTaskStatus(task) === 'completed',
+          )
+          .map((task) =>
+            imageTaskToResult(task, '', SEEDREAM_MODEL, t('豆包绘图 5.5')),
+          )
           .filter(Boolean);
-        if (previous.length) setResults((current) => {
-          const ids = new Set(current.map((item) => item.id));
-          return [...current, ...previous.filter((item) => !ids.has(item.id))];
-        });
+        if (previous.length)
+          setResults((current) => {
+            const ids = new Set(current.map((item) => item.id));
+            return [
+              ...current,
+              ...previous.filter((item) => !ids.has(item.id)),
+            ];
+          });
       })
       .catch(() => {});
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [seedreamAllowed]);
 
   useEffect(() => {
@@ -4359,24 +4873,27 @@ const MediaPlayground = () => {
   function addReferenceFiles(fileList) {
     const incoming = Array.from(fileList || []);
     if (incoming.length === 0) return;
-    const budgetError = referenceUploadBudgetError(
-      [...referenceFiles, ...incoming],
-      mediaUploadPolicy,
-    );
-    if (budgetError) {
-      Toast.error(budgetError);
-      return;
-    }
 
-    if (mode === 'video') {
-      const counts = videoReferenceCounts(referenceFiles);
-      let total = referenceFiles.length;
+    if (
+      mode === 'video' &&
+      creativeTask === 'video' &&
+      videoWorkflow !== 'text'
+    ) {
+      const imageOnlyWorkflow =
+        videoWorkflow === 'first-last' ||
+        magi2Selected ||
+        videoModel === 'seedance-sd2-fast-720p';
+      const counts = videoReferenceCounts(visibleReferenceFiles);
+      let total = visibleReferenceFiles.length;
       const accepted = [];
       let rejected = 0;
       const counters = nextReferenceCounters(referenceFiles);
       incoming.forEach((file) => {
         const type = fileMediaType(file);
-        if (!videoRefPolicy.allowedTypes.includes(type)) {
+        if (
+          !videoRefPolicy.allowedTypes.includes(type) ||
+          (imageOnlyWorkflow && type !== 'image')
+        ) {
           rejected += 1;
           return;
         }
@@ -4384,7 +4901,7 @@ const MediaPlayground = () => {
           rejected += 1;
           return;
         }
-        if (total >= videoRefPolicy.maxFiles) {
+        if (total >= referenceFileLimit) {
           rejected += 1;
           return;
         }
@@ -4393,33 +4910,67 @@ const MediaPlayground = () => {
         accepted.push(createReferenceItem(file, counters));
       });
       if (accepted.length === 0) {
-        Toast.warning(`当前模型最多支持 ${videoRefPolicy.limitLabel}。`);
+        Toast.warning(
+          t('当前模型最多支持 {{limit}}。', {
+            limit: videoRefPolicy.limitLabel,
+          }),
+        );
         return;
       }
-      setReferenceFiles((current) =>
-        [...current, ...accepted].slice(0, referenceFileLimit),
+      const budgetError = referenceUploadBudgetError(
+        [...visibleReferenceFiles, ...accepted, visibleLastFrameFile],
+        mediaUploadPolicy,
       );
+      if (budgetError) {
+        Toast.error(budgetError);
+        return;
+      }
+      setReferenceFiles((current) => [...current, ...accepted]);
       if (rejected > 0) {
-        Toast.warning(`已按模型限制保留素材：${videoRefPolicy.limitLabel}。`);
+        Toast.warning(
+          t('已按模型限制保留素材：{{limit}}。', {
+            limit: videoRefPolicy.limitLabel,
+          }),
+        );
       }
       return;
     }
 
-    const available = referenceFileLimit - referenceFiles.length;
+    if (mode !== 'image' || imageWorkflow !== 'edit') return;
+    const imageFiles = incoming.filter(
+      (file) => fileMediaType(file) === 'image',
+    );
+    if (imageFiles.length !== incoming.length) {
+      Toast.warning(t('图片编辑只支持图片参考素材。'));
+    }
+    const available = imageReferenceLimit - visibleReferenceFiles.length;
     if (available <= 0) {
-      Toast.warning(`最多支持上传 ${referenceFileLimit} 张参考图。`);
+      Toast.warning(
+        t('最多支持上传 {{imageReferenceLimit}} 张参考图。', {
+          imageReferenceLimit,
+        }),
+      );
       return;
     }
     const counters = nextReferenceCounters(referenceFiles);
-    const accepted = incoming
+    const accepted = imageFiles
       .slice(0, available)
       .map((file) => createReferenceItem(file, counters));
-    setReferenceFiles((current) =>
-      [...current, ...accepted].slice(0, referenceFileLimit),
+    if (accepted.length === 0) return;
+    const budgetError = referenceUploadBudgetError(
+      [...visibleReferenceFiles, ...accepted, visibleMaskFile],
+      mediaUploadPolicy,
     );
-    if (incoming.length > accepted.length) {
+    if (budgetError) {
+      Toast.error(budgetError);
+      return;
+    }
+    setReferenceFiles((current) => [...current, ...accepted]);
+    if (imageFiles.length > accepted.length) {
       Toast.warning(
-        `最多支持上传 ${referenceFileLimit} 张参考图，已保留前 ${referenceFileLimit} 张。`,
+        t('已保留前 {{imageReferenceLimit}} 张参考图，已达模型上限。', {
+          imageReferenceLimit,
+        }),
       );
     }
     const incomingBytes = accepted.reduce(
@@ -4434,9 +4985,7 @@ const MediaPlayground = () => {
       ) ||
       incomingBytes > mediaUploadPolicy.max_total_bytes
     ) {
-      Toast.info(
-        `图片已加入；提交前会按 ${mediaUploadPolicy.provider_limit_note || '当前模型限制'} 自动压缩，并先上传媒体存储。`,
-      );
+      Toast.info(t('图片已加入，提交前会按当前模型限制自动压缩。'));
     }
   }
 
@@ -4449,16 +4998,26 @@ const MediaPlayground = () => {
   }
 
   function addReversePromptFileAsReference(file) {
-    if (!file) return;
-    if (referenceFiles.some((item) => referenceFileOf(item) === file)) return;
-    if (referenceFiles.length >= imageReferenceLimit) {
-      Toast.warning(`最多支持上传 ${imageReferenceLimit} 张参考图。`);
+    if (!file || fileMediaType(file) !== 'image') return;
+    const imageReferences = referenceFiles.filter(
+      (item) => referenceMediaTypeOf(item) === 'image',
+    );
+    if (imageReferences.some((item) => referenceFileOf(item) === file)) return;
+    if (imageReferences.length >= imageReferenceLimit) {
+      Toast.warning(
+        t('最多支持上传 {{imageReferenceLimit}} 张参考图。', {
+          imageReferenceLimit,
+        }),
+      );
       return;
     }
     setReferenceFiles((current) => {
-      if (current.some((item) => referenceFileOf(item) === file))
+      const currentImages = current.filter(
+        (item) => referenceMediaTypeOf(item) === 'image',
+      );
+      if (currentImages.some((item) => referenceFileOf(item) === file))
         return current;
-      if (current.length >= imageReferenceLimit) return current;
+      if (currentImages.length >= imageReferenceLimit) return current;
       const counters = nextReferenceCounters(current);
       return [...current, createReferenceItem(file, counters)];
     });
@@ -4480,7 +5039,12 @@ const MediaPlayground = () => {
         prompt,
       };
       if (imageModel === FLUX_31_MODEL) {
-        return { ...payload, n: 1, size: FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize, response_format: 'b64_json' };
+        return {
+          ...payload,
+          n: 1,
+          size: FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize,
+          response_format: 'b64_json',
+        };
       }
       if (isGrokImageModel(imageModel)) {
         payload.n = effectiveCount;
@@ -4595,7 +5159,15 @@ const MediaPlayground = () => {
     }
 
     if (happyWanSelected) {
-      return { model: videoModel, prompt: prompt.trim(), duration, resolution, ratio: size, audio: happyWanAudio, watermark };
+      return {
+        model: videoModel,
+        prompt: prompt.trim(),
+        duration,
+        resolution,
+        ratio: size,
+        audio: happyWanAudio,
+        watermark,
+      };
     }
     if (magi2Selected) {
       return {
@@ -4727,7 +5299,7 @@ const MediaPlayground = () => {
       return {
         ...result,
         cacheStatus: 'failed',
-        cacheMessage: res.data?.message || '临时下载缓存失败。',
+        cacheMessage: res.data?.message || t('临时下载缓存失败。'),
       };
     } catch (error) {
       return {
@@ -4736,7 +5308,7 @@ const MediaPlayground = () => {
         cacheMessage:
           error?.response?.data?.message ||
           error.message ||
-          '临时下载缓存失败。',
+          t('临时下载缓存失败。'),
       };
     }
   }
@@ -4752,7 +5324,11 @@ const MediaPlayground = () => {
       file = prepared.files[0];
       if (prepared.compressed.length > 0) {
         Toast.info(
-          `${referenceFileOf(reference).name || '参考图'} 已从 ${mediaBytesLabel(referenceFileOf(reference).size)} 自动压缩到 ${mediaBytesLabel(file.size)}。`,
+          t('{{name}} 已从 {{before}} 自动压缩到 {{after}}。', {
+            name: referenceFileOf(reference).name || t('参考图'),
+            before: mediaBytesLabel(referenceFileOf(reference).size),
+            after: mediaBytesLabel(file.size),
+          }),
         );
       }
     }
@@ -4783,7 +5359,10 @@ const MediaPlayground = () => {
     const uploadFile = prepared.files[0];
     if (prepared.compressed.length > 0) {
       Toast.info(
-        `超大参考图已从 ${mediaBytesLabel(file.size)} 自动压缩到 ${mediaBytesLabel(uploadFile.size)}，正在上传媒体存储。`,
+        t('超大参考图已从 {{name}} 自动压缩到 {{before}}，正在上传媒体存储。', {
+          name: mediaBytesLabel(file.size),
+          before: mediaBytesLabel(uploadFile.size),
+        }),
       );
     }
     const uploaded = await uploadMediaFile(uploadFile, {
@@ -4804,6 +5383,8 @@ const MediaPlayground = () => {
   }
 
   async function reverseImagePrompt() {
+    if (!reverseAllowed)
+      return Toast.error(t('当前用户分组暂未开放图像反推模型。'));
     const validationError = validateReversePromptImage(reversePromptFile);
     if (validationError) {
       Toast.error(validationError);
@@ -4812,7 +5393,7 @@ const MediaPlayground = () => {
 
     let useReferenceImage = await askReversePromptReferenceMode();
     if (useReferenceImage && !activeImageModel.edit) {
-      Toast.warning('当前模型不支持参考图输入，已按文生图提示词处理。');
+      Toast.warning(t('当前模型不支持参考图输入，已按文生图提示词处理。'));
       useReferenceImage = false;
     }
 
@@ -4820,10 +5401,10 @@ const MediaPlayground = () => {
     setImageWorkflow(useReferenceImage ? 'edit' : 'generate');
     if (useReferenceImage) addReversePromptFileAsReference(reversePromptFile);
     setReversePromptRunning(true);
-    setReversePromptMessage('正在上传图片并调用图像识别模型...');
+    setReversePromptMessage(t('正在上传图片并调用图像识别模型...'));
     try {
       const imageUrl = await cacheReversePromptImage(reversePromptFile);
-      setReversePromptMessage('图片已上传，正在反推两套可生成提示词...');
+      setReversePromptMessage(t('图片已上传，正在反推两套可生成提示词...'));
       const res = await API.post(
         '/pg/chat/completions',
         {
@@ -4854,15 +5435,15 @@ const MediaPlayground = () => {
       const nextPrompt = useReferenceImage
         ? parsedPrompt.referencePrompt
         : parsedPrompt.textPrompt;
-      if (!nextPrompt) throw new Error('反推结果为空，请换一张图片重试。');
+      if (!nextPrompt) throw new Error(t('反推结果为空，请换一张图片重试。'));
       setReversePromptText(nextPrompt);
       handlePromptChange(nextPrompt);
       setReversePromptMessage(
         useReferenceImage
-          ? '已生成参考图模式提示词，并自动加入下方参考图。'
-          : '已生成文生图模式提示词，并写入画面描述。',
+          ? t('已生成参考图模式提示词，并自动加入下方参考图。')
+          : t('已生成文生图模式提示词，并写入画面描述。'),
       );
-      Toast.success('图像提示词已反推');
+      Toast.success(t('图像提示词已反推'));
     } catch (error) {
       const message = userFacingReversePromptError(error);
       setReversePromptMessage(message);
@@ -4875,21 +5456,26 @@ const MediaPlayground = () => {
   function applyReversePrompt() {
     const nextPrompt = reversePromptText.trim();
     if (!nextPrompt) {
-      Toast.warning('暂无可套用的反推提示词。');
+      Toast.warning(t('暂无可套用的反推提示词。'));
       return;
     }
     setMode('image');
     handlePromptChange(nextPrompt);
-    Toast.success('已套用反推提示词');
+    Toast.success(t('已套用反推提示词'));
   }
 
   async function applyVideoReferences(payload) {
     if (magi2Selected) {
-      const reference = referenceFiles.find(
+      const reference = visibleReferenceFiles.find(
         (item) => referenceMediaTypeOf(item) === 'image',
       );
-      if (!reference) throw new Error('MAGI-2 需要上传一张参考图。');
-      const url = await cacheReferenceMedia(reference, 'image', 'reference_image', 0);
+      if (!reference) throw new Error(t('MAGI-2 需要上传一张参考图。'));
+      const url = await cacheReferenceMedia(
+        reference,
+        'image',
+        'reference_image',
+        0,
+      );
       return { ...payload, ref: [{ type: 'image', url }] };
     }
     if (videoWorkflow !== 'image' && videoWorkflow !== 'first-last')
@@ -4898,7 +5484,7 @@ const MediaPlayground = () => {
     const isOfficialReferencesModel =
       isOfficialSeedanceReferenceModel(videoModel) ||
       isExtendedSeedanceVideoModel(videoModel);
-    const imageReferenceItems = referenceFiles.filter(
+    const imageReferenceItems = visibleReferenceFiles.filter(
       (item) => referenceMediaTypeOf(item) === 'image',
     );
     const referenceItemsForModel =
@@ -4906,7 +5492,7 @@ const MediaPlayground = () => {
         ? imageReferenceItems.slice(0, 1)
         : videoModel === 'seedance-sd2-fast-720p'
           ? imageReferenceItems
-          : referenceFiles;
+          : visibleReferenceFiles;
     const limitedReferenceItems = isOfficialReferencesModel
       ? filterReferenceItemsByPolicy(referenceItemsForModel, videoRefPolicy)
       : referenceItemsForModel;
@@ -4935,13 +5521,13 @@ const MediaPlayground = () => {
         };
       }),
     );
-    if (videoWorkflow === 'first-last' && lastFrameFile) {
+    if (videoWorkflow === 'first-last' && visibleLastFrameFile) {
       references.push({
         mediaType: 'image',
         role: 'last_frame',
         alias: `尾帧${references.length + 1}`,
         url: await cacheReferenceMedia(
-          lastFrameFile,
+          visibleLastFrameFile,
           'image',
           'last_frame',
           references.length,
@@ -4951,10 +5537,15 @@ const MediaPlayground = () => {
     if (references.length === 0) return payload;
     if (happyWanSelected) {
       if (videoWorkflow === 'first-last') {
-        const frames = Object.fromEntries(references.map(({ role, url }) => [role, url]));
+        const frames = Object.fromEntries(
+          references.map(({ role, url }) => [role, url]),
+        );
         return { ...payload, ...frames };
       }
-      return { ...payload, reference_images: references.map((item) => item.url) };
+      return {
+        ...payload,
+        reference_images: references.map((item) => item.url),
+      };
     }
 
     if (isOfficialReferencesModel) {
@@ -5033,13 +5624,16 @@ const MediaPlayground = () => {
       imageWorkflow === 'edit' ? imageEditModelLockRef.current : '';
     if (lockedEditModel && !isImageModelAllowed(lockedEditModel)) {
       imageEditModelLockRef.current = '';
-      throw new Error('原结果模型当前不可用，请先手动选择可用模型。');
+      throw new Error(t('原结果模型当前不可用，请先手动选择可用模型。'));
     }
     let automaticEditAspectRatio = '';
-    if (imageWorkflow === 'edit' && aspectRatio === 'auto' && !banana3Selected && !flux31Selected) {
-      const imageReference = referenceFiles.find(
-        (item) => fileMediaType(referenceFileOf(item)) === 'image',
-      );
+    if (
+      imageWorkflow === 'edit' &&
+      aspectRatio === 'auto' &&
+      !banana3Selected &&
+      !flux31Selected
+    ) {
+      const imageReference = visibleReferenceFiles[0];
       let detectedRatio = '';
       if (imageReference) {
         try {
@@ -5058,7 +5652,7 @@ const MediaPlayground = () => {
         supportedRatios,
       );
       if (!automaticEditAspectRatio) {
-        throw new Error('无法识别参考图比例，请重新上传图片后再试。');
+        throw new Error(t('无法识别参考图比例，请重新上传图片后再试。'));
       }
     }
     const effectiveRequestPayload = (() => {
@@ -5100,13 +5694,28 @@ const MediaPlayground = () => {
       imageModelConfig(submittedModel)?.label ||
       activeImageModel.label ||
       submittedModel;
+    if (
+      promptCharacterCount(effectiveRequestPayload.prompt) >
+      MEDIA_PROMPT_MAX_LENGTH
+    ) {
+      throw new Error(promptLengthError(MEDIA_PROMPT_MAX_LENGTH));
+    }
     if (imageWorkflow === 'edit') {
       const policy = await loadMediaUploadPolicy(submittedModel, 'image_edit');
-      const sourceFiles = referenceFiles.map(referenceFileOf);
-      const activeMask = [BANANA_3_MODEL, FLUX_31_MODEL].includes(submittedModel) ? null : maskFile;
-      const filesWithMask = activeMask ? [...sourceFiles, activeMask] : sourceFiles;
+      const sourceFiles = visibleReferenceFiles.map(referenceFileOf);
+      const activeMask = [BANANA_3_MODEL, FLUX_31_MODEL].includes(
+        submittedModel,
+      )
+        ? null
+        : visibleMaskFile;
+      const filesWithMask = activeMask
+        ? [...sourceFiles, activeMask]
+        : sourceFiles;
       setTaskMessage(
-        `正在按 ${submittedModelLabel} 的供应商限制检查图片；超大图片会自动压缩后上传。`,
+        t(
+          '正在按 {{submittedModelLabel}} 的供应商限制检查图片；超大图片会自动压缩后上传。',
+          { submittedModelLabel },
+        ),
       );
       const prepared = await prepareImagesForUpload(
         filesWithMask,
@@ -5123,10 +5732,17 @@ const MediaPlayground = () => {
           0,
         );
         Toast.info(
-          `已按模型限制自动压缩 ${prepared.compressed.length} 张图片：${mediaBytesLabel(before)} → ${mediaBytesLabel(after)}。`,
+          t(
+            '已按模型限制自动压缩 {{amount}} 张图片：{{before}} → {{after}}。',
+            {
+              amount: prepared.compressed.length,
+              before: mediaBytesLabel(before),
+              after: mediaBytesLabel(after),
+            },
+          ),
         );
       }
-      setTaskMessage('图片正在上传媒体存储；生成请求只会提交 URL。');
+      setTaskMessage(t('图片正在上传媒体存储；生成请求只会提交 URL。'));
       const preparedReferences = prepared.files.slice(0, sourceFiles.length);
       const uploadedReferences = await Promise.all(
         preparedReferences.map((file, index) =>
@@ -5175,31 +5791,46 @@ const MediaPlayground = () => {
         },
       );
     }
-    await finishImageSubmission(response, submittedPrompt, submittedModel, submittedModelLabel);
+    await finishImageSubmission(
+      response,
+      submittedPrompt,
+      submittedModel,
+      submittedModelLabel,
+    );
   }
 
   async function submitSeedream(form, files) {
-    if (!seedreamAllowed) throw new Error('当前账号暂未开通此模型。');
-    if (staleBuild) throw new Error('工坊已更新，请刷新页面后再提交。');
+    if (!seedreamAllowed) throw new Error(t('当前账号暂未开通此模型。'));
+    if (staleBuild) throw new Error(t('工坊已更新，请刷新页面后再提交。'));
     setSubmitting(true);
     setSubmitStartedAt(Date.now());
-    setTaskMessage(files.length ? '正在上传参考图片…' : '正在提交任务…');
+    setTaskMessage(files.length ? t('正在上传参考图片…') : t('正在提交任务…'));
     try {
       const urls = [];
       for (const [index, file] of files.entries()) {
         const upload = await uploadMediaFile(file, {
-          kind: 'image', model: SEEDREAM_MODEL, workflow: 'image_edit', role: 'edit_source',
+          kind: 'image',
+          model: SEEDREAM_MODEL,
+          workflow: 'image_edit',
+          role: 'edit_source',
           metadata: { reference_index: index + 1 },
         });
         const publicURL = upload.upstream_url || upload.public_url;
-        if (!publicURL) throw new Error('这张参考图暂时无法供模型读取，请稍后重试。');
+        if (!publicURL)
+          throw new Error(t('这张参考图暂时无法供模型读取，请稍后重试。'));
         urls.push(toAbsoluteMediaURL(publicURL));
       }
       const body = buildSeedreamRequest(form, urls);
       const response = await API.post('/pg/images/tasks/generations', body, {
-        skipErrorHandler: true, timeout: IMAGE_REQUEST_TIMEOUT_MS,
+        skipErrorHandler: true,
+        timeout: IMAGE_REQUEST_TIMEOUT_MS,
       });
-      await finishImageSubmission(response, body.prompt || '', SEEDREAM_MODEL, '豆包绘图 5.5');
+      await finishImageSubmission(
+        response,
+        body.prompt || '',
+        SEEDREAM_MODEL,
+        t('豆包绘图 5.5'),
+      );
     } catch (error) {
       throw new Error(userFacingGenerationError(generationErrorMessage(error)));
     } finally {
@@ -5209,25 +5840,32 @@ const MediaPlayground = () => {
     }
   }
 
-  async function finishImageSubmission(response, submittedPrompt, submittedModel, submittedModelLabel) {
+  async function finishImageSubmission(
+    response,
+    submittedPrompt,
+    submittedModel,
+    submittedModelLabel,
+  ) {
     const payload = response.data;
     if (payload?.error?.message) throw new Error(payload.error.message);
     if (!payload?.success)
-      throw new Error(payload?.message || '图像任务提交失败。');
+      throw new Error(payload?.message || t('图像任务提交失败。'));
     const taskId = getImageTaskId(payload);
-    if (!taskId) throw new Error('图像任务提交成功但没有返回任务 ID。');
+    if (!taskId) throw new Error(t('图像任务提交成功但没有返回任务 ID。'));
     setImageTaskLookup(taskId);
-    setTaskMessage(`图像任务已提交：${taskId}，正在等待持久化结果...`);
+    setTaskMessage(
+      t('图像任务已提交：{{taskId}}，正在等待持久化结果...', { taskId }),
+    );
     upsertLiveQueueTask({
       id: taskId,
-      title: '图片生成中',
+      title: t('图片生成中'),
       kind: 'image',
       model: submittedModelLabel,
       status: 'running',
-      statusText: '生成中',
+      statusText: t('生成中'),
       progress: 3,
       createdAt: Date.now(),
-      message: `图像任务已提交：${taskId}`,
+      message: t('图像任务已提交：{{taskId}}', { taskId }),
     });
     let result;
     try {
@@ -5240,11 +5878,11 @@ const MediaPlayground = () => {
     } catch (error) {
       upsertLiveQueueTask({
         id: taskId,
-        title: '图片生成失败',
+        title: t('图片生成失败'),
         kind: 'image',
         model: submittedModelLabel,
         status: 'failed',
-        statusText: '失败',
+        statusText: t('失败'),
         progress: 100,
         message: generationErrorMessage(error),
       });
@@ -5253,10 +5891,8 @@ const MediaPlayground = () => {
     if (!result) return;
     removeLiveQueueTask(taskId);
     setResults((prev) => [result, ...prev]);
-    setSelectedResultIds((prev) =>
-      prev.includes(result.id) ? prev : [result.id, ...prev],
-    );
-    Toast.success('图像已生成，请立即下载保存。');
+    inspectResult(result);
+    Toast.success(t('图像已生成，请立即下载保存。'));
   }
 
   async function pollImageTask(
@@ -5283,43 +5919,49 @@ const MediaPlayground = () => {
         );
         if (res.data?.error?.message) throw new Error(res.data.error.message);
         if (!res.data?.success || !res.data?.data) {
-          throw new Error(res.data?.message || '图像任务查询失败。');
+          throw new Error(res.data?.message || t('图像任务查询失败。'));
         }
         const status = getImageTaskStatus(res.data);
         const progress = getImageTaskProgress(res.data);
         if (!longWaitNotified && elapsedMs >= IMAGE_LONG_WAIT_MS) {
           longWaitNotified = true;
-          Toast.info(IMAGE_LONG_WAIT_MESSAGE);
+          Toast.info(t(IMAGE_LONG_WAIT_MESSAGE));
         }
         if (!veryLongWaitNotified && elapsedMs >= IMAGE_VERY_LONG_WAIT_MS) {
           veryLongWaitNotified = true;
-          Toast.info(IMAGE_VERY_LONG_WAIT_MESSAGE);
+          Toast.info(t(IMAGE_VERY_LONG_WAIT_MESSAGE));
         }
         let waitSuffix = '';
         if (elapsedMs >= IMAGE_VERY_LONG_WAIT_MS) {
-          waitSuffix = '，已进入长尾等待，后台仍会继续保留结果';
+          waitSuffix = t('，已进入长尾等待，后台仍会继续保留结果');
         } else if (elapsedMs >= IMAGE_LONG_WAIT_MS) {
-          waitSuffix = '，生成耗时较长，请继续等待或稍后用任务 ID 查询';
+          waitSuffix = t('，生成耗时较长，请继续等待或稍后用任务 ID 查询');
         }
-        const nextMessage = `图像任务 ${res.data.data.task_id}：${status}，进度 ${progress}%${waitSuffix}`;
+        const nextMessage = t(
+          '图像任务 {{taskId}}：{{status}}，进度 {{progress}}%{{waitSuffix}}',
+          { taskId: res.data.data.task_id, status, progress, waitSuffix },
+        );
         setTaskMessage(nextMessage);
         upsertLiveQueueTask({
           id: taskId,
-          title: '图片生成中',
+          title: t('图片生成中'),
           kind: 'image',
           status: status === 'completed' ? 'running' : status || 'running',
-          statusText: status === 'completed' ? '回收结果' : status || '生成中',
+          statusText:
+            status === 'completed' ? t('回收结果') : status || t('生成中'),
           progress,
           message: nextMessage,
         });
         if (status === 'unknown') {
-          const message = res.data.data.public_message || '受理结果待确认，请保留任务 ID。';
+          const message =
+            res.data.data.public_message ||
+            t('受理结果待确认，请保留任务 ID。');
           upsertLiveQueueTask({
             id: taskId,
-            title: '图像任务待确认',
+            title: t('图像任务待确认'),
             kind: 'image',
             status: 'processing',
-            statusText: '待确认',
+            statusText: t('待确认'),
             progress,
             message,
           });
@@ -5334,67 +5976,70 @@ const MediaPlayground = () => {
             submittedModelLabel,
           );
           if (result) return result;
-          throw new Error('图像任务完成但没有返回持久化图片。');
+          throw new Error(t('图像任务完成但没有返回持久化图片。'));
         }
         if (status === 'failed') {
           upsertLiveQueueTask({
             id: taskId,
-            title: '图片生成失败',
+            title: t('图片生成失败'),
             kind: 'image',
             status: 'failed',
-            statusText: '失败',
+            statusText: t('失败'),
             progress: 100,
             message:
               res.data.data.fail_reason ||
               res.data.data.data?.error ||
-              '图像任务失败。',
+              t('图像任务失败。'),
           });
           throw createTerminalImageTaskError(
             res.data.data.fail_reason ||
               res.data.data.data?.error ||
-              '图像任务失败。',
+              t('图像任务失败。'),
           );
         }
       } catch (error) {
         if (error?.imageTaskTerminal) throw error;
         if (!isTransientImagePollError(error)) throw error;
-        let waitSuffix = '，页面会继续查询，不会中断后台生成任务';
+        let waitSuffix = t('，页面会继续查询，不会中断后台生成任务');
         if (!longWaitNotified && elapsedMs >= IMAGE_LONG_WAIT_MS) {
           longWaitNotified = true;
-          Toast.info(IMAGE_LONG_WAIT_MESSAGE);
+          Toast.info(t(IMAGE_LONG_WAIT_MESSAGE));
         }
         if (elapsedMs >= IMAGE_VERY_LONG_WAIT_MS) {
-          waitSuffix = '，后台仍会保留结果，可稍后用任务 ID 查询';
+          waitSuffix = t('，后台仍会保留结果，可稍后用任务 ID 查询');
           if (!veryLongWaitNotified) {
             veryLongWaitNotified = true;
-            Toast.info(IMAGE_VERY_LONG_WAIT_MESSAGE);
+            Toast.info(t(IMAGE_VERY_LONG_WAIT_MESSAGE));
           }
         }
-        const nextMessage = `图像任务 ${taskId} 查询暂时失败：${imagePollErrorMessage(error)}${waitSuffix}`;
+        const nextMessage = t(
+          '图像任务 {{taskId}} 查询暂时失败：{{reason}}{{waitSuffix}}',
+          { taskId, reason: imagePollErrorMessage(error), waitSuffix },
+        );
         setTaskMessage(nextMessage);
         upsertLiveQueueTask({
           id: taskId,
-          title: '图片生成中',
+          title: t('图片生成中'),
           kind: 'image',
           status: 'running',
-          statusText: '轮询中',
+          statusText: t('轮询中'),
           progress: parseProgressPercent(nextMessage),
           message: nextMessage,
         });
       }
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
-    throw new Error('图像生成等待超时，请稍后用任务 ID 查询结果。');
+    throw new Error(t('图像生成等待超时，请稍后用任务 ID 查询结果。'));
   }
 
   async function lookupImageTask() {
     const taskId = imageTaskLookup.trim();
     if (!taskId) {
-      Toast.error('请输入任务 ID。');
+      Toast.error(t('请输入任务 ID。'));
       return;
     }
     setSubmitting(true);
-    setTaskMessage(`正在查询图像任务：${taskId}`);
+    setTaskMessage(t('正在查询图像任务：{{taskId}}', { taskId }));
     try {
       const res = await API.get(
         `/pg/images/tasks/${encodeURIComponent(taskId)}`,
@@ -5405,30 +6050,28 @@ const MediaPlayground = () => {
       );
       if (res.data?.error?.message) throw new Error(res.data.error.message);
       if (!res.data?.success || !res.data?.data) {
-        throw new Error(res.data?.message || '图像任务查询失败。');
+        throw new Error(res.data?.message || t('图像任务查询失败。'));
       }
       const status = getImageTaskStatus(res.data);
       if (status === 'completed') {
         const result = imageTaskToResult(res.data.data);
-        if (!result) throw new Error('图像任务完成但没有返回持久化图片。');
+        if (!result) throw new Error(t('图像任务完成但没有返回持久化图片。'));
         setResults((prev) => [
           result,
           ...prev.filter((item) => item.id !== result.id),
         ]);
-        setSelectedResultIds((prev) =>
-          prev.includes(result.id) ? prev : [result.id, ...prev],
-        );
-        Toast.success('已找到图像任务结果。');
+        inspectResult(result);
+        Toast.success(t('已找到图像任务结果。'));
         return;
       }
       if (status === 'failed') {
         throw new Error(
           res.data.data.fail_reason ||
             res.data.data.data?.error ||
-            '图像任务失败。',
+            t('图像任务失败。'),
         );
       }
-      Toast.info(`图像任务仍在处理中：${status}`);
+      Toast.info(t('图像任务仍在处理中：{{status}}', { status }));
     } catch (error) {
       Toast.error(userFacingGenerationError(generationErrorMessage(error)));
     } finally {
@@ -5437,7 +6080,7 @@ const MediaPlayground = () => {
     }
   }
 
-  async function pollVideo(taskId) {
+  async function pollVideo(taskId, submittedOutputSpec) {
     const startedAt = Date.now();
     const deadline = startedAt + VIDEO_MAX_PAGE_POLL_MS;
     let longWaitNotified = false;
@@ -5457,28 +6100,38 @@ const MediaPlayground = () => {
         let waitSuffix = '';
         if (!longWaitNotified && elapsedMs >= VIDEO_LONG_WAIT_MS) {
           Toast.info(
-            '视频任务仍在生成中，请不要重复提交，完成后会自动回写日志和媒体工坊。',
+            t(
+              '视频任务仍在生成中，请不要重复提交，完成后会自动回写日志和媒体工坊。',
+            ),
           );
           longWaitNotified = true;
         }
         if (elapsedMs >= VIDEO_BACKGROUND_WAIT_MS) {
-          waitSuffix = '，已转入长时间后台轮询，生成完成后会回写日志和媒体工坊';
+          waitSuffix = t(
+            '，已转入长时间后台轮询，生成完成后会回写日志和媒体工坊',
+          );
           if (!backgroundNotified) {
             Toast.info(
-              '视频任务耗时较长，页面将低频轮询；请稍后在日志或媒体工坊查看结果。',
+              t(
+                '视频任务耗时较长，页面将低频轮询；请稍后在日志或媒体工坊查看结果。',
+              ),
             );
             backgroundNotified = true;
           }
         }
-        const nextMessage = `视频任务 ${status}，进度 ${progress}%${waitSuffix}`;
+        const nextMessage = t(
+          '视频任务 {{status}}，进度 {{progress}}%{{waitSuffix}}',
+          { status, progress, waitSuffix },
+        );
         setTaskMessage(nextMessage);
         upsertLiveQueueTask({
           id: taskId,
-          title: '视频生成中',
+          title: t('视频生成中'),
           kind: 'video',
           model: activeVideoModel.label,
           status: status === 'completed' ? 'polling' : status || 'polling',
-          statusText: status === 'completed' ? '回收结果' : status || '轮询中',
+          statusText:
+            status === 'completed' ? t('回收结果') : status || t('轮询中'),
           progress,
           message: nextMessage,
         });
@@ -5489,53 +6142,63 @@ const MediaPlayground = () => {
             taskId,
             videoModel,
             activeVideoModel.label,
+            submittedOutputSpec,
           );
         if (status === 'failed') {
           upsertLiveQueueTask({
             id: taskId,
-            title: '视频生成失败',
+            title: t('视频生成失败'),
             kind: 'video',
             model: activeVideoModel.label,
             status: 'failed',
-            statusText: '失败',
+            statusText: t('失败'),
             progress: 100,
-            message: extractVideoFailureReason(res.data) || '视频任务失败。',
+            message: extractVideoFailureReason(res.data) || t('视频任务失败。'),
           });
           throw new Error(
-            extractVideoFailureReason(res.data) || '视频任务失败。',
+            extractVideoFailureReason(res.data) || t('视频任务失败。'),
           );
         }
         if (status === 'completed') {
-          throw new Error('视频完成但没有返回视频地址。');
+          throw new Error(t('视频完成但没有返回视频地址。'));
         }
       } catch (error) {
         if (!isTransientVideoPollError(error)) throw error;
         const elapsedMs = Date.now() - startedAt;
-        let waitSuffix = '，页面会继续轮询，不会中断生成任务';
+        let waitSuffix = t('，页面会继续轮询，不会中断生成任务');
         if (!longWaitNotified && elapsedMs >= VIDEO_LONG_WAIT_MS) {
           Toast.info(
-            '视频任务仍在生成中，请不要重复提交，完成后会自动回写日志和媒体工坊。',
+            t(
+              '视频任务仍在生成中，请不要重复提交，完成后会自动回写日志和媒体工坊。',
+            ),
           );
           longWaitNotified = true;
         }
         if (elapsedMs >= VIDEO_BACKGROUND_WAIT_MS) {
-          waitSuffix = '，已转入长时间后台轮询，生成完成后会回写日志和媒体工坊';
+          waitSuffix = t(
+            '，已转入长时间后台轮询，生成完成后会回写日志和媒体工坊',
+          );
           if (!backgroundNotified) {
             Toast.info(
-              '视频任务耗时较长，页面将低频轮询；请稍后在日志或媒体工坊查看结果。',
+              t(
+                '视频任务耗时较长，页面将低频轮询；请稍后在日志或媒体工坊查看结果。',
+              ),
             );
             backgroundNotified = true;
           }
         }
-        const nextMessage = `视频任务查询暂时失败：${videoPollErrorMessage(error)}${waitSuffix}`;
+        const nextMessage = t(
+          '视频任务查询暂时失败：{{reason}}{{waitSuffix}}',
+          { reason: videoPollErrorMessage(error), waitSuffix },
+        );
         setTaskMessage(nextMessage);
         upsertLiveQueueTask({
           id: taskId,
-          title: '视频生成中',
+          title: t('视频生成中'),
           kind: 'video',
           model: activeVideoModel.label,
           status: 'polling',
-          statusText: '轮询中',
+          statusText: t('轮询中'),
           progress: parseProgressPercent(nextMessage),
           message: nextMessage,
         });
@@ -5556,11 +6219,11 @@ const MediaPlayground = () => {
   async function submitVideo() {
     let payload;
     if (videoModel === 'grok-video-1.5-1080p') {
-      const reference = referenceFiles.find(
+      const reference = visibleReferenceFiles.find(
         (item) => referenceMediaTypeOf(item) === 'image',
       );
       const file = referenceFileOf(reference);
-      if (!file) throw new Error('图生视频需要上传一张参考图片。');
+      if (!file) throw new Error(t('图生视频需要上传一张参考图片。'));
       const imageUrl = await cacheReferenceMedia(
         reference,
         'image',
@@ -5581,15 +6244,22 @@ const MediaPlayground = () => {
       payload.set('seconds', String(duration));
       payload.set('size', size);
       if (videoWorkflow === 'image') {
-        const reference = referenceFiles.find(
+        const reference = visibleReferenceFiles.find(
           (item) => referenceMediaTypeOf(item) === 'image',
         );
         const file = referenceFileOf(reference);
-        if (!file) throw new Error('图生视频需要上传一张参考图片。');
+        if (!file) throw new Error(t('图生视频需要上传一张参考图片。'));
         payload.set('input_reference', file);
       }
     } else {
       payload = await applyVideoReferences({ ...requestPayload });
+    }
+    const submittedPrompt =
+      payload instanceof FormData ? payload.get('prompt') : payload.prompt;
+    const promptLimit =
+      activeVideoModel.promptMaxLength || MEDIA_PROMPT_MAX_LENGTH;
+    if (promptCharacterCount(submittedPrompt) > promptLimit) {
+      throw new Error(promptLengthError(promptLimit));
     }
     const res = await API.post('/pg/videos', payload, {
       skipErrorHandler: true,
@@ -5603,17 +6273,16 @@ const MediaPlayground = () => {
         '',
         videoModel,
         activeVideoModel.label,
+        outputSpec,
       );
       const cached = await cacheMedia(result);
       setResults((prev) => [cached, ...prev]);
-      setSelectedResultIds((prev) =>
-        prev.includes(cached.id) ? prev : [cached.id, ...prev],
-      );
-      Toast.success('视频已生成，请立即下载保存。');
+      inspectResult(cached);
+      Toast.success(t('视频已生成，请立即下载保存。'));
       return;
     }
     const taskId = getVideoTaskId(res.data);
-    if (!taskId) throw new Error('视频任务提交成功但没有返回任务 ID。');
+    if (!taskId) throw new Error(t('视频任务提交成功但没有返回任务 ID。'));
     setActiveVideoTask({
       taskId,
       model: activeVideoModel.label,
@@ -5622,30 +6291,37 @@ const MediaPlayground = () => {
     });
     setVideoPolling(true);
     setTaskMessage(
-      `视频任务已提交：${taskId}，页面保持打开时会后台自动轮询结果。`,
+      t('视频任务已提交：{{taskId}}，页面保持打开时会后台自动轮询结果。', {
+        taskId,
+      }),
     );
     upsertLiveQueueTask({
       id: taskId,
-      title: '视频生成中',
+      title: t('视频生成中'),
       kind: 'video',
       model: activeVideoModel.label,
       status: 'polling',
-      statusText: '轮询中',
+      statusText: t('轮询中'),
       progress: 3,
       createdAt: Date.now(),
-      message: `视频任务已提交：${taskId}`,
+      message: t('视频任务已提交：{{taskId}}', { taskId }),
     });
-    Toast.info('视频任务已进入后台轮询，可以继续修改提示词或参数。');
+    Toast.info(t('视频任务已进入后台轮询，可以继续修改提示词或参数。'));
     window.setTimeout(async () => {
       let keepTaskMessage = false;
       try {
-        const result = await pollVideo(taskId);
+        const result = await pollVideo(taskId, outputSpec);
         if (!result) {
           Toast.info(
-            '页面轮询已暂停，任务仍在后台继续生成，完成后会写入日志和媒体工坊。',
+            t(
+              '页面轮询已暂停，任务仍在后台继续生成，完成后会写入日志和媒体工坊。',
+            ),
           );
           setTaskMessage(
-            `视频任务 ${taskId} 已转入后台生成，完成后可在任务日志和媒体工坊查看。`,
+            t(
+              '视频任务 {{taskId}} 已转入后台生成，完成后可在任务日志和媒体工坊查看。',
+              { taskId },
+            ),
           );
           keepTaskMessage = true;
           return;
@@ -5653,24 +6329,25 @@ const MediaPlayground = () => {
         const cached = await cacheMedia(result);
         removeLiveQueueTask(taskId);
         setResults((prev) => [cached, ...prev]);
-        setSelectedResultIds((prev) =>
-          prev.includes(cached.id) ? prev : [cached.id, ...prev],
-        );
-        Toast.success('视频已生成，请立即下载保存。');
+        inspectResult(cached);
+        Toast.success(t('视频已生成，请立即下载保存。'));
       } catch (error) {
         upsertLiveQueueTask({
           id: taskId,
-          title: '视频生成失败',
+          title: t('视频生成失败'),
           kind: 'video',
           model: activeVideoModel.label,
           status: 'failed',
-          statusText: '失败',
+          statusText: t('失败'),
           progress: 100,
           message: generationErrorMessage(error),
         });
         Toast.error(userFacingGenerationError(generationErrorMessage(error)));
         setTaskMessage(
-          `视频任务 ${taskId} 后台轮询结束：${generationErrorMessage(error)}`,
+          t('视频任务 {{taskId}} 后台轮询结束：{{reason}}', {
+            taskId,
+            reason: generationErrorMessage(error),
+          }),
         );
         keepTaskMessage = true;
       } finally {
@@ -5685,32 +6362,24 @@ const MediaPlayground = () => {
   }
 
   async function handleSubmit() {
-    if (staleBuild) return Toast.warning('媒体工坊已更新，请刷新页面后再生成。');
+    if (staleBuild)
+      return Toast.warning(t('媒体工坊已更新，请刷新页面后再生成。'));
     if (submitting) return;
-    if (!modelAllowed) return Toast.error('当前用户分组暂未开放这个模型。');
+    if (!modelAllowed) return Toast.error(t('当前用户分组暂未开放这个模型。'));
     if (
       mode === 'image' &&
       !imageModelSupportsWorkflow(activeImageModel, imageWorkflow)
     ) {
       return Toast.warning(
-        '当前模型仅支持文生图，请切换到文生图或更换支持图片编辑的模型。',
+        t('当前模型仅支持文生图，请切换到文生图或更换支持图片编辑的模型。'),
       );
     }
     if (banana3EightKSubmitError) return Toast.error(banana3EightKSubmitError);
-    if (!prompt.trim()) return Toast.error('请先写一句你想生成什么。');
-    if (banana3Selected && !banana3Price) {
-      return Toast.error(resolution === 'custom'
-        ? '请输入有效的宽 × 高，单边 256–2048 像素、宽高比 1:8 到 8:1，总像素 262144–1048576。'
-        : '当前分辨率尚未开放。');
-    }
-    if (
-      mode === 'image' &&
-      isFlexibleGptImageSizeModel(imageModel) &&
-      resolution === 'custom'
-    ) {
-      const sizeError = gptImage2CustomSizeError(customImageSize);
-      if (sizeError) return Toast.error(sizeError);
-    }
+    if (!prompt.trim()) return Toast.error(t('请先写一句你想生成什么。'));
+    if (promptOverLimit) return Toast.error(promptLengthError(promptLimit));
+    if (customSizeError) return Toast.error(customSizeError);
+    if (banana3Selected && !banana3Price)
+      return Toast.error(t('当前分辨率尚未开放。'));
     if (
       mode === 'image' &&
       !banana3Selected &&
@@ -5719,47 +6388,50 @@ const MediaPlayground = () => {
       format !== 'png' &&
       format !== 'webp'
     ) {
-      return Toast.error('透明背景仅支持 PNG 或 WebP 输出格式。');
+      return Toast.error(t('透明背景仅支持 PNG 或 WebP 输出格式。'));
     }
     if (
       mode === 'image' &&
       imageWorkflow === 'edit' &&
-      referenceFiles.length === 0
+      visibleReferenceFiles.length === 0
     )
-      return Toast.error('图像修改需要先上传参考图。');
+      return Toast.error(t('图像修改需要先上传参考图。'));
     if (mode === 'video' && videoWorkflow !== 'text') {
-      const counts = videoReferenceCounts(referenceFiles);
+      const counts = videoReferenceCounts(visibleReferenceFiles);
       if (videoWorkflow === 'first-last') {
         if (happyWanSelected) {
-          if (!counts.image && !lastFrameFile) return Toast.error('请上传首帧或尾帧图片。');
-        } else if (!counts.image || !lastFrameFile) {
-          return Toast.error('首尾帧视频需要同时上传首帧和尾帧。');
+          if (!counts.image && !visibleLastFrameFile)
+            return Toast.error(t('请上传首帧或尾帧图片。'));
+        } else if (!counts.image || !visibleLastFrameFile) {
+          return Toast.error(t('首尾帧视频需要同时上传首帧和尾帧。'));
         }
-      } else if (referenceFiles.length === 0) {
-        return Toast.error('图生视频需要先上传首帧或参考素材。');
+      } else if (visibleReferenceFiles.length === 0) {
+        return Toast.error(t('图生视频需要先上传首帧或参考素材。'));
       }
       if (videoModel === 'seedance-sd2-fast-720p' && counts.image === 0) {
         return Toast.error(
-          'Seedance SD Fast 只支持图片参考，请先上传图片素材。',
+          t('Seedance SD Fast 只支持图片参考，请先上传图片素材。'),
         );
       }
       if (videoModel === 'grok-video-1.5' && counts.image !== 1) {
-        return Toast.error('Grok Video 1.5 图生模式必须且只能上传一张图片。');
+        return Toast.error(
+          t('Grok Video 1.5 图生模式必须且只能上传一张图片。'),
+        );
       }
       if (videoModel === 'grok-video-1.5-1080p' && counts.image !== 1) {
-        return Toast.error('Grok Video 1.5 1080P 必须且只能上传一张图片。');
+        return Toast.error(t('Grok Video 1.5 1080P 必须且只能上传一张图片。'));
       }
       if (
         videoModel === 'seedance-2.0-ld-17' &&
         counts.image + counts.video === 0
       ) {
         return Toast.error(
-          'Seedance LD-17 需要至少上传一张图片或一个视频素材。',
+          t('Seedance LD-17 需要至少上传一张图片或一个视频素材。'),
         );
       }
     }
     const budgetError = referenceUploadBudgetError(
-      [...referenceFiles, lastFrameFile, maskFile],
+      [...visibleReferenceFiles, visibleLastFrameFile, visibleMaskFile],
       mediaUploadPolicy,
     );
     if (budgetError) return Toast.error(budgetError);
@@ -5767,7 +6439,7 @@ const MediaPlayground = () => {
     setSubmitting(true);
     setSubmitStartedAt(Date.now());
     setTaskMessage(
-      mode === 'video' ? '正在提交视频任务...' : IMAGE_WAIT_MESSAGE,
+      mode === 'video' ? t('正在提交视频任务...') : t(IMAGE_WAIT_MESSAGE),
     );
     try {
       if (mode === 'image') await submitImage();
@@ -5784,6 +6456,7 @@ const MediaPlayground = () => {
   }
 
   const handleRemoveResult = (id) => {
+    returnToGallery();
     setResults((prev) => prev.filter((item) => item.id !== id));
     setSelectedResultIds((prev) => prev.filter((item) => item !== id));
   };
@@ -5800,6 +6473,30 @@ const MediaPlayground = () => {
   const allVisibleResultsSelected =
     visibleResults.length > 0 &&
     visibleResults.every((item) => selectedResultIds.includes(item.id));
+  const selectedVisibleIds = visibleResults
+    .filter((item) => selectedResultIds.includes(item.id))
+    .map((item) => item.id);
+  function confirmRemoveResults() {
+    const selected = selectedVisibleIds.length > 0;
+    const ids = selected ? selectedVisibleIds : results.map((item) => item.id);
+    Modal.confirm({
+      title: selected
+        ? t('移除已选的 {{amount}} 件作品？', { amount: ids.length })
+        : t('清空全部作品？'),
+      content: t('移除后将无法从本机列表中找回这些作品，请先下载保存。'),
+      okText: selected ? t('移除') : t('清空'),
+      cancelText: t('取消'),
+      okType: 'danger',
+      onOk: () => {
+        setResults((current) =>
+          current.filter((item) => !ids.includes(item.id)),
+        );
+        setSelectedResultIds((current) =>
+          current.filter((id) => !ids.includes(id)),
+        );
+      },
+    });
+  }
   const toggleResultSelection = (id) => {
     setSelectedResultIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -5830,20 +6527,35 @@ const MediaPlayground = () => {
     });
   }
 
-  function inspectResult(item) {
-    setSelectedResultIds((prev) =>
-      prev.includes(item.id) ? prev : [item.id, ...prev],
-    );
-    scrollWorkbenchTo('mp-context-panel');
+  function inspectResult(item, trigger = null) {
+    galleryTrigger.current = trigger;
+    setInspectedResultId(item.id);
+    setShowPreview(false);
+  }
+
+  function returnToGallery() {
+    setInspectedResultId(null);
+    setShowPreview(false);
+    window.requestAnimationFrame(() => {
+      const target = galleryTrigger.current?.isConnected
+        ? galleryTrigger.current
+        : galleryRef.current;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'nearest' });
+      galleryTrigger.current = null;
+    });
   }
 
   function selectCreativeTask(task, nextWorkflow) {
     imageEditModelLockRef.current = '';
     if (task === 'image-edit' && !activeImageModel.edit) {
-      Toast.warning('当前模型不支持图片编辑，请先更换模型。');
+      Toast.warning(t('当前模型不支持图片编辑，请先更换模型。'));
       return;
     }
+    setInspectedResultId(null);
+    setShowPreview(true);
     setCreativeTask(task);
+    scrollWorkbenchTo('mp-editor');
     if (task === 'upscale' || task === 'seedream') {
       setMode('image');
       return;
@@ -5869,7 +6581,11 @@ const MediaPlayground = () => {
   function upscaleResultMedia(result) {
     const image = result.cachedUrl || result.url || result.displayUrl;
     if (!image || result.kind !== 'image') return;
-    setUpscaleSource({ image, name: result.modelLabel || '已选作品', selection: Date.now() });
+    setUpscaleSource({
+      image,
+      name: result.modelLabel || t('已选作品'),
+      selection: Date.now(),
+    });
     selectCreativeTask('upscale');
     scrollWorkbenchTo('mp-task-workbench');
   }
@@ -5877,28 +6593,32 @@ const MediaPlayground = () => {
   function appendImageReferenceFile(file, successMessage) {
     if (!file) return false;
     if (fileMediaType(file) !== 'image') {
-      Toast.warning('当前区域只支持图片素材。');
+      Toast.warning(t('当前区域只支持图片素材。'));
       return false;
     }
     const budgetError = referenceUploadBudgetError(
-      [...referenceFiles, file],
+      [...visibleReferenceFiles, file, visibleMaskFile],
       mediaUploadPolicy,
     );
     if (budgetError) {
       Toast.error(budgetError);
       return false;
     }
-    if (referenceFiles.length >= imageReferenceLimit) {
-      Toast.warning(`最多支持上传 ${imageReferenceLimit} 张参考图。`);
+    if (visibleReferenceFiles.length >= imageReferenceLimit) {
+      Toast.warning(
+        t('最多支持上传 {{imageReferenceLimit}} 张参考图。', {
+          imageReferenceLimit,
+        }),
+      );
       return false;
     }
     setReferenceFiles((current) => {
-      if (current.length >= imageReferenceLimit) return current;
-      const counters = nextReferenceCounters(current);
-      return [...current, createReferenceItem(file, counters)].slice(
-        0,
-        imageReferenceLimit,
+      const currentImages = current.filter(
+        (item) => referenceMediaTypeOf(item) === 'image',
       );
+      if (currentImages.length >= imageReferenceLimit) return current;
+      const counters = nextReferenceCounters(current);
+      return [...current, createReferenceItem(file, counters)];
     });
     if (successMessage) Toast.success(successMessage);
     return true;
@@ -5906,36 +6626,57 @@ const MediaPlayground = () => {
 
   function appendVideoReferenceFile(file, successMessage) {
     if (!file) return false;
+    const imageOnlyWorkflow =
+      videoWorkflow === 'first-last' ||
+      magi2Selected ||
+      videoModel === 'seedance-sd2-fast-720p';
+    const type = fileMediaType(file);
+    if (
+      !videoRefPolicy.allowedTypes.includes(type) ||
+      (imageOnlyWorkflow && type !== 'image')
+    ) {
+      Toast.warning(
+        t('当前视频模型支持 {{limit}}。', { limit: videoRefPolicy.limitLabel }),
+      );
+      return false;
+    }
     const budgetError = referenceUploadBudgetError(
-      [...referenceFiles, file],
+      [...visibleReferenceFiles, file, visibleLastFrameFile],
       mediaUploadPolicy,
     );
     if (budgetError) {
       Toast.error(budgetError);
       return false;
     }
-    const targetPolicy = videoReferencePolicy(activeVideoModel, {
-      reservedImageSlots: reservedLastFrameImageSlots(videoModel, 'image'),
-    });
-    const type = fileMediaType(file);
-    if (!targetPolicy.allowedTypes.includes(type)) {
-      Toast.warning(`当前视频模型支持 ${targetPolicy.limitLabel}。`);
-      return false;
-    }
-    const counts = videoReferenceCounts(referenceFiles);
-    if (counts[type] >= (targetPolicy.limits[type] || 0)) {
-      Toast.warning(`当前视频模型最多支持 ${targetPolicy.limitLabel}。`);
+    const counts = videoReferenceCounts(visibleReferenceFiles);
+    if (
+      visibleReferenceFiles.length >= referenceFileLimit ||
+      counts[type] >= (videoRefPolicy.limits[type] || 0)
+    ) {
+      Toast.warning(
+        t('当前视频模型最多支持 {{limit}}。', {
+          limit: videoRefPolicy.limitLabel,
+        }),
+      );
       return false;
     }
     setReferenceFiles((current) => {
-      const currentCounts = videoReferenceCounts(current);
-      if (currentCounts[type] >= (targetPolicy.limits[type] || 0))
-        return current;
-      const counters = nextReferenceCounters(current);
-      return [...current, createReferenceItem(file, counters)].slice(
-        0,
-        targetPolicy.maxFiles,
+      const candidates = imageOnlyWorkflow
+        ? current.filter((item) => referenceMediaTypeOf(item) === 'image')
+        : current;
+      const activeReferences = filterReferenceItemsByPolicy(
+        candidates,
+        videoRefPolicy,
       );
+      const currentCounts = videoReferenceCounts(activeReferences);
+      if (
+        activeReferences.length >= referenceFileLimit ||
+        currentCounts[type] >= (videoRefPolicy.limits[type] || 0)
+      ) {
+        return current;
+      }
+      const counters = nextReferenceCounters(current);
+      return [...current, createReferenceItem(file, counters)];
     });
     if (successMessage) Toast.success(successMessage);
     return true;
@@ -5979,6 +6720,8 @@ const MediaPlayground = () => {
   }
 
   function activateImageEditWorkflow() {
+    setInspectedResultId(null);
+    setShowPreview(true);
     setCreativeTask('image-edit');
     setMode('image');
     setImageWorkflow('edit');
@@ -5997,92 +6740,107 @@ const MediaPlayground = () => {
       if (action === 'edit' || action === 'reference') {
         if (!hydratedSourceModelValue) {
           Toast.warning(
-            '结果缺少原模型标记，请先用任务 ID 查询或重新选择原模型后再提交。',
+            t(
+              '结果缺少原模型标记，请先用任务 ID 查询或重新选择原模型后再提交。',
+            ),
           );
           return;
         }
         if (!sourceModel || !isImageModelAllowed(hydratedSourceModelValue)) {
-          Toast.warning('原结果模型当前不可用，请先手动选择可用模型。');
+          Toast.warning(t('原结果模型当前不可用，请先手动选择可用模型。'));
           return;
         }
         if (!targetImageModel.edit) {
-          Toast.warning('当前模型不支持图片编辑，请先更换模型。');
+          Toast.warning(t('当前模型不支持图片编辑，请先更换模型。'));
           return;
         }
         imageEditModelLockRef.current = hydratedSourceModelValue;
         if (imageModel !== hydratedSourceModelValue) {
           setImageModel(hydratedSourceModelValue);
-          Toast.info(`已切回原结果模型：${sourceModel.label}`);
+          Toast.info(
+            t('已切回原结果模型：{{model}}', { model: sourceModel.label }),
+          );
         }
       }
       const file = await resultMediaFile(result, action);
       if (action === 'edit') {
         activateImageEditWorkflow();
-        if (appendImageReferenceFile(file, '已放入编辑源图。')) {
+        if (appendImageReferenceFile(file, t('已放入编辑源图。'))) {
           scrollWorkbenchTo('mp-assets-workbench');
         }
         return;
       }
       if (action === 'reference') {
         activateImageEditWorkflow();
-        if (appendImageReferenceFile(file, '已作为图生图参考放入编辑源图。')) {
+        if (
+          appendImageReferenceFile(file, t('已作为图生图参考放入编辑源图。'))
+        ) {
           scrollWorkbenchTo('mp-assets-workbench');
         }
         return;
       }
       if (action === 'video') {
         selectCreativeTask('video', 'image');
-        if (appendVideoReferenceFile(file, '已加入视频参考素材。')) {
+        if (appendVideoReferenceFile(file, t('已加入视频参考素材。'))) {
           scrollWorkbenchTo('mp-assets-workbench');
         }
         return;
       }
       if (action === 'reverse') {
         if (fileMediaType(file) !== 'image') {
-          Toast.warning('图像反推只支持图片结果。');
+          Toast.warning(t('图像反推只支持图片结果。'));
           return;
         }
         selectCreativeTask('reverse');
         setReversePromptFile(file);
         scrollWorkbenchTo('mp-reverse-workbench');
-        Toast.success('已放入反推图。');
+        Toast.success(t('已放入反推图。'));
       }
     } catch (error) {
       Toast.error(
-        generationErrorMessage(error) || '结果复用失败，请下载后手动上传。',
+        generationErrorMessage(error) || t('结果复用失败，请下载后手动上传。'),
       );
     }
   }
 
-  const modelOptions = (mode === 'image'
-    ? IMAGE_MODELS.map((item) => item.value === BANANA_3_MODEL
-      ? { ...item, ...banana3CardDetails }
-      : item)
-    : VIDEO_MODELS).filter(
-    (item) =>
-      (!item.private || models.some((model) => model === item.value)) &&
-      (mode !== 'image' || imageModelSupportsWorkflow(item, imageWorkflow)) &&
-      (mode === 'image' || isVideoModelAllowed(item.value)),
+  const modelOptions = useMemo(
+    () =>
+      availableModels.map((entry) => {
+        const model =
+          entry.value === BANANA_3_MODEL
+            ? { ...entry, ...banana3ModelCardDetails(banana3EightKEnabled) }
+            : entry;
+        return {
+          ...model,
+          label: t(model.label),
+          hint: model.hint && t(model.hint),
+          vendor: model.vendor && t(model.vendor),
+          badge: model.badge && t(model.badge),
+          statusLabel: model.statusLabel && t(model.statusLabel),
+          priceLabel: studioPrice(model.priceLabel),
+        };
+      }),
+    [availableModels, banana3EightKEnabled, language],
   );
   const workflowSelectValue = mode === 'video' ? videoWorkflow : imageWorkflow;
   const workflowSelectOptions =
     mode === 'video'
       ? [
-          { value: 'text', label: '文生视频' },
-          { value: 'image', label: '图生视频' },
-          { value: 'first-last', label: '首尾帧' },
+          { value: 'text', label: t('文生视频') },
+          { value: 'image', label: t('图生视频') },
+          { value: 'first-last', label: t('首尾帧') },
         ].filter(
           (item) =>
             !activeVideoModel.workflows ||
             activeVideoModel.workflows.includes(item.value),
         )
       : creativeTask === 'image-edit'
-        ? [{ value: 'edit', label: '图像修改' }]
+        ? [{ value: 'edit', label: t('图像修改') }]
         : [
-            { value: 'generate', label: '文生图' },
+            { value: 'generate', label: t('文生图') },
             {
               value: 'edit',
-              label: activeImageModel.edit ? '图生图' : '图生图不可用',
+              label: activeImageModel.edit ? t('图生图') : t('图生图不可用'),
               disabled: !activeImageModel.edit,
             },
           ];
@@ -6102,31 +6860,46 @@ const MediaPlayground = () => {
   };
   const workflowLabel =
     creativeTask === 'upscale'
-      ? '高清放大'
+      ? t('高清放大')
       : mode === 'image'
-      ? imageWorkflow === 'edit'
-        ? '图像修改'
-        : '文生图'
-      : videoWorkflow === 'first-last'
-        ? '首尾帧'
-        : videoWorkflow === 'image'
-          ? '图生视频'
-          : '文生视频';
+        ? imageWorkflow === 'edit'
+          ? t('图像修改')
+          : t('文生图')
+        : videoWorkflow === 'first-last'
+          ? t('首尾帧')
+          : videoWorkflow === 'image'
+            ? t('图生视频')
+            : t('文生视频');
   const sizeLabel =
     mode === 'image'
       ? resolution && resolution !== 'auto'
         ? resolution === 'custom'
-          ? '自定义'
+          ? t('自定义')
           : resolution
         : size
       : size;
   const ratioLabel =
     mode === 'image'
-      ? imageDisplayRatio || '默认'
+      ? imageDisplayRatio || t('默认')
       : String(size || '').replace('x', ' × ');
   const qualityLabel =
-    mode === 'image' ? quality || '默认' : `${duration} 秒 · ${fps} fps`;
-  const videoReferenceText = `${referenceFiles.length} / ${referenceFileLimit} 素材`;
+    mode === 'image'
+      ? quality
+        ? parameterLabel(quality)
+        : t('默认')
+      : t('{{duration}} 秒 · {{fps}} fps', { duration, fps });
+  const selectedFrames = [
+    visibleReferenceFiles.length > 0 && t('首帧'),
+    visibleLastFrameFile && t('尾帧'),
+  ].filter(Boolean);
+  const videoReferenceText =
+    videoWorkflow === 'first-last'
+      ? selectedFrames.join(' + ') ||
+        (happyWanSelected ? t('至少上传一帧') : t('请上传首尾帧'))
+      : t('{{amount}} / {{referenceFileLimit}} 素材', {
+          amount: visibleReferenceFiles.length,
+          referenceFileLimit,
+        });
   const formatLabel =
     mode === 'image' ? String(format || 'url').toUpperCase() : 'URL / MP4';
   const runningQueueItems = liveQueueTasks.filter(
@@ -6142,46 +6915,28 @@ const MediaPlayground = () => {
           kind: mode,
           model: activeModel.label,
           status: videoPolling ? 'polling' : 'running',
-          statusText: videoPolling ? '轮询中' : '生成中',
+          statusText: videoPolling ? t('轮询中') : t('生成中'),
           progress: parseProgressPercent(taskMessage),
           createdAt: submitStartedAt || Date.now(),
-          message: taskMessage || '任务已提交，等待生成结果。',
+          message: taskMessage || t('任务已提交，等待生成结果。'),
         }
       : null);
-  const queueItems = [
-    ...liveQueueTasks,
-    ...visibleResults.slice(0, 10).map((item) => ({
-      id: item.id,
-      title: item.kind === 'image' ? '图片生成完成' : '视频生成完成',
-      kind: item.kind,
-      model: resultModelLabel(item, activeImageModel, activeVideoModel),
-      status: 'completed',
-      statusText: '已完成',
-      createdAt: item.createdAt,
-      result: item,
-      message:
-        firstPromptText(item.displayPrompt, item.prompt, item.revisedPrompt) ||
-        '结果已进入作品区。',
-    })),
-  ];
-  const queueCounts = {
-    running: liveQueueTasks.filter(
-      (item) => item.status === 'running' || item.status === 'polling',
-    ).length,
-    pending: liveQueueTasks.filter((item) => item.status === 'queued').length,
-    completed: visibleResults.length,
-    failed: liveQueueTasks.filter((item) => item.status === 'failed').length,
-  };
+  const queueItems = liveQueueTasks.filter(
+    (item) => item.id !== activeQueueItem?.id,
+  );
   const activeQueueElapsedSeconds = activeQueueItem?.createdAt
     ? Math.max(0, Math.floor((Date.now() - activeQueueItem.createdAt) / 1000))
     : elapsedSeconds;
   const referenceLabel =
     mode === 'image'
       ? imageWorkflow === 'edit'
-        ? `${referenceFiles.length} / ${referenceFileLimit} 张`
-        : '不需要'
+        ? t('{{amount}} / {{referenceFileLimit}} 张', {
+            amount: visibleReferenceFiles.length,
+            referenceFileLimit,
+          })
+        : t('不需要')
       : videoWorkflow === 'text'
-        ? '不需要'
+        ? t('不需要')
         : videoReferenceText;
   const showMaterialUploads =
     creativeTask === 'image-edit' ||
@@ -6189,32 +6944,96 @@ const MediaPlayground = () => {
     (creativeTask === 'video' && videoWorkflow !== 'text');
   const outputSpec =
     creativeTask === 'upscale'
-      ? '原图直传 · 最高 16 倍'
+      ? t('原图直传 · 最高 16 倍')
       : flux31Selected
-      ? `${(FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize).replace('x', ' × ')} · JPEG`
-      : happyWanSelected
-      ? `${size} · ${resolution} · ${duration} 秒`
-      : magi2Selected
-      ? `${size} · 1080P · ${duration} 秒`
-      : mode === 'image'
-      ? [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
-          .filter(Boolean)
-          .join(' · ')
-      : `${ratioLabel} · ${qualityLabel}`;
-  const seedreamTab = { key: 'seedream', label: '豆包绘图 5.5' };
+        ? `${(FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize).replace('x', ' × ')} · JPEG`
+        : happyWanSelected
+          ? t('{{size}} · {{resolution}} · {{duration}} 秒', {
+              size,
+              resolution,
+              duration,
+            })
+          : magi2Selected
+            ? t('{{size}} · 1080P · {{duration}} 秒', { size, duration })
+            : mode === 'image'
+              ? [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
+                  .filter(Boolean)
+                  .join(' · ')
+              : `${ratioLabel} · ${qualityLabel}`;
+  const frameSource =
+    creativeTask === 'reverse'
+      ? reversePromptFile
+      : showMaterialUploads
+        ? referenceFileOf(visibleReferenceFiles[0]) || visibleLastFrameFile
+        : null;
+  const previewVisible =
+    usesStandardForm && !inspectorResult && (showPreview ?? !results.length);
+  const modes = [
+    {
+      key: 'image-generate',
+      label: t('图片生成'),
+      shortLabel: t('生图'),
+      icon: ImageIcon,
+    },
+    { key: 'video', label: t('视频生成'), shortLabel: t('视频'), icon: Film },
+    {
+      key: 'image-edit',
+      label: t('图片编辑'),
+      shortLabel: t('编辑'),
+      icon: WandSparkles,
+      disabled: !activeImageModel.edit,
+    },
+    ...(seedreamAllowed
+      ? [
+          {
+            key: 'seedream',
+            label: t('豆包绘图 5.5'),
+            shortLabel: t('豆包'),
+            icon: Aperture,
+          },
+        ]
+      : []),
+    {
+      key: 'upscale',
+      label: t('高清放大'),
+      shortLabel: t('放大'),
+      icon: ImageUpscale,
+    },
+    {
+      key: 'reverse',
+      label: t('反推提示词'),
+      shortLabel: t('反推'),
+      icon: ScanText,
+    },
+  ];
+  const DurationField =
+    mode === 'video' && activeVideoModel.durations.length <= 5
+      ? OptionChips
+      : NativeSelect;
+  function applySample(text) {
+    const combined = [prompt.trimEnd(), text].filter(Boolean).join('\n');
+    if (promptCharacterCount(combined) > promptLimit)
+      return Toast.warning(t('加入示例后将超出提示词长度限制。'));
+    handlePromptChange(combined);
+    promptTextarea()?.focus();
+    scrollWorkbenchTo('mp-prompt-workbench');
+  }
+
   const creativeNavItems = [
     {
       key: 'history',
-      label: '历史任务',
-      onClick: () =>
-        document.getElementById('mp-results-workbench')?.scrollIntoView({
-          behavior: getWorkbenchScrollBehavior(),
-          block: 'start',
-        }),
+      label: t('我的作品'),
+      icon: History,
+      onClick: () => {
+        setInspectedResultId(null);
+        setShowPreview(false);
+        scrollWorkbenchTo('mp-results-workbench');
+      },
     },
     {
       key: 'library',
-      label: '素材库',
+      label: t('上传素材'),
+      icon: FolderOpen,
       onClick: () => {
         if (!showMaterialUploads) {
           selectCreativeTask(activeImageModel.edit ? 'image-edit' : 'reverse');
@@ -6224,15 +7043,22 @@ const MediaPlayground = () => {
     },
   ];
   const quote = generationQuote({
-    priceLabel: happyWanSelected ? `¥${happyWanRate(videoModel, resolution)}/秒` : activeModel.priceLabel,
+    priceLabel: happyWanSelected
+      ? `¥${happyWanRate(videoModel, resolution)}/秒`
+      : activeModel.priceLabel,
     resolution,
     count: clampCount(count, activeImageModel),
     duration,
     bananaPrice: banana3Selected ? banana3Price : undefined,
   });
+  const promptLimit =
+    mode === 'video'
+      ? activeVideoModel.promptMaxLength || MEDIA_PROMPT_MAX_LENGTH
+      : MEDIA_PROMPT_MAX_LENGTH;
+  const promptOverLimit = promptCharacterCount(prompt) > promptLimit;
 
   return (
-    <div className='mp-page classic-page-fill'>
+    <div className='mp-page classic-page-fill' lang={language}>
       <div className='mp-shell'>
         {staleBuild ? (
           <Banner
@@ -6240,9 +7066,11 @@ const MediaPlayground = () => {
             closeIcon={null}
             description={
               <span>
-                媒体工坊已更新。为避免继续使用旧上传限制，请刷新页面后再生成。刷新会清空当前未提交的输入。
+                {t(
+                  '媒体工坊已更新。为避免继续使用旧上传限制，请刷新页面后再生成。刷新会清空当前未提交的输入。',
+                )}
                 <Button size='small' onClick={() => window.location.reload()}>
-                  刷新页面
+                  {t('刷新页面')}
                 </Button>
               </span>
             }
@@ -6250,31 +7078,32 @@ const MediaPlayground = () => {
         ) : null}
         <header
           className='mp-workbench-topbar'
-          aria-label='媒体创作工作台顶部栏'
+          aria-label={t('媒体创作工作台顶部栏')}
         >
           <Button
             theme='borderless'
             type='tertiary'
             className='mp-home-back'
+            aria-label={t('返回主页')}
+            title={t('返回主页')}
             onClick={() => navigate('/')}
           >
-            <span className='mp-home-back-icon' aria-hidden='true'>
-              ‹
-            </span>
-            返回主页
+            <ArrowLeft size={19} aria-hidden />
           </Button>
           <div className='mp-topbar-title-block'>
-            <img className='mp-site-logo' src='/logo.png' alt='星人' />
+            <img className='mp-site-logo' src='/logo.png' alt={t('星人')} />
             <div>
-              <strong>媒体工坊</strong>
+              <strong>{t('媒体工坊')}</strong>
             </div>
           </div>
-            <nav className='mp-studio-tools' aria-label='工作区工具'>
+          <nav className='mp-studio-tools' aria-label={t('工作区工具')}>
             <Button
               type='tertiary'
               theme='borderless'
-              icon={<IconRefresh />}
+              icon={<Plus size={16} />}
               className='mp-studio-action'
+              aria-label={t('新建创作')}
+              title={t('新建创作')}
               onClick={() => {
                 handlePromptChange(DEFAULT_PROMPT);
                 setNegativePromptEnabled(false);
@@ -6290,715 +7119,758 @@ const MediaPlayground = () => {
                 setSubmitStartedAt(null);
                 setElapsedSeconds(0);
                 setSelectedResultIds([]);
+                setInspectedResultId(null);
+                setShowPreview(true);
+                scrollWorkbenchTo('mp-editor');
                 setSeedreamDraftKey((value) => value + 1);
                 setUpscaleSource(null);
                 setUpscaleResetKey((value) => value + 1);
               }}
             >
-              新建创作
+              {t('新建创作')}
             </Button>
 
-              {creativeNavItems.map((item) => (
-                <button
-                  key={item.key}
-                  type='button'
-                  onClick={item.onClick}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
+            {creativeNavItems.map((item) => (
+              <button key={item.key} type='button' onClick={item.onClick}>
+                <item.icon size={16} aria-hidden />
+                {item.label}
+              </button>
+            ))}
+          </nav>
           <div className='mp-topbar-summary'>
             <button
               type='button'
-              className='mp-teacher-button'
-              aria-haspopup='dialog'
-              onClick={(event) => window.dispatchEvent(new CustomEvent(
-                'aiphui:open-api-teacher',
-                { detail: { trigger: event.currentTarget } },
-              ))}
+              className='mp-theme-toggle'
+              aria-label={t('切换明暗模式')}
+              title={isDark ? t('白天模式') : t('暗黑模式')}
+              onClick={() => setIsDark((value) => !value)}
             >
-              API 老师
+              {isDark ? (
+                <Sun size={17} aria-hidden />
+              ) : (
+                <Moon size={17} aria-hidden />
+              )}
+            </button>
+            <button
+              type='button'
+              className='mp-teacher-button'
+              aria-label={t('API 老师')}
+              aria-haspopup='dialog'
+              onClick={(event) =>
+                window.dispatchEvent(
+                  new CustomEvent('aiphui:open-api-teacher', {
+                    detail: { trigger: event.currentTarget },
+                  }),
+                )
+              }
+            >
+              <Bot size={17} aria-hidden />
+              <span>{t('API 老师')}</span>
             </button>
           </div>
         </header>
-        <section className='mp-workbench'>
-          <main className='mp-canvas-panel'>
-            <section id='mp-task-workbench' className='mp-mode-panel'>
-              <div className='mp-task-type-tabs' aria-label='创作类型'>
-                {[
-                  { key: 'image-generate', label: '图片生成' },
-                  ...(seedreamAllowed ? [seedreamTab] : []),
-                  { key: 'upscale', label: '高清放大' },
-                  {
-                    key: 'image-edit',
-                    label: '图片编辑',
-                    disabled: !activeImageModel.edit,
-                  },
-                  { key: 'reverse', label: '图像反推提示词' },
-                  { key: 'video', label: '视频生成' },
-                ].map((item) => (
-                  <button
-                    key={item.key}
-                    type='button'
-                    disabled={item.disabled}
-                    aria-pressed={creativeTask === item.key}
-                    className={creativeTask === item.key ? 'active' : ''}
-                    onClick={() => selectCreativeTask(item.key)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+        <section
+          className={`mp-workbench${usesStandardForm ? '' : ' is-specialty'}${isSeedream ? ' is-seedream' : ''}`}
+          data-has-results={results.length > 0 ? 'true' : 'false'}
+        >
+          <main className='mp-canvas-panel' id='mp-editor'>
+            <nav
+              id='mp-task-workbench'
+              className='mp-mode-panel'
+              aria-label={t('创作类型')}
+            >
+              <div className='mp-task-type-tabs'>
+                {modes.map(
+                  ({ key, icon: Icon, label, shortLabel, disabled }) => (
+                    <button
+                      key={key}
+                      type='button'
+                      aria-disabled={Boolean(disabled)}
+                      aria-label={
+                        disabled
+                          ? t('{{label}}，请先选择支持编辑的图像模型', {
+                              label,
+                            })
+                          : label
+                      }
+                      title={disabled ? t('请先选择支持编辑的图像模型') : label}
+                      aria-pressed={creativeTask === key}
+                      className={creativeTask === key ? 'active' : ''}
+                      onClick={() => selectCreativeTask(key)}
+                    >
+                      <Icon size={19} strokeWidth={1.75} aria-hidden />
+                      <span>{shortLabel}</span>
+                    </button>
+                  ),
+                )}
               </div>
-            </section>
-
+            </nav>
             {usesStandardForm && creativeTask !== 'reverse' ? (
-              <div className='mp-studio-model' data-xr-agent='media-mobile-model'>
-              <ModelSelector
-                models={modelOptions}
-                selectedModel={currentModelId}
-                onSelectModel={(value) => {
-                  imageEditModelLockRef.current = '';
-                  mode === 'image'
-                    ? setImageModel(value)
-                    : setVideoModel(value);
-                }}
-                mode={mode}
-              />
+              <div
+                className='mp-studio-model'
+                data-xr-agent='media-mobile-model'
+              >
+                <ModelSelector
+                  models={modelOptions}
+                  selectedModel={currentModelId}
+                  onSelectModel={(value) => {
+                    imageEditModelLockRef.current = '';
+                    mode === 'image'
+                      ? setImageModel(value)
+                      : setVideoModel(value);
+                  }}
+                  mode={mode}
+                />
               </div>
             ) : creativeTask === 'upscale' ? (
-              <a className='mp-upscale-help' href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>放大使用说明 ↗</a>
+              <a
+                className='mp-upscale-help'
+                href='/pg/upscale/help'
+                target='_blank'
+                rel='noopener noreferrer'
+              >
+                {t('放大使用说明 ↗')}
+              </a>
             ) : null}
 
             <UpscalePanel
               active={creativeTask === 'upscale'}
               source={upscaleSource}
               resetKey={upscaleResetKey}
-              onResult={(result) => setResults((current) => [result, ...current.filter((item) => item.id !== result.id)])}
-              onQueueTask={(task) => task.status === 'completed' ? removeLiveQueueTask(task.id) : upsertLiveQueueTask(task)}
+              onResult={(result) => {
+                setResults((current) => [
+                  result,
+                  ...current.filter((item) => item.id !== result.id),
+                ]);
+                inspectResult(result);
+              }}
+              onQueueTask={(task) =>
+                task.status === 'completed'
+                  ? removeLiveQueueTask(task.id)
+                  : upsertLiveQueueTask(task)
+              }
             />
             <div hidden={!isSeedream}>
-              {seedreamAllowed && <SeedreamPanel key={seedreamDraftKey} uploadPolicy={mediaUploadPolicy} onSubmit={submitSeedream} submitting={submitting} taskMessage={taskMessage} />}
+              {seedreamAllowed && (
+                <SeedreamPanel
+                  key={seedreamDraftKey}
+                  uploadPolicy={mediaUploadPolicy}
+                  onSubmit={submitSeedream}
+                  submitting={submitting}
+                  taskMessage={taskMessage}
+                />
+              )}
             </div>
-            {usesStandardForm ? <>
-            <div
-              className={
-                creativeTask === 'reverse'
-                  ? 'mp-prompt-zone is-muted'
-                  : 'mp-prompt-zone'
-              }
-            >
-              <PromptComposer
-                prompt={prompt}
-                onPromptChange={handlePromptChange}
-                supportsNegativePrompt={!fixedMediaParameters}
-                promptMaxLength={
-                  mode === 'video'
-                    ? activeVideoModel.promptMaxLength ||
-                      MEDIA_PROMPT_MAX_LENGTH
-                    : MEDIA_PROMPT_MAX_LENGTH
-                }
-                negativePrompt={negativePrompt}
-                onNegativePromptChange={setNegativePrompt}
-                negativePromptEnabled={negativePromptEnabled}
-                onNegativePromptEnabledChange={
-                  handleNegativePromptEnabledChange
-                }
-                negativePromptPreset={defaultNegativePrompt}
-                onCopy={async () => {
-                  const ok = await copy(prompt);
-                  if (ok) Toast.success('提示词已复制');
-                }}
-                onClear={() => handlePromptChange('')}
-                promptTextareaRef={promptTextareaRef}
-                onPromptClick={() => syncMentionAtCursor()}
-                onPromptKeyUp={() => syncMentionAtCursor()}
-                onPromptKeyDown={handlePromptKeyDown}
-                onCompositionStart={() => setPromptComposing(true)}
-                onCompositionEnd={() => {
-                  setPromptComposing(false);
-                  window.requestAnimationFrame(() => syncMentionAtCursor());
-                }}
-                mentionMenu={
-                  <MentionMenu
-                    visible={mentionState.visible}
-                    items={mentionMenuItems}
-                    activeIndex={mentionState.activeIndex}
-                    query={mentionState.query}
-                    onPick={(item) =>
-                      insertReferenceMention(item, mentionState)
+            {usesStandardForm ? (
+              <>
+                <div className='mp-creation-sheet'>
+                  <div
+                    id='mp-prompt-workbench'
+                    className={
+                      creativeTask === 'reverse'
+                        ? 'mp-prompt-zone is-muted'
+                        : 'mp-prompt-zone'
                     }
-                    onClose={closeMentionMenu}
-                  />
-                }
-                onReverseClick={() => selectCreativeTask('reverse')}
-              />
-            </div>
-            {showMaterialUploads ? (
-              <section id='mp-assets-workbench' className='mp-assets-section'>
-                <div className='mp-section-head'>
-                  <SectionTitle meta='Source'>素材输入</SectionTitle>
-                  <span>
-                    {workflowLabel} · {referenceLabel}
-                  </span>
-                </div>
-                <div className='mp-material-grid is-upload-only'>
-                  {creativeTask === 'image-edit' ? (
-                    <div className='mp-material-zone is-primary is-edit-source'>
-                      <div className='mp-material-zone-head'>
-                        <strong>编辑源图</strong>
-                      </div>
-                      <div className='mp-field-grid is-material'>
-                        <MultiFileDrop
-                          label='上传编辑源图'
-                          files={referenceFiles}
-                          maxFiles={referenceFileLimit}
-                          accept='image/png,image/jpeg,image/webp'
-                          onFiles={addReferenceFiles}
-                          onRemove={removeReferenceFile}
-                          hint={`支持 JPG / PNG / WebP，最多 ${referenceFileLimit} 张；${mediaUploadPolicy.provider_limit_note} 超大图片会自动压缩并先上传媒体存储，生成请求仅传 URL；平台总安全阈值约 60MB，供应商更低限制优先。`}
+                  >
+                    <PromptComposer
+                      prompt={prompt}
+                      onPromptChange={handlePromptChange}
+                      supportsNegativePrompt={supportsNegativePrompt}
+                      promptMaxLength={promptLimit}
+                      negativePrompt={negativePrompt}
+                      onNegativePromptChange={setNegativePrompt}
+                      negativePromptEnabled={negativePromptEnabled}
+                      onNegativePromptEnabledChange={
+                        handleNegativePromptEnabledChange
+                      }
+                      negativePromptPreset={defaultNegativePrompt}
+                      onCopy={async () => {
+                        const ok = await copy(prompt);
+                        if (ok) Toast.success(t('提示词已复制'));
+                      }}
+                      onClear={() => handlePromptChange('')}
+                      promptTextareaRef={promptTextareaRef}
+                      onPromptClick={() => syncMentionAtCursor()}
+                      onPromptKeyUp={() => syncMentionAtCursor()}
+                      onPromptKeyDown={handlePromptKeyDown}
+                      onCompositionStart={() => setPromptComposing(true)}
+                      onCompositionEnd={() => {
+                        setPromptComposing(false);
+                        window.requestAnimationFrame(() =>
+                          syncMentionAtCursor(),
+                        );
+                      }}
+                      mentionMenu={
+                        <MentionMenu
+                          visible={mentionState.visible}
+                          items={mentionMenuItems}
+                          activeIndex={mentionState.activeIndex}
+                          query={mentionState.query}
+                          onPick={(item) =>
+                            insertReferenceMention(item, mentionState)
+                          }
+                          onClose={closeMentionMenu}
                         />
-                        {!banana3Selected && !flux31Selected && <FileDrop
-                          label='遮罩图，可选'
-                          file={maskFile}
-                          onFile={setMaskFile}
-                          compact
-                        />}
+                      }
+                      onReverseClick={() => selectCreativeTask('reverse')}
+                    />
+                  </div>
+                  {showMaterialUploads ? (
+                    <section
+                      id='mp-assets-workbench'
+                      className='mp-assets-section'
+                    >
+                      <div className='mp-section-head'>
+                        <SectionTitle>{t('参考素材')}</SectionTitle>
+                        <span>
+                          {workflowLabel} · {referenceLabel}
+                        </span>
                       </div>
-                    </div>
+                      <div className='mp-material-grid is-upload-only'>
+                        {creativeTask === 'image-edit' ? (
+                          <div className='mp-material-zone is-primary is-edit-source'>
+                            <div className='mp-material-zone-head'>
+                              <strong>{t('编辑源图')}</strong>
+                            </div>
+                            <div className='mp-field-grid is-material'>
+                              <MultiFileDrop
+                                label={t('上传编辑源图')}
+                                files={visibleReferenceFiles}
+                                maxFiles={referenceFileLimit}
+                                accept='image/png,image/jpeg,image/webp'
+                                onFiles={addReferenceFiles}
+                                onRemove={removeReferenceFile}
+                                hint={t(
+                                  'JPG、PNG 或 WebP，最多 {{limit}} 张，单张上限 {{single}}，上传总量上限 {{total}}。超大图片会自动压缩。',
+                                  {
+                                    limit: referenceFileLimit,
+                                    single: mediaBytesLabel(
+                                      mediaUploadPolicy.max_image_bytes,
+                                    ),
+                                    total: mediaBytesLabel(
+                                      Math.min(
+                                        mediaUploadPolicy.max_total_bytes,
+                                        mediaUploadPolicy.global_total_bytes,
+                                      ),
+                                    ),
+                                  },
+                                )}
+                              />
+                              {!banana3Selected && !flux31Selected && (
+                                <FileDrop
+                                  label={t('遮罩图，可选')}
+                                  file={visibleMaskFile}
+                                  onFile={setMaskFile}
+                                  compact
+                                />
+                              )}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {creativeTask === 'reverse' ? (
+                          <div className='mp-material-zone is-primary is-reverse-source'>
+                            <div className='mp-material-zone-head'>
+                              <strong>{t('反推图片')}</strong>
+                            </div>
+                            <FileDrop
+                              label={t('上传反推图片')}
+                              file={reversePromptFile}
+                              onFile={setReversePromptFile}
+                              compact
+                            />
+                          </div>
+                        ) : null}
+
+                        {creativeTask === 'video' &&
+                        videoWorkflow !== 'text' ? (
+                          <div className='mp-material-zone is-primary is-video-source'>
+                            <div className='mp-material-zone-head'>
+                              <strong>
+                                {videoWorkflow === 'first-last'
+                                  ? happyWanSelected
+                                    ? t('首帧或尾帧（至少一张）')
+                                    : t('首尾帧素材')
+                                  : t('视频参考素材')}
+                              </strong>
+                            </div>
+                            <div className='mp-field-grid is-material'>
+                              <MultiFileDrop
+                                label={
+                                  videoWorkflow === 'first-last'
+                                    ? t('上传首帧图片')
+                                    : t('上传视频参考素材')
+                                }
+                                files={visibleReferenceFiles}
+                                maxFiles={referenceFileLimit}
+                                accept={videoRefPolicy.accept}
+                                onFiles={addReferenceFiles}
+                                onRemove={removeReferenceFile}
+                                onInsertMention={insertReferenceMention}
+                                hint={videoRefPolicy.hint}
+                              />
+                              {videoWorkflow === 'first-last' ? (
+                                <FileDrop
+                                  label={t('上传尾帧图片')}
+                                  file={visibleLastFrameFile}
+                                  onFile={setLastFrameFile}
+                                />
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </section>
                   ) : null}
 
                   {creativeTask === 'reverse' ? (
-                    <div className='mp-material-zone is-primary is-reverse-source'>
-                      <div className='mp-material-zone-head'>
-                        <strong>反推图片</strong>
-                      </div>
-                      <FileDrop
-                        label='上传反推图片'
+                    <section
+                      id='mp-reverse-workbench'
+                      className='mp-reverse-workbench'
+                    >
+                      <ReversePromptPanel
                         file={reversePromptFile}
-                        onFile={setReversePromptFile}
-                        compact
+                        onFileChange={setReversePromptFile}
+                        reversePromptText={reversePromptText}
+                        onReversePromptTextChange={setReversePromptText}
+                        isRunning={reversePromptRunning}
+                        disabled={!reverseAllowed}
+                        onStartReverse={reverseImagePrompt}
+                        onCopyResult={async () => {
+                          const ok = await copy(reversePromptText);
+                          if (ok) Toast.success(t('反推提示词已复制'));
+                        }}
+                        onApplyResult={applyReversePrompt}
+                        message={reversePromptMessage}
+                        modelName={REVERSE_PROMPT_MODEL}
+                        imageWorkflow={imageWorkflow}
+                        fileDrop={null}
+                        modelSelector={
+                          <NativeSelect
+                            label={t('生成模型')}
+                            value={imageModel}
+                            options={toModelSelectOptions(modelOptions)}
+                            onChange={(value) => {
+                              imageEditModelLockRef.current = '';
+                              setImageModel(value);
+                            }}
+                            agentKey='media-reverse-target-model'
+                          />
+                        }
                       />
-                    </div>
+                    </section>
                   ) : null}
 
-                  {creativeTask === 'video' && videoWorkflow !== 'text' ? (
-                    <div className='mp-material-zone is-primary is-video-source'>
-                      <div className='mp-material-zone-head'>
-                        <strong>
-                          {videoWorkflow === 'first-last'
-                            ? (happyWanSelected ? '首帧或尾帧（至少一张）' : '首尾帧素材')
-                            : '视频参考素材'}
-                        </strong>
+                  <div
+                    id='mp-parameter-workbench'
+                    className='mp-parameter-panel'
+                  >
+                    <div
+                      className='mp-control-bar'
+                      role='group'
+                      aria-label={t('创作控制条')}
+                    >
+                      <div className='mp-control-bar-title'>
+                        <SectionTitle>{t('生成参数')}</SectionTitle>
+                        <span>
+                          {workflowLabel} · {outputSpec}
+                        </span>
                       </div>
-                      <div className='mp-field-grid is-material'>
-                        <MultiFileDrop
-                          label={
-                            videoWorkflow === 'first-last'
-                              ? '上传首帧图片'
-                              : '上传视频参考素材'
-                          }
-                          files={referenceFiles}
-                          maxFiles={referenceFileLimit}
-                          accept={videoRefPolicy.accept}
-                          onFiles={addReferenceFiles}
-                          onRemove={removeReferenceFile}
-                          onInsertMention={insertReferenceMention}
-                          hint={videoRefPolicy.hint}
-                        />
-                        {videoWorkflow === 'first-last' ? (
-                          <FileDrop
-                            label='上传尾帧图片'
-                            file={lastFrameFile}
-                            onFile={setLastFrameFile}
+                      <div className='mp-control-grid'>
+                        {mode === 'video' &&
+                        workflowSelectOptions.length > 1 ? (
+                          <OptionChips
+                            label={t('生成方式')}
+                            value={workflowSelectValue}
+                            options={workflowSelectOptions}
+                            onChange={handleWorkflowSelect}
+                            agentKey='media-workflow-select'
+                            className='mp-param-control is-workflow'
                           />
                         ) : null}
+                        {mode === 'image' &&
+                        activeImageModel.resolutions?.length ? (
+                          <OptionChips
+                            label={t('尺寸')}
+                            value={resolution}
+                            options={[
+                              ...toResolutionSelectOptions(
+                                activeImageModel.resolutions,
+                              ),
+                              ...(banana3Selected
+                                ? [
+                                    {
+                                      value: '8K',
+                                      label: banana3EightKEnabled
+                                        ? t('8K 超高清')
+                                        : t('8K · 待开放'),
+                                      disabled: !banana3EightKEnabled,
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                            onChange={setResolution}
+                            agentKey='media-resolution'
+                            className='mp-param-control'
+                          />
+                        ) : mode === 'video' && activeModel.sizes.length > 1 ? (
+                          <OptionChips
+                            label={t('视频尺寸')}
+                            value={size}
+                            options={toSizeSelectOptions(
+                              activeModel.sizes,
+                              activeModel,
+                            )}
+                            onChange={setSize}
+                            agentKey='media-size'
+                            className='mp-param-control'
+                          />
+                        ) : null}
+                        {mode === 'image' && showImageRatioOptions ? (
+                          <OptionChips
+                            preferredValues={
+                              imageRatioSelectOptions.length > 6
+                                ? ['auto', '1:1', '16:9', '9:16', '4:3', '3:4']
+                                : undefined
+                            }
+                            label={t('比例')}
+                            value={imageRatioValue}
+                            options={toAspectRatioSelectOptions(
+                              imageRatioSelectOptions,
+                            )}
+                            onChange={handleImageRatioChange}
+                            agentKey='media-aspect-ratio'
+                            className='mp-param-control is-ratio'
+                          />
+                        ) : null}
+                        {mode === 'video' ? (
+                          <DurationField
+                            label={t('时长')}
+                            value={duration}
+                            options={activeVideoModel.durations.map(
+                              (value) => ({
+                                value,
+                                label: t('{{seconds}} 秒', { seconds: value }),
+                              }),
+                            )}
+                            onChange={(value) => setDuration(Number(value))}
+                            className='mp-param-control'
+                            agentKey='media-duration'
+                          />
+                        ) : null}
+                        {mode !== 'video' || fixedMediaParameters ? null : (
+                          <NativeSelect
+                            label={t('帧率')}
+                            value={fps}
+                            options={(
+                              activeVideoModel.fpsOptions || [24, 30]
+                            ).map((value) => ({
+                              value,
+                              label: `${value} fps`,
+                            }))}
+                            onChange={setFps}
+                            agentKey='media-fps'
+                            className='mp-param-control'
+                          />
+                        )}
+                        {mode !== 'video' ? null : activeVideoModel.resolutions
+                            ?.length ? (
+                          <OptionChips
+                            label={t('清晰度')}
+                            value={resolution}
+                            options={toSelectOptions(
+                              activeVideoModel.resolutions,
+                            )}
+                            onChange={setResolution}
+                            agentKey='media-video-resolution'
+                            className='mp-param-control'
+                          />
+                        ) : (
+                          <div className='mp-static-param'>
+                            <span>{t('格式')}</span>
+                            <strong>{formatLabel}</strong>
+                          </div>
+                        )}
+                        {(!fixedMediaParameters || happyWanSelected) && (
+                          <Button
+                            theme='borderless'
+                            type='tertiary'
+                            className='mp-advanced-toggle mp-btn-ghost'
+                            aria-expanded={showAdvancedParams}
+                            onClick={() =>
+                              setShowAdvancedParams((value) => !value)
+                            }
+                          >
+                            <SlidersHorizontal size={15} aria-hidden />
+                            {showAdvancedParams ? t('收起高级') : t('高级设置')}
+                            <ChevronDown size={14} aria-hidden />
+                          </Button>
+                        )}
                       </div>
                     </div>
-                  ) : null}
-                </div>
-              </section>
-            ) : null}
-
-            {creativeTask === 'reverse' ? (
-              <section
-                id='mp-reverse-workbench'
-                className='mp-reverse-workbench'
-              >
-                <ReversePromptPanel
-                  file={reversePromptFile}
-                  onFileChange={setReversePromptFile}
-                  reversePromptText={reversePromptText}
-                  onReversePromptTextChange={setReversePromptText}
-                  isRunning={reversePromptRunning}
-                  onStartReverse={reverseImagePrompt}
-                  onCopyResult={async () => {
-                    const ok = await copy(reversePromptText);
-                    if (ok) Toast.success('反推提示词已复制');
-                  }}
-                  onApplyResult={applyReversePrompt}
-                  message={reversePromptMessage}
-                  modelName={REVERSE_PROMPT_MODEL}
-                  imageWorkflow={imageWorkflow}
-                  fileDrop={null}
-                  modelSelector={
-                    <NativeSelect
-                      label='生成模型'
-                      value={imageModel}
-                      options={toModelSelectOptions(modelOptions)}
-                      onChange={(value) => {
-                        imageEditModelLockRef.current = '';
-                        setImageModel(value);
-                      }}
-                      agentKey='media-reverse-target-model'
-                    />
-                  }
-                />
-              </section>
-            ) : null}
-
-            <div id='mp-parameter-workbench' className='mp-parameter-panel'>
-              <div className='mp-control-bar' aria-label='创作控制条'>
-                <div className='mp-control-bar-title'>
-                  <SectionTitle>生成参数</SectionTitle>
-                  <span>
-                    {workflowLabel} · {outputSpec}
-                  </span>
-                </div>
-                <div className='mp-control-grid'>
-                  {mode === 'video' && workflowSelectOptions.length > 1 ? (
-                    <NativeSelect
-                      label='生成方式'
-                      value={workflowSelectValue}
-                      options={workflowSelectOptions}
-                      onChange={handleWorkflowSelect}
-                      agentKey='media-workflow-select'
-                      className='mp-param-control is-workflow'
-                    />
-                  ) : null}
-                  {mode === 'image' && activeImageModel.resolutions?.length ? (
-                    <OptionChips
-                      label='尺寸'
-                      value={resolution}
-                      options={[
-                        ...toResolutionSelectOptions(activeImageModel.resolutions),
-                        ...(banana3Selected
-                          ? [{
-                              value: '8K',
-                              label: banana3EightKEnabled ? '8K 超高清' : '8K · 待开放',
-                              disabled: !banana3EightKEnabled,
-                            }]
-                          : []),
-                      ]}
-                      onChange={setResolution}
-                      agentKey='media-resolution'
-                      className='mp-param-control'
-                    />
-                  ) : mode === 'video' && activeModel.sizes.length > 1 ? (
-                    <OptionChips
-                      label='视频尺寸'
-                      value={size}
-                      options={toSizeSelectOptions(
-                        activeModel.sizes,
-                        activeModel,
-                      )}
-                      onChange={setSize}
-                      agentKey='media-size'
-                      className='mp-param-control'
-                    />
-                  ) : null}
-                  {mode === 'image' && showImageRatioOptions ? (
-                    <OptionChips
-                      preferredValues={imageRatioSelectOptions.length > 6 ? ['auto', '1:1', '16:9', '9:16', '4:3', '3:4'] : undefined}
-                      label='比例'
-                      value={imageRatioValue}
-                      options={toAspectRatioSelectOptions(
-                        imageRatioSelectOptions,
-                      )}
-                      onChange={handleImageRatioChange}
-                      agentKey='media-aspect-ratio'
-                      className='mp-param-control is-ratio'
-                    />
-                  ) : null}
-                  {mode === 'video' ? (
-                    <NativeSelect
-                      label='时长'
-                      value={duration}
-                      options={activeVideoModel.durations.map((value) => ({
-                        value,
-                        label: `${value} 秒`,
-                      }))}
-                      onChange={(value) => setDuration(Number(value))}
-                      className='mp-param-control'
-                      agentKey='media-duration'
-                    />
-                  ) : null}
-                  {mode !== 'video' || fixedMediaParameters ? null : (
-                    <NativeSelect
-                      label='帧率'
-                      value={fps}
-                      options={(activeVideoModel.fpsOptions || [24, 30]).map(
-                        (value) => ({
-                          value,
-                          label: `${value} fps`,
-                        }),
-                      )}
-                      onChange={setFps}
-                      agentKey='media-fps'
-                      className='mp-param-control'
-                    />
-                  )}
-                  {mode !== 'video' ? null : activeVideoModel.resolutions?.length ? (
-                    <OptionChips
-                      label='清晰度'
-                      value={resolution}
-                      options={toSelectOptions(activeVideoModel.resolutions)}
-                      onChange={setResolution}
-                      agentKey='media-video-resolution'
-                      className='mp-param-control'
-                    />
-                  ) : (
-                    <div className='mp-static-param'>
-                      <span>格式</span>
-                      <strong>{formatLabel}</strong>
+                    {(!fixedMediaParameters || happyWanSelected) &&
+                    (showAdvancedParams || showImageCustomSize) ? (
+                      <div className='mp-advanced-params mp-advanced-params-drawer'>
+                        {showAdvancedParams && mode === 'image' && (
+                          <>
+                            <NativeSelect
+                              label={t('数量')}
+                              value={clampCount(count, activeImageModel)}
+                              options={toCountSelectOptions(
+                                activeImageModel.maxCount || 1,
+                              )}
+                              onChange={(value) =>
+                                setCount(
+                                  clampCount(Number(value), activeImageModel),
+                                )
+                              }
+                              className='mp-param-control'
+                              agentKey='media-count'
+                            />
+                            <NativeSelect
+                              label={
+                                banana3Selected ? t('思考档位') : t('清晰度')
+                              }
+                              value={quality}
+                              options={toSelectOptions(
+                                activeImageModel.qualities,
+                              )}
+                              onChange={setQuality}
+                              agentKey='media-quality'
+                              className='mp-param-control'
+                            />
+                            <NativeSelect
+                              label={t('格式')}
+                              value={
+                                banana3Selected
+                                  ? effectiveBanana3Format
+                                  : format
+                              }
+                              disabled={
+                                banana3Selected && background === 'transparent'
+                              }
+                              options={toSelectOptions(
+                                activeImageModel.formats,
+                              )}
+                              onChange={setFormat}
+                              agentKey='media-format'
+                              className='mp-param-control'
+                            />
+                          </>
+                        )}
+                        {mode === 'video' &&
+                        activeVideoModel.supportsAdvancedVideoParams !==
+                          false ? (
+                          <NativeSelect
+                            label={t('分组')}
+                            value={effectiveGroup}
+                            options={visibleGroupOptions}
+                            onChange={setGroup}
+                            agentKey='media-group'
+                          />
+                        ) : null}
+                        {showImageCustomSize ? (
+                          <label
+                            className='mp-field'
+                            data-xr-agent='media-custom-size'
+                          >
+                            <span>{t('自定义尺寸')}</span>
+                            <Input
+                              aria-label={t('自定义尺寸')}
+                              aria-invalid={Boolean(customSizeError)}
+                              aria-describedby='mp-custom-size-hint'
+                              value={customImageSize}
+                              onChange={setCustomImageSize}
+                              placeholder={
+                                banana3Selected ? '768x512' : '3840x2160'
+                              }
+                            />
+                            <small id='mp-custom-size-hint' role='status'>
+                              {customSizeError ||
+                                (banana3Selected
+                                  ? t('按 1K 计费，宽 × 高，最多 1048576 像素')
+                                  : t('宽 × 高，单位为像素'))}
+                            </small>
+                          </label>
+                        ) : null}
+                        {mode === 'image' &&
+                        imageWorkflow === 'edit' &&
+                        activeImageModel.supportsInputFidelity ? (
+                          <OptionChips
+                            label={t('参考图保真度')}
+                            value={inputFidelity}
+                            options={toSelectOptions(['auto', 'low', 'high'])}
+                            onChange={setInputFidelity}
+                            compact
+                            agentKey='media-input-fidelity'
+                          />
+                        ) : null}
+                        {mode === 'image' &&
+                        activeImageModel.backgroundOptions?.length ? (
+                          <OptionChips
+                            label={t('背景')}
+                            value={background}
+                            options={toSelectOptions(
+                              activeImageModel.backgroundOptions,
+                            )}
+                            onChange={setBackground}
+                            compact
+                            agentKey='media-background'
+                          />
+                        ) : null}
+                        {mode === 'image' &&
+                        (banana3Selected
+                          ? effectiveBanana3Format === 'jpeg'
+                          : format !== 'png' && format !== 'url') ? (
+                          <div className='mp-slider-field'>
+                            <div>
+                              <span>{t('压缩质量')}</span>
+                              <b>{compression}</b>
+                            </div>
+                            <Slider
+                              min={0}
+                              max={100}
+                              value={compression}
+                              data-xr-agent='media-compression'
+                              onChange={setCompression}
+                            />
+                          </div>
+                        ) : null}
+                        {happyWanSelected && (
+                          <>
+                            <label className='mp-switch-line'>
+                              <strong>{t('生成音频')}</strong>
+                              <Switch
+                                aria-label={t('生成音频')}
+                                checked={happyWanAudio}
+                                onChange={setHappyWanAudio}
+                              />
+                            </label>
+                            <label className='mp-switch-line'>
+                              <strong>{t('显示水印')}</strong>
+                              <Switch
+                                aria-label={t('显示水印')}
+                                checked={watermark}
+                                onChange={setWatermark}
+                              />
+                            </label>
+                          </>
+                        )}
+                        {mode === 'video' && !fixedMediaParameters ? (
+                          <>
+                            <label className='mp-field'>
+                              <span>Seed</span>
+                              <Input
+                                value={seed}
+                                onChange={setSeed}
+                                placeholder={t('留空随机')}
+                              />
+                            </label>
+                            <div className='mp-switch-line'>
+                              <div>
+                                <strong>{t('智能润色提示词')}</strong>
+                                <span>{t('适合小白用户，默认开启')}</span>
+                              </div>
+                              <Switch
+                                checked={enhancePrompt}
+                                onChange={setEnhancePrompt}
+                              />
+                            </div>
+                            <div className='mp-switch-line'>
+                              <div>
+                                <strong>{t('添加水印')}</strong>
+                                <span>{t('默认关闭，方便直接保存成品')}</span>
+                              </div>
+                              <Switch
+                                checked={watermark}
+                                onChange={setWatermark}
+                              />
+                            </div>
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <div className='mp-control-submit'>
+                      <Button
+                        type='primary'
+                        icon={<Sparkles size={18} aria-hidden />}
+                        loading={
+                          creativeTask === 'reverse'
+                            ? reversePromptRunning
+                            : false
+                        }
+                        disabled={
+                          creativeTask === 'reverse'
+                            ? !reverseAllowed ||
+                              reversePromptRunning ||
+                              !reversePromptFile
+                            : !modelAllowed ||
+                              submitting ||
+                              Boolean(
+                                customSizeError || banana3EightKSubmitError,
+                              ) ||
+                              promptOverLimit
+                        }
+                        className='mp-generate-main-button mp-btn-primary'
+                        onClick={
+                          creativeTask === 'reverse'
+                            ? reverseImagePrompt
+                            : handleSubmit
+                        }
+                      >
+                        {creativeTask === 'reverse'
+                          ? t('开始反推')
+                          : mode === 'video'
+                            ? t('立即生成视频')
+                            : t('立即生成图片')}
+                        {creativeTask !== 'reverse' &&
+                          modelAllowed &&
+                          quote && (
+                            <span className='mp-cost' aria-live='polite'>
+                              {studioPrice(quote)}
+                            </span>
+                          )}
+                      </Button>
                     </div>
-                  )}
-                  {(!fixedMediaParameters || happyWanSelected) && (
-                    <Button
-                      theme='borderless'
-                      type='tertiary'
-                      className='mp-advanced-toggle mp-btn-ghost'
-                      aria-expanded={showAdvancedParams}
-                      onClick={() => setShowAdvancedParams((value) => !value)}
-                    >
-                      {showAdvancedParams ? '收起高级' : '高级设置'}
-                    </Button>
-                  )}
+                  </div>
                 </div>
-                <div className='mp-control-submit'>
-                  <Button
-                    type='primary'
-                    loading={
-                      creativeTask === 'reverse' ? reversePromptRunning : false
-                    }
-                    disabled={
-                      creativeTask === 'reverse'
-                        ? reversePromptRunning || !reversePromptFile
-                        : !modelAllowed || Boolean(banana3EightKSubmitError)
-                    }
-                    className='mp-generate-main-button mp-btn-primary'
-                    onClick={
-                      creativeTask === 'reverse'
-                        ? reverseImagePrompt
-                        : handleSubmit
-                    }
-                  >
-                    {creativeTask === 'reverse'
-                      ? '开始反推'
-                      : mode === 'video'
-                        ? '立即生成视频'
-                        : '立即生成图片'}
-                    {creativeTask !== 'reverse' && quote && ` · ${quote}`}
-                  </Button>
-                </div>
-              </div>
-              {(!fixedMediaParameters || happyWanSelected) && (showAdvancedParams || showImageCustomSize) ? (
-                <div className='mp-advanced-params mp-advanced-params-drawer'>
-                  {showAdvancedParams && mode === 'image' && (
-                    <>
-                    <NativeSelect
-                      label='数量'
-                      value={clampCount(count, activeImageModel)}
-                      options={toCountSelectOptions(
-                        activeImageModel.maxCount || 1,
-                      )}
-                      onChange={(value) =>
-                        setCount(clampCount(Number(value), activeImageModel))
-                      }
-                      className='mp-param-control'
-                      agentKey='media-count'
-                    />
-                    <NativeSelect
-                      label={banana3Selected ? '思考档位' : '清晰度'}
-                      value={quality}
-                      options={toSelectOptions(activeImageModel.qualities)}
-                      onChange={setQuality}
-                      agentKey='media-quality'
-                      className='mp-param-control'
-                    />
-                    <NativeSelect
-                      label='格式'
-                      value={banana3Selected ? effectiveBanana3Format : format}
-                      disabled={banana3Selected && background === 'transparent'}
-                      options={toSelectOptions(activeImageModel.formats)}
-                      onChange={setFormat}
-                      agentKey='media-format'
-                      className='mp-param-control'
-                    />
-                    </>
-                  )}
-                  {mode === 'video' &&
-                  activeVideoModel.supportsAdvancedVideoParams !== false ? (
-                    <NativeSelect
-                      label='分组'
-                      value={effectiveGroup}
-                      options={visibleGroupOptions}
-                      onChange={setGroup}
-                      agentKey='media-group'
-                    />
-                  ) : null}
-                  {showImageCustomSize ? (
-                    <label
-                      className='mp-field'
-                      data-xr-agent='media-custom-size'
-                    >
-                      <span>自定义尺寸</span>
+                {mode === 'image' ? (
+                  <details className='mp-task-search'>
+                    <summary>{t('按任务编号查询')}</summary>
+                    <div className='mp-task-lookup'>
                       <Input
-                        value={customImageSize}
-                        onChange={setCustomImageSize}
-                        placeholder={banana3Selected ? '768x512' : '3840x2160'}
+                        value={imageTaskLookup}
+                        aria-label={t('任务编号')}
+                        placeholder={t('输入任务编号')}
+                        onChange={setImageTaskLookup}
                       />
-                    </label>
-                  ) : null}
-                  {mode === 'image' &&
-                  imageWorkflow === 'edit' &&
-                  activeImageModel.supportsInputFidelity ? (
-                    <OptionChips
-                      label='参考图保真度'
-                      value={inputFidelity}
-                      options={toSelectOptions(['auto', 'low', 'high'])}
-                      onChange={setInputFidelity}
-                      compact
-                      agentKey='media-input-fidelity'
-                    />
-                  ) : null}
-                  {mode === 'image' &&
-                  activeImageModel.backgroundOptions?.length ? (
-                    <OptionChips
-                      label='背景'
-                      value={background}
-                      options={toSelectOptions(
-                        activeImageModel.backgroundOptions,
-                      )}
-                      onChange={setBackground}
-                      compact
-                      agentKey='media-background'
-                    />
-                  ) : null}
-                  {mode === 'image' && (banana3Selected
-                    ? effectiveBanana3Format === 'jpeg'
-                    : format !== 'png' && format !== 'url') ? (
-                    <div className='mp-slider-field'>
-                      <div>
-                        <span>压缩质量</span>
-                        <b>{compression}</b>
-                      </div>
-                      <Slider
-                        min={0}
-                        max={100}
-                        value={compression}
-                        data-xr-agent='media-compression'
-                        onChange={setCompression}
-                      />
-                    </div>
-                  ) : null}
-                  {happyWanSelected && (
-                    <>
-                      <label className='mp-switch-line'>
-                        <strong>生成音频</strong>
-                        <Switch aria-label='生成音频' checked={happyWanAudio} onChange={setHappyWanAudio} />
-                      </label>
-                      <label className='mp-switch-line'>
-                        <strong>显示水印</strong>
-                        <Switch aria-label='显示水印' checked={watermark} onChange={setWatermark} />
-                      </label>
-                    </>
-                  )}
-                  {mode === 'video' && !fixedMediaParameters ? (
-                    <>
-                      <label className='mp-field'>
-                        <span>Seed</span>
-                        <Input
-                          value={seed}
-                          onChange={setSeed}
-                          placeholder='留空随机'
-                        />
-                      </label>
-                      <div className='mp-switch-line'>
-                        <div>
-                          <strong>智能润色提示词</strong>
-                          <span>适合小白用户，默认开启</span>
-                        </div>
-                        <Switch
-                          checked={enhancePrompt}
-                          onChange={setEnhancePrompt}
-                        />
-                      </div>
-                      <div className='mp-switch-line'>
-                        <div>
-                          <strong>添加水印</strong>
-                          <span>默认关闭，方便直接保存成品</span>
-                        </div>
-                        <Switch checked={watermark} onChange={setWatermark} />
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            {mode === 'image' ? (
-              <details className='mp-task-search'>
-                <summary>按任务编号查询</summary>
-                <div className='mp-task-lookup'>
-                <Input
-                  value={imageTaskLookup}
-                  aria-label='任务编号'
-                  placeholder='输入任务编号'
-                  onChange={setImageTaskLookup}
-                />
-                <Button
-                  theme='borderless'
-                  type='tertiary'
-                  icon={<IconRefresh />}
-                  disabled={submitting}
-                  onClick={lookupImageTask}
-                >
-                  查询
-                </Button>
-                </div>
-              </details>
-            ) : null}
-            {!modelAllowed ? (
-              <Banner
-                type='danger'
-                closeIcon={null}
-                description='当前用户分组暂未开放这个模型。'
-              />
-            ) : null}
-            </> : null}
-            <section id='mp-results-workbench' className='mp-results-section'>
-              {results.length === 0 ? (
-                <div className='mp-empty-canvas'>
-                  <div className='mp-empty-mark'>
-                    <IconUpload />
-                  </div>
-                  <Title heading={4}>等待第一个作品</Title>
-                  <Paragraph>
-                    {isSeedream ? '生成的图片和图层会保存在这里，请在 72 小时内下载。' : '完成的图片和视频会出现在这里。'}
-                  </Paragraph>
-                </div>
-              ) : (
-                <>
-                  <div className='mp-gallery-head'>
-                    <div>
-                      <Title heading={4}>生成结果</Title>
-                      <Paragraph>
-                        共 {results.length} 个作品 · 已选{' '}
-                        {selectedResultIds.length} 个 ·
-                        {resultSort === 'newest'
-                          ? '按最新生成排序'
-                          : '按最早生成排序'}
-                      </Paragraph>
-                    </div>
-                    <Space spacing={8}>
-                      <Button
-                        theme={
-                          allVisibleResultsSelected ? 'solid' : 'borderless'
-                        }
-                        type={
-                          allVisibleResultsSelected ? 'primary' : 'tertiary'
-                        }
-                        className={
-                          allVisibleResultsSelected
-                            ? 'mp-btn-secondary is-strong'
-                            : 'mp-btn-tool'
-                        }
-                        onClick={toggleAllVisibleResults}
-                      >
-                        {allVisibleResultsSelected ? '取消全选' : '全选'}
-                      </Button>
-                      <Button
-                        theme={
-                          resultViewMode === 'grid' ? 'solid' : 'borderless'
-                        }
-                        type='tertiary'
-                        icon={<IconImage />}
-                        className='mp-btn-tool'
-                        onClick={() => setResultViewMode('grid')}
-                      >
-                        网格
-                      </Button>
-                      <Button
-                        theme={
-                          resultViewMode === 'list' ? 'solid' : 'borderless'
-                        }
-                        type='tertiary'
-                        className='mp-btn-tool'
-                        onClick={() => setResultViewMode('list')}
-                      >
-                        列表
-                      </Button>
                       <Button
                         theme='borderless'
                         type='tertiary'
-                        className='mp-btn-tool'
-                        onClick={() =>
-                          setResultSort((value) =>
-                            value === 'newest' ? 'oldest' : 'newest',
-                          )
-                        }
-                      >
-                        {resultSort === 'newest' ? '最新' : '最早'}
-                      </Button>
-                      <Button
                         icon={<IconRefresh />}
-                        theme='borderless'
-                        type='danger'
-                        className='mp-btn-danger'
-                        onClick={() => {
-                          setResults([]);
-                          setSelectedResultIds([]);
-                        }}
-                        disabled={results.length === 0}
+                        disabled={submitting}
+                        onClick={lookupImageTask}
                       >
-                        清空
+                        {t('查询')}
                       </Button>
-                    </Space>
-                  </div>
-                  <div
-                    className={
-                      resultViewMode === 'list'
-                        ? 'mp-result-grid is-list-view'
-                        : 'mp-result-grid'
-                    }
-                  >
-                    {visibleResults.map((result) => (
-                      <ResultCard
-                        key={result.id}
-                        result={result}
-                        onContinueEdit={(item) =>
-                          reuseResultMedia(item, 'edit')
-                        }
-                        onUseAsReference={(item) =>
-                          reuseResultMedia(
-                            item,
-                            item.kind === 'video' ? 'video' : 'reference',
-                          )
-                        }
-                        onUpscale={upscaleResultMedia}
-                        onInspect={inspectResult}
-                        selected={selectedResultIds.includes(result.id)}
-                        onToggleSelect={toggleResultSelection}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-              <div className='mp-retention-note'>
-                生成后的临时预览文件保留 72
-                小时，到期自动清理；请在有效期内下载保存。
-              </div>
-            </section>
+                    </div>
+                  </details>
+                ) : null}
+                {models && creativeTask === 'reverse' && !reverseAllowed ? (
+                  <Banner
+                    type='warning'
+                    closeIcon={null}
+                    description={t('当前用户分组暂未开放图像反推模型。')}
+                  />
+                ) : models && !modelAllowed ? (
+                  <Banner
+                    type='danger'
+                    closeIcon={null}
+                    description={t('当前用户分组暂未开放这个模型。')}
+                  />
+                ) : null}
+              </>
+            ) : null}
           </main>
 
           <aside
@@ -7008,200 +7880,179 @@ const MediaPlayground = () => {
                 ? 'mp-inspector mp-queue-panel is-result-context'
                 : 'mp-inspector mp-queue-panel is-queue-context'
             }
-            aria-label={inspectorResult ? '结果上下文面板' : '任务队列中心'}
+            aria-label={t('作品与生成进度')}
+            data-busy={activeQueueItem ? 'true' : 'false'}
           >
-            {!inspectorResult ? (
-              <>
-                {usesStandardForm && creativeTask !== 'reverse' && (
-                  <StudioFraming value={mode === 'image' ? imageDisplayRatio : size} source={showMaterialUploads ? referenceFileOf(referenceFiles[0]) : null} />
-                )}
-                <div className='mp-queue-card is-overview'>
-                  <div className='mp-queue-card-head'>
-                    <SectionTitle>任务队列</SectionTitle>
-                    <Tag color={queueCounts.running ? 'blue' : 'grey'}>
-                      {queueCounts.running ? '运行中' : '空闲'}
-                    </Tag>
-                  </div>
-                  {queueItems.length ? <div className='mp-queue-stats'>
-                    {[
-                      {
-                        label: '运行中',
-                        value: queueCounts.running,
-                        key: 'running',
-                      },
-                      {
-                        label: '等待中',
-                        value: queueCounts.pending,
-                        key: 'pending',
-                      },
-                      {
-                        label: '已完成',
-                        value: queueCounts.completed,
-                        key: 'completed',
-                      },
-                      {
-                        label: '失败',
-                        value: queueCounts.failed,
-                        key: 'failed',
-                      },
-                    ].map((item) => (
-                      <div
-                        key={item.key}
-                        className={`mp-queue-stat-item is-${item.key}`}
-                      >
-                        <span className='mp-queue-count'>{item.value}</span>
-                        <Text type='tertiary' size='small'>
-                          {item.label}
-                        </Text>
-                      </div>
-                    ))}
-                  </div> : <p className='mp-idle-note'>提交后可在这里查看生成进度。</p>}
+            {usesStandardForm &&
+              (results.length > 0 || !previewVisible) &&
+              !inspectorResult && (
+                <div
+                  className='mp-stage-switch'
+                  role='group'
+                  aria-label={t('工作区视图')}
+                >
+                  <button
+                    type='button'
+                    aria-pressed={!previewVisible}
+                    onClick={() => setShowPreview(false)}
+                  >
+                    <Images size={16} aria-hidden />
+                    {t('我的作品')}
+                  </button>
+                  <button
+                    type='button'
+                    aria-pressed={previewVisible}
+                    onClick={() => setShowPreview(true)}
+                  >
+                    <ScanText size={16} aria-hidden />
+                    {t('画幅预览')}
+                  </button>
                 </div>
-
-                {activeQueueItem ? (
-                  <div className='mp-queue-card is-current'>
-                    <div className='mp-queue-card-head'>
-                      <SectionTitle meta='当前'>当前生成任务</SectionTitle>
-                    </div>
-                    <div className='mp-current-queue-task'>
-                      <div className='mp-queue-task-icon'>
-                        {activeQueueItem.kind === 'video' ? (
-                          <IconPlay />
-                        ) : (
-                          <IconImage />
-                        )}
-                      </div>
-                      <div className='mp-queue-task-main'>
-                        <strong>{activeQueueItem.title}</strong>
-                        <span>{activeQueueItem.model}</span>
-                        <p>{activeQueueItem.message}</p>
-                        <div className='mp-queue-progress'>
-                          <span
-                            style={{
-                              width: `${activeQueueItem.progress || 18}%`,
-                            }}
-                          />
-                        </div>
-                        <em>
-                          {activeQueueElapsedSeconds} 秒 · {activeQueueItem.id}
-                        </em>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {queueItems.length > 0 && <div className='mp-queue-card is-list'>
-                  <div className='mp-queue-card-head'>
-                    <SectionTitle meta={`${queueItems.length}`}>
-                      队列列表
-                    </SectionTitle>
-                  </div>
-                  <div className='mp-queue-list'>
-                      {queueItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className={`mp-queue-item is-${item.status}`}
-                        >
-                          <div className='mp-queue-kind'>
-                            {item.kind === 'video' ? (
-                              <IconPlay />
-                            ) : (
-                              <IconImage />
-                            )}
-                          </div>
-                          <div className='mp-queue-item-body'>
-                            <div className='mp-queue-item-title'>
-                              <strong>{item.title}</strong>
-                              <span>{item.statusText}</span>
-                            </div>
-                            <p>{item.model}</p>
-                            <em>{formatResultTime(item.createdAt)}</em>
-                            {item.message ? (
-                              <small>{item.message}</small>
-                            ) : null}
-                          </div>
-                          <div className='mp-queue-item-actions'>
-                            {item.result ? (
-                              <Button
-                                size='small'
-                                theme='borderless'
-                                className='mp-btn-ghost'
-                                onClick={() => {
-                                  inspectResult(item.result);
-                                }}
-                              >
-                                查看
-                              </Button>
-                            ) : (
-                              <span>等待完成</span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                </div>}
-              </>
-            ) : null}
-
-            <div className='mp-queue-card mp-result-inspector-card'>
-              <div className='mp-queue-card-head'>
-                <SectionTitle>结果详情</SectionTitle>
-                {inspectorResult ? (
-                  <div className='mp-result-inspector-head-actions'>
-                    <Tag
-                      color={
-                        inspectorResult.cacheStatus === 'failed'
-                          ? 'orange'
-                          : 'green'
-                      }
-                    >
-                      {inspectorResult.cacheStatus === 'failed'
-                        ? '原始链接'
-                        : '已完成'}
-                    </Tag>
-                    <Button
-                      size='small'
-                      theme='borderless'
-                      className='mp-btn-ghost'
-                      onClick={() => setSelectedResultIds([])}
-                    >
-                      返回队列
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-              {inspectorResult ? (
-                <div className='mp-result-inspector'>
-                  <strong>
-                    {inspectorResult.kind === 'image' ? '图片作品' : '视频作品'}
-                  </strong>
-                  <div className='mp-result-inspector-preview'>
-                    {inspectorResultPreview &&
-                    inspectorResult.kind === 'image' ? (
-                      <img src={inspectorResultPreview} alt='结果详情预览' />
-                    ) : inspectorResultPreview ? (
-                      <video
-                        src={inspectorResultPreview}
-                        muted
-                        playsInline
-                        preload='metadata'
-                      />
+              )}
+            {activeQueueItem ? (
+              <div className='mp-queue-card is-current' role='status'>
+                <div className='mp-queue-card-head'>
+                  <SectionTitle meta={t('当前')}>
+                    {t('当前生成任务')}
+                  </SectionTitle>
+                </div>
+                <div className='mp-current-queue-task'>
+                  <div className='mp-queue-task-icon'>
+                    {activeQueueItem.kind === 'video' ? (
+                      <IconPlay />
                     ) : (
-                      <div className='mp-result-inspector-empty'>
-                        <IconEyeOpened />
-                        <span>预览暂不可用</span>
-                      </div>
+                      <IconImage />
                     )}
                   </div>
+                  <div className='mp-queue-task-main'>
+                    <strong>{activeQueueItem.title}</strong>
+                    <span>{activeQueueItem.model}</span>
+                    <p>{activeQueueItem.message}</p>
+                    <div
+                      className='mp-queue-progress'
+                      role='progressbar'
+                      aria-label={activeQueueItem.title}
+                      aria-valuenow={activeQueueItem.progress}
+                    >
+                      <span
+                        style={{
+                          width: `${activeQueueItem.progress ?? 18}%`,
+                        }}
+                      />
+                    </div>
+                    <em>
+                      {t('{{seconds}} 秒', {
+                        seconds: activeQueueElapsedSeconds,
+                      })}{' '}
+                      · {activeQueueItem.id}
+                    </em>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {queueItems.length > 0 && (
+              <div className='mp-queue-card is-list'>
+                <div className='mp-queue-card-head'>
+                  <SectionTitle meta={`${queueItems.length}`}>
+                    {t('队列列表')}
+                  </SectionTitle>
+                </div>
+                <div className='mp-queue-list'>
+                  {queueItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`mp-queue-item is-${item.status}`}
+                    >
+                      <div className='mp-queue-kind'>
+                        {item.kind === 'video' ? <IconPlay /> : <IconImage />}
+                      </div>
+                      <div className='mp-queue-item-body'>
+                        <div className='mp-queue-item-title'>
+                          <strong>{item.title}</strong>
+                          <span>{item.statusText}</span>
+                        </div>
+                        <p>{item.model}</p>
+                        <em>{formatResultTime(item.createdAt)}</em>
+                        {item.message ? <small>{item.message}</small> : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {previewVisible && (
+              <StudioFraming
+                value={
+                  creativeTask === 'reverse'
+                    ? 'auto'
+                    : mode === 'image'
+                      ? imageDisplayRatio
+                      : size
+                }
+                source={frameSource}
+                video={mode === 'video'}
+                onApply={creativeTask === 'reverse' ? undefined : applySample}
+              />
+            )}
+            {inspectorResult && (
+              <div
+                id='mp-result-detail'
+                key={inspectorResult.id}
+                className='mp-queue-card mp-result-inspector-card'
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Escape' &&
+                    !event.defaultPrevented &&
+                    !document.fullscreenElement
+                  ) {
+                    returnToGallery();
+                  }
+                }}
+              >
+                <div className='mp-queue-card-head'>
+                  <button
+                    type='button'
+                    className='mp-detail-back'
+                    ref={detailBackRef}
+                    onClick={returnToGallery}
+                  >
+                    <ArrowLeft size={16} aria-hidden />
+                    {t('返回作品')}
+                  </button>
+                  <strong>
+                    {inspectorResult.kind === 'image'
+                      ? t('图片详情')
+                      : t('视频详情')}
+                  </strong>
+                  <button
+                    type='button'
+                    className='mp-detail-download'
+                    onClick={() =>
+                      downloadURL(
+                        inspectorResult.downloadUrl ||
+                          inspectorResultPreview ||
+                          normalizeURL(inspectorResult.url),
+                        resultDownloadName(inspectorResult),
+                      )
+                    }
+                  >
+                    <Download size={16} aria-hidden />
+                    {t('下载')}
+                  </button>
+                </div>
+                <div className='mp-result-inspector'>
+                  <DetailPreview result={inspectorResult} />
+                  <ResultLayers result={inspectorResult} />
                   <div className='mp-result-inspector-meta'>
                     <div>
-                      <span>完成时间</span>
+                      <span>{t('完成时间')}</span>
                       <strong>
                         {formatResultTime(inspectorResult.createdAt)}
                       </strong>
                     </div>
                     <div>
-                      <span>模型</span>
+                      <span>{t('模型')}</span>
                       <strong>
                         {resultModelLabel(
                           inspectorResult,
@@ -7211,42 +8062,51 @@ const MediaPlayground = () => {
                       </strong>
                     </div>
                     <div>
-                      <span>规格</span>
+                      <span>{t('规格')}</span>
                       <strong>
                         {inspectorResult.kind === 'image'
                           ? inspectorImagePixelLabel
-                          : outputSpec}
+                          : inspectorResult.outputSpec ||
+                            inspectorResult.actualSize ||
+                            '—'}
                       </strong>
                     </div>
                     <div>
-                      <span>格式</span>
-                      <strong>
-                        {inspectorResult.kind === 'image'
-                          ? formatLabel
-                          : 'MP4 / URL'}
-                      </strong>
+                      <span>{t('格式')}</span>
+                      <strong>{resultFileFormat(inspectorResult)}</strong>
                     </div>
                   </div>
                   {inspectorResult.kind === 'image' &&
                   inspectorResult.sizeMismatch ? (
                     <div className='mp-result-inspector-size-notice'>
-                      <strong>尺寸说明</strong>
+                      <strong>{t('尺寸说明')}</strong>
                       <span>
-                        本次请求 {inspectorResult.requestedSize}，实际生成{' '}
-                        {inspectorResult.actualSize}。已保留该结果，可直接下载。
+                        {t(
+                          '本次请求 {{requested}}，实际生成 {{actual}}。已保留该结果，可直接下载。',
+                          {
+                            requested: inspectorResult.requestedSize,
+                            actual: inspectorResult.actualSize,
+                          },
+                        )}
                       </span>
                     </div>
                   ) : null}
                   {inspectorResultPrompt ? (
                     <div className='mp-result-inspector-prompt'>
-                      <span>Prompt 摘要</span>
+                      <span>{t('提示词')}</span>
                       <p>{inspectorResultPrompt}</p>
                     </div>
                   ) : null}
                   <div className='mp-result-inspector-next'>
-                    <strong>下一步操作</strong>
                     {inspectorResult.kind === 'image' ? (
                       <>
+                        <Button
+                          size='small'
+                          className='mp-btn-secondary'
+                          onClick={() => upscaleResultMedia(inspectorResult)}
+                        >
+                          {t('高清放大')}
+                        </Button>
                         <Button
                           size='small'
                           className='mp-btn-secondary'
@@ -7254,7 +8114,7 @@ const MediaPlayground = () => {
                             reuseResultMedia(inspectorResult, 'reference')
                           }
                         >
-                          作为参考图
+                          {t('作为参考图')}
                         </Button>
                         <Button
                           size='small'
@@ -7263,7 +8123,7 @@ const MediaPlayground = () => {
                             reuseResultMedia(inspectorResult, 'video')
                           }
                         >
-                          生成视频
+                          {t('生成视频')}
                         </Button>
                         <Button
                           size='small'
@@ -7272,7 +8132,7 @@ const MediaPlayground = () => {
                             reuseResultMedia(inspectorResult, 'reverse')
                           }
                         >
-                          图像反推
+                          {t('图像反推')}
                         </Button>
                         <Button
                           size='small'
@@ -7281,7 +8141,7 @@ const MediaPlayground = () => {
                             reuseResultMedia(inspectorResult, 'edit')
                           }
                         >
-                          再次编辑
+                          {t('再次编辑')}
                         </Button>
                       </>
                     ) : (
@@ -7292,7 +8152,7 @@ const MediaPlayground = () => {
                           reuseResultMedia(inspectorResult, 'video')
                         }
                       >
-                        作为视频参考
+                        {t('作为视频参考')}
                       </Button>
                     )}
                   </div>
@@ -7305,29 +8165,25 @@ const MediaPlayground = () => {
                         icon={<IconRefresh />}
                         onClick={() => {
                           handlePromptChange(inspectorResultPrompt);
-                          Toast.success('已套用到提示词。');
+                          Toast.success(t('已套用到提示词。'));
                         }}
                       >
-                        套用提示词
+                        {t('套用提示词')}
                       </Button>
                     ) : null}
-                    <Button
-                      size='small'
-                      theme='borderless'
-                      className='mp-btn-tool'
-                      icon={<IconDownload />}
-                      onClick={() =>
-                        downloadURL(
-                          inspectorResultPreview ||
-                            normalizeURL(inspectorResult.url),
-                          inspectorResult.kind === 'image'
-                            ? 'xingren-image.png'
-                            : 'xingren-video.mp4',
-                        )
-                      }
-                    >
-                      下载
-                    </Button>
+                    {normalizeURL(inspectorResult.url) && (
+                      <Button
+                        size='small'
+                        theme='borderless'
+                        className='mp-btn-tool'
+                        icon={<IconExternalOpen />}
+                        onClick={() =>
+                          openMediaUrl(normalizeURL(inspectorResult.url))
+                        }
+                      >
+                        {t('打开原始链接')}
+                      </Button>
+                    )}
                     <Button
                       size='small'
                       theme='borderless'
@@ -7335,13 +8191,13 @@ const MediaPlayground = () => {
                       icon={<IconCopy />}
                       onClick={async () => {
                         const ok = await copy(
-                          inspectorResultPreview ||
-                            normalizeURL(inspectorResult.url),
+                          normalizeURL(inspectorResult.url) ||
+                            inspectorResultPreview,
                         );
-                        if (ok) Toast.success('链接已复制');
+                        if (ok) Toast.success(t('链接已复制'));
                       }}
                     >
-                      复制
+                      {t('复制链接')}
                     </Button>
                   </div>
                   <div className='mp-result-danger-zone'>
@@ -7353,19 +8209,159 @@ const MediaPlayground = () => {
                       icon={<IconDelete />}
                       onClick={() => handleRemoveResult(inspectorResult.id)}
                     >
-                      删除
+                      {t('删除')}
                     </Button>
                   </div>
                 </div>
-              ) : (
-                <div className='mp-queue-empty'>
-                  <IconImage />
-                  <span>
-                    生成或选择一个作品后，这里会显示详情与下一步操作。
-                  </span>
+              </div>
+            )}
+            <section
+              id='mp-results-workbench'
+              ref={galleryRef}
+              tabIndex={-1}
+              aria-label={t('我的作品')}
+              className='mp-results-section'
+              hidden={previewVisible || Boolean(inspectorResult)}
+            >
+              {results.length === 0 ? (
+                <div className='mp-empty-canvas'>
+                  <div className='mp-empty-mark'>
+                    <IconUpload />
+                  </div>
+                  <Title heading={4}>{t('等待第一个作品')}</Title>
+                  <Paragraph>
+                    {isSeedream
+                      ? t('生成的图片和图层会保存在这里，请在 72 小时内下载。')
+                      : t('完成的图片和视频会出现在这里。')}
+                  </Paragraph>
                 </div>
+              ) : (
+                <>
+                  <div className='mp-collection-tools'>
+                    <nav
+                      className='mp-gallery-filters'
+                      aria-label={t('作品类型筛选')}
+                    >
+                      {resultFilterOptions.map((option) => (
+                        <button
+                          key={option.key}
+                          type='button'
+                          aria-pressed={resultFilter === option.key}
+                          onClick={() => {
+                            setResultFilter(option.key);
+                            setSelectedResultIds([]);
+                          }}
+                        >
+                          <span>{option.label}</span>
+                          <span>{option.count}</span>
+                        </button>
+                      ))}
+                    </nav>
+                    <div
+                      className='mp-collection-actions'
+                      role='group'
+                      aria-label={t('管理作品')}
+                    >
+                      <button
+                        type='button'
+                        aria-pressed={allVisibleResultsSelected}
+                        disabled={!visibleResults.length}
+                        onClick={toggleAllVisibleResults}
+                      >
+                        {allVisibleResultsSelected ? t('取消全选') : t('全选')}
+                      </button>
+                      {selectedVisibleIds.length > 0 && (
+                        <span role='status'>
+                          {t('已选')} {selectedVisibleIds.length}
+                        </span>
+                      )}
+                      <button
+                        type='button'
+                        onClick={() =>
+                          setResultSort((value) =>
+                            value === 'newest' ? 'oldest' : 'newest',
+                          )
+                        }
+                      >
+                        <ArrowDownUp size={15} aria-hidden />
+                        {resultSort === 'newest' ? t('最新') : t('最早')}
+                      </button>
+                      <button
+                        type='button'
+                        title={t('网格')}
+                        aria-label={t('网格')}
+                        aria-pressed={resultViewMode === 'grid'}
+                        onClick={() => setResultViewMode('grid')}
+                      >
+                        <LayoutGrid size={17} aria-hidden />
+                      </button>
+                      <button
+                        type='button'
+                        title={t('列表')}
+                        aria-label={t('列表')}
+                        aria-pressed={resultViewMode === 'list'}
+                        onClick={() => setResultViewMode('list')}
+                      >
+                        <List size={18} aria-hidden />
+                      </button>
+                      <button
+                        type='button'
+                        title={
+                          selectedVisibleIds.length
+                            ? t('移除已选')
+                            : t('清空全部作品')
+                        }
+                        aria-label={
+                          selectedVisibleIds.length
+                            ? t('移除已选')
+                            : t('清空全部作品')
+                        }
+                        onClick={confirmRemoveResults}
+                      >
+                        <Trash2 size={16} aria-hidden />
+                      </button>
+                    </div>
+                  </div>
+                  {visibleResults.length === 0 ? (
+                    <p className='mp-gallery-empty-filter' role='status'>
+                      {t('这个分类还没有作品')}
+                    </p>
+                  ) : (
+                    <div
+                      className={
+                        resultViewMode === 'list'
+                          ? 'mp-result-grid is-list-view'
+                          : 'mp-artworks'
+                      }
+                    >
+                      {visibleResults.map((result) => (
+                        <ResultCard
+                          key={result.id}
+                          result={result}
+                          onContinueEdit={(item) =>
+                            reuseResultMedia(item, 'edit')
+                          }
+                          onUseAsReference={(item) =>
+                            reuseResultMedia(
+                              item,
+                              item.kind === 'video' ? 'video' : 'reference',
+                            )
+                          }
+                          onUpscale={upscaleResultMedia}
+                          onInspect={inspectResult}
+                          compact={resultViewMode === 'grid'}
+                          selected={selectedResultIds.includes(result.id)}
+                          onToggleSelect={toggleResultSelection}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
-            </div>
+              <div className='mp-retention-note'>
+                {t('临时文件保留 72 小时，请及时下载。')}
+              </div>
+            </section>
           </aside>
         </section>
       </div>

@@ -1150,8 +1150,9 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.module.ensure_public_video_models()
 
         sql = "\n".join(captured)
-        for model in self.module.PUBLIC_VIDEO_MODELS:
+        for model in self.module.PUBLIC_VIDEO_MODEL_CONFIGS:
             self.assertIn(model, sql)
+        self.assertNotIn(self.module.MAGI2_VIDEO_MODEL, sql)
         self.assertIn("status = 1", sql)
         self.assertIn("deleted_at = NULL", sql)
         self.assertNotIn("models = 'seedance-2.0-cl-mini'", sql)
@@ -1192,13 +1193,14 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 "seedance-2.0-dj-fast": 0.05,
                 "seedance-2.0-ld-17": 0.05,
             },
-            "ModelPrice": {"seedance-2.0-cl-mini": 0.05},
+            "ModelPrice": {"seedance-2.0-cl-mini": 0.05, self.module.MAGI2_VIDEO_MODEL: 0.084383561644},
         }[key].copy()
         self.module.option_value = lambda key: "7.3" if key == "USDExchangeRate" else ""
         self.module.upsert_json_option = lambda key, values: captured_options.update({key: values})
 
         self.module.sync_public_video_pricing()
 
+        self.assertEqual(captured_options["ModelPrice"][self.module.MAGI2_VIDEO_MODEL], 0.084383561644)
         self.assertEqual(
             captured_options["ModelPrice"]["grok-video-super-720p"],
             0.890410958904,
