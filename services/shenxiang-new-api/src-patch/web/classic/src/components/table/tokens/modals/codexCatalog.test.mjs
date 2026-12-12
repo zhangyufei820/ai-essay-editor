@@ -15,8 +15,9 @@ test('exports the token’s GPT and published Claude models in native Codex form
   assert.doesNotMatch(buildCodexConfig(catalog), /model_catalog_json/);
   assert.match(buildCodexConfig(catalog), /api_key_model_discovery = true/);
   assert.match(buildCodexConfig(catalog), /model_catalog_url = "https:\/\/api\.aiphui\.top\/v1\/models"/);
-  assert.match(buildCodexConfig(catalog, { useLocalCatalog: true }), /model_catalog_json = "xingren-models\.json"/);
-  assert.doesNotMatch(buildCodexConfig(catalog, { useLocalCatalog: true }), /model_catalog_url/);
+  assert.doesNotMatch(buildCodexConfig(catalog), /model_catalog_json|env_key/);
+  assert.match(buildCodexConfig(catalog), /\[model_providers\.aiphui\.auth\]\ncommand = "\/bin\/sh"/);
+  assert.match(buildCodexConfig(catalog), /cat \\"\$HOME\/\.codex\/aiphui_api_key\\"/);
 });
 
 test('a missing Claude permission never creates a selectable Claude entry', () => {
@@ -28,12 +29,14 @@ test('a missing Claude permission never creates a selectable Claude entry', () =
 
 test('the online configuration lets Codex fetch the catalog with the same provider and key', () => {
   const catalog = buildCodexCatalog([{ id: 'gpt-6.1-sol' }, { id: 'gemini-4-neon' }, { id: 'gpt-6.3-astra' }]);
-  const config = buildCodexConfig(catalog, { useLocalCatalog: false });
+  const config = buildCodexConfig(catalog, { platform: 'windows' });
   assert.deepEqual(catalog.models.map(({ slug }) => slug), ['gpt-6.1-sol', 'gemini-4-neon', 'gpt-6.3-astra']);
   assert.match(config, /^model = "gpt-6\.1-sol"\n/);
-  assert.doesNotMatch(config, /model_catalog_json/);
+  assert.doesNotMatch(config, /model_catalog_json|env_key/);
   assert.match(config, /api_key_model_discovery = true/);
   assert.match(config, /model_catalog_url = "https:\/\/api\.aiphui\.top\/v1\/models"/);
+  assert.match(config, /\[model_providers\.aiphui\.auth\]\ncommand = "powershell\.exe"/);
+  assert.match(config, /aiphui_api_key/);
 });
 
 test('GPT-6.3 Astra includes the published extended reasoning levels', () => {

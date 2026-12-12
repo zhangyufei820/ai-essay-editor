@@ -12,7 +12,6 @@
     fallbackCodexModel: "gpt-6.1-sol",
     providerId: "aiphui",
     providerName: "AIPHUI",
-    apiEnvKey: "AIPHUI_API_KEY",
     codexWorkDir: "C:\\codex-work",
     macCodexWorkDir: "$HOME/codex-work",
     dashboardPath: "/console",
@@ -120,7 +119,6 @@
     selectedModel: CONFIG.codexModel,
     selectedOS: "windows",
     aiphuiMode: "desktop",
-    allowKeyPrint: true,
     generatedKey: "",
     awaitingCustomModel: false,
     operationRunning: false,
@@ -176,10 +174,6 @@
 
   function shellSingleQuote(value) {
     return "'" + String(value || "").replace(/'/g, "'\\''") + "'";
-  }
-
-  function powershellDoubleQuote(value) {
-    return '"' + String(value || "").replace(/`/g, "``").replace(/"/g, '`"') + '"';
   }
 
   function powershellSingleQuote(value) {
@@ -283,136 +277,247 @@
     return value.slice(0, 7) + "***" + value.slice(-4);
   }
 
-  function aiphuiConfigLines(model, includeTrust) {
-    var configLines = [
+  function aiphuiConfigLines(model, os) {
+    var isWindows = os === "windows";
+    var authCommand = isWindows ? "powershell.exe" : "/bin/sh";
+    var authArgs = isWindows
+      ? [
+          "-NoProfile",
+          "-Command",
+          "[Console]::Write((Get-Content -Raw (Join-Path $HOME '.codex/aiphui_api_key')).Trim())",
+        ]
+      : ["-c", 'cat "$HOME/.codex/aiphui_api_key"'];
+    return [
       'model = "' + model + '"',
       'model_provider = "aiphui"',
-      'approval_policy = "on-request"',
-      'sandbox_mode = "workspace-write"',
-      'model_reasoning_effort = "high"',
+      "",
+      "[features]",
+      "api_key_model_discovery = true",
       "",
       "[model_providers.aiphui]",
       'name = "AIPHUI"',
       'base_url = "' + CONFIG.baseUrl + '"',
-      'env_key = "AIPHUI_API_KEY"',
+      'model_catalog_url = "' + CONFIG.baseUrl + '/models"',
       'wire_api = "responses"',
       "",
-      "[windows]",
-      'sandbox = "elevated"',
-      "",
-      "[sandbox_workspace_write]",
-      "network_access = true",
+      "[model_providers.aiphui.auth]",
+      "command = " + JSON.stringify(authCommand),
+      "args = " + JSON.stringify(authArgs),
+      "timeout_ms = 5000",
+      "refresh_interval_ms = 0",
     ];
-    if (includeTrust) {
-      configLines = configLines.concat([
-        "",
-        '[projects."C:\\\\codex-work"]',
-        'trust_level = "trusted"',
-      ]);
+  }
+
+  function powershellConfigMergeCommands(configLines) {
+    var section = "";
+    return configLines
+      .map(function (line) {
+        var sectionMatch = /^\[([^\]]+)\]$/.exec(line);
+        if (sectionMatch) {
+          section = sectionMatch[1];
+          return "";
+        }
+        var keyMatch = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+        if (!keyMatch) return "";
+        return (
+          "Set-TomlValue -Lines $lines -Section " +
+          powershellSingleQuote(section) +
+          " -Key " +
+          powershellSingleQuote(keyMatch[1]) +
+          " -Value " +
+          powershellSingleQuote(keyMatch[2])
+        );
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  function configLinesForOS(model, os) {
+    return aiphuiConfigLines(model, os);
+  }
+
+  function windowsAiphuiConfigCommand(model) {
+    var configLines = aiphuiConfigLines(model, "windows");
+    return [
+      '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8',
+      '$ErrorActionPreference="Stop"',
+      '$SecureKey=Read-Host -AsSecureString "请粘贴 AIPHUI API Key"',
+      '$ApiKey=(New-Object System.Net.NetworkCredential("",$SecureKey)).Password',
+      '$codexDir=Join-Path $env:USERPROFILE ".codex"',
+      'New-Item -ItemType Directory -Path $codexDir -Force | Out-Null',
+      '$keyPath=Join-Path $codexDir "aiphui_api_key"',
+      '$keyTemp=Join-Path $codexDir ("aiphui_api_key.tmp." + [Guid]::NewGuid().ToString("N"))',
+      '[System.IO.File]::WriteAllText($keyTemp,"",[System.Text.Encoding]::ASCII)',
+      'try {',
+      '$acl=Get-Acl $keyTemp',
+      '$acl.SetAccessRuleProtection($true,$false)',
+      '$identity=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name',
+      '$rule=New-Object -TypeName System.Security.AccessControl.FileSystemAccessRule -ArgumentList @($identity,"FullControl","Allow")',
+      '$acl.SetAccessRule($rule)',
+      'Set-Acl -Path $keyTemp -AclObject $acl -ErrorAction Stop',
+      '$verifiedAcl=Get-Acl $keyTemp',
+      'if (-not $verifiedAcl.AreAccessRulesProtected) { throw "凭据文件 ACL 保护未生效。" }',
+      '$allowedRules=@($verifiedAcl.Access | Where-Object { $_.AccessControlType -eq "Allow" -and $_.IdentityReference.Value -ne $identity })',
+      'if ($allowedRules.Count -gt 0) { throw "凭据文件仍允许其他账户访问。" }',
+      '$userRules=@($verifiedAcl.Access | Where-Object { $_.IdentityReference.Value -eq $identity -and $_.AccessControlType -eq "Allow" -and $_.FileSystemRights -eq [System.Security.AccessControl.FileSystemRights]::FullControl })',
+      'if ($userRules.Count -eq 0) { throw "当前用户没有凭据文件的完全控制权限。" }',
+      '[System.IO.File]::WriteAllText($keyTemp,$ApiKey,[System.Text.Encoding]::ASCII)',
+      'Move-Item -Path $keyTemp -Destination $keyPath -Force',
+      '} catch { Remove-Item -LiteralPath $keyTemp -Force -ErrorAction SilentlyContinue; Remove-Variable ApiKey,SecureKey -ErrorAction SilentlyContinue; throw }',
+      '$configPath=Join-Path $codexDir "config.toml"',
+      'if (Test-Path $configPath) { Copy-Item -Path $configPath -Destination ($configPath + ".bak." + [Guid]::NewGuid().ToString("N")) -Force }',
+      '$lines=New-Object System.Collections.Generic.List[string]',
+      'if (Test-Path $configPath) { [System.IO.File]::ReadAllLines($configPath,[System.Text.Encoding]::UTF8) | ForEach-Object { $lines.Add($_) } }',
+      '$currentSection=""',
+      '$i=0',
+      'while ($i -lt $lines.Count) {',
+      '  if ($lines[$i] -match "^\\s*\\[([^\\]]+)\\]\\s*(?:#.*)?$") { $currentSection=$matches[1]; $i++; continue }',
+      '  if (($currentSection -eq "" -and $lines[$i] -match "^\\s*model_catalog_json\\s*=") -or ($currentSection -eq "model_providers.aiphui" -and $lines[$i] -match "^\\s*env_key\\s*=")) { $lines.RemoveAt($i); continue }',
+      '  $i++',
+      '}',
+      'function Set-TomlValue {',
+      '  param([System.Collections.Generic.List[string]]$Lines,[string]$Section,[string]$Key,[string]$Value)',
+      '  $header=if ($Section) { "[$Section]" } else { "" }',
+      '  $sectionStart=0',
+      '  if ($Section) {',
+      '    $sectionStart=-1',
+      '    for ($i=0; $i -lt $Lines.Count; $i++) { if ($Lines[$i] -match "^\\s*\\[([^\\]]+)\\]\\s*(?:#.*)?$" -and $matches[1] -eq $Section) { $sectionStart=$i+1; break } }',
+      '    if ($sectionStart -lt 0) {',
+      '      if ($Lines.Count -gt 0 -and $Lines[$Lines.Count-1] -ne "") { $Lines.Add("") }',
+      '      $Lines.Add($header)',
+      '      $Lines.Add("$Key = $Value")',
+      '      return',
+      '    }',
+      '  }',
+      '  $sectionEnd=$Lines.Count',
+      '  for ($i=$sectionStart; $i -lt $Lines.Count; $i++) { if ($Lines[$i] -match "^\\s*\\[") { $sectionEnd=$i; break } }',
+      '  for ($i=$sectionStart; $i -lt $sectionEnd; $i++) {',
+      '    if ($Lines[$i] -match ("^\\s*" + [regex]::Escape($Key) + "\\s*=")) { $Lines[$i]="$Key = $Value"; return }',
+      '  }',
+      '  $Lines.Insert($sectionEnd,"$Key = $Value")',
+      '}',
+      powershellConfigMergeCommands(configLines),
+      '$mergedPath=Join-Path $codexDir ("config.toml.tmp." + [Guid]::NewGuid().ToString("N"))',
+      '$utf8NoBom=New-Object System.Text.UTF8Encoding -ArgumentList $false',
+      '[System.IO.File]::WriteAllLines($mergedPath,$lines.ToArray(),$utf8NoBom)',
+      'Move-Item -Path $mergedPath -Destination $configPath -Force',
+      'New-Item -ItemType Directory -Path "C:\\codex-work" -Force | Out-Null',
+      'Write-Host "Codex 配置已更新，原文件已备份。Key 已保存到当前用户可访问的凭据文件。" -ForegroundColor Green',
+      'Remove-Variable ApiKey,SecureKey,acl,identity,rule,keyTemp -ErrorAction SilentlyContinue',
+    ].join("\n");
+  }
+
+  function windowsCodexCommand(model) {
+    return windowsAiphuiConfigCommand(model);
+  }
+
+  function macCodexConfigMergeAwk() {
+    return String.raw`FILENAME == ARGV[1] {
+  if ($0 ~ /^\[[^]]+\]$/) {
+    section = $0
+    gsub(/^\[|\]$/, "", section)
+    next
+  }
+  if ($0 ~ /^[A-Za-z0-9_-]+[[:space:]]*=/) {
+    key = $0
+    sub(/[[:space:]]*=.*/, "", key)
+    composite = section SUBSEP key
+    desired[composite] = $0
+    if (!(section in desired_order)) {
+      sections = sections (sections ? "," : "") section
+      desired_order[section] = ""
     }
-    return configLines;
+    desired_order[section] = desired_order[section] (desired_order[section] ? "," : "") key
   }
-
-  function powershellStringArray(items) {
-    return "@(" + items.map(powershellSingleQuote).join(",") + ")";
+  next
+}
+function flush_section(target, keys, count, item_index, key, composite) {
+  if (!(target in desired_order)) return
+  section_present[target] = 1
+  count = split(desired_order[target], keys, ",")
+  for (item_index = 1; item_index <= count; item_index++) {
+    key = keys[item_index]
+    composite = target SUBSEP key
+    if (!emitted[composite]) {
+      print desired[composite]
+      emitted[composite] = 1
+    }
   }
-
-  function shellPrintfLiteral(value) {
-    return shellSingleQuote(
-      String(value || "")
-        .replace(/\\/g, "\\\\")
-        .replace(/\n/g, "\\n")
-    );
+}
+{
+  if (!reading_existing) {
+    section = ""
+    reading_existing = 1
   }
-
-  function configLinesForOS(model, os, includeTrust) {
-    var lines = aiphuiConfigLines(model, os === "windows" && includeTrust);
-    if (os === "mac") {
-      lines = lines.filter(function (line) {
-        return line !== "[windows]" && line !== 'sandbox = "elevated"';
-      });
-      if (includeTrust) {
-        lines = lines.concat(["", '[projects."$HOME/codex-work"]', 'trust_level = "trusted"']);
+  if ($0 ~ /^[[:space:]]*\[[^]]+\]/) {
+    flush_section(section)
+    match($0, /\[[^]]+\]/)
+    section = substr($0, RSTART + 1, RLENGTH - 2)
+    section_present[section] = 1
+    print
+    next
+  }
+  key = $0
+  if (key ~ /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=/) {
+    sub(/^[[:space:]]*/, "", key)
+    sub(/[[:space:]]*=.*/, "", key)
+    if ((section == "" && key == "model_catalog_json") ||
+        (section == "model_providers.aiphui" && key == "env_key")) next
+    composite = section SUBSEP key
+    if (composite in desired) {
+      if (!emitted[composite]) {
+        print desired[composite]
+        emitted[composite] = 1
       }
+      next
     }
-    return lines;
+  }
+  print
+}
+END {
+  if (!reading_existing) section = ""
+  flush_section(section)
+  count = split(sections, section_names, ",")
+  for (item_index = 1; item_index <= count; item_index++) {
+    target = section_names[item_index]
+    if (target == "" || section_present[target]) continue
+    if (NR > 0) print ""
+    print "[" target "]"
+    flush_section(target)
+  }
+}`;
   }
 
-  function windowsAiphuiConfigCommand(model, key, options) {
-    options = options || {};
-    var allowPrint = options.allowPrint !== false;
-    var includeTrust = options.includeTrust !== false;
-    var configLines = aiphuiConfigLines(model, includeTrust);
-    var command =
-      '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' +
-      "$ApiKey=" +
-      powershellDoubleQuote(key) +
-      "; " +
-      '[Environment]::SetEnvironmentVariable("AIPHUI_API_KEY",$ApiKey,"User"); ' +
-      "$env:AIPHUI_API_KEY=$ApiKey; " +
-      '$codexDir=Join-Path $env:USERPROFILE ".codex"; ' +
-      "New-Item -ItemType Directory -Path $codexDir -Force | Out-Null; " +
-      '$configPath=Join-Path $codexDir "config.toml"; ' +
-      "$lines=" +
-      powershellStringArray(configLines) +
-      "; " +
-      "Set-Content -Path $configPath -Value $lines -Encoding UTF8; " +
-      "New-Item -ItemType Directory -Path " +
-      powershellDoubleQuote(CONFIG.codexWorkDir) +
-      " -Force | Out-Null; " +
-      'Write-Host "===== AIPHUI Codex 配置写入完成 =====" -ForegroundColor Green; ' +
-      'Write-Host "CONFIG = $configPath"; ' +
-      (allowPrint ? 'Write-Host "AIPHUI_API_KEY = $env:AIPHUI_API_KEY"; ' : 'Write-Host "AIPHUI_API_KEY = 已写入"; ') +
-      "Get-Content $configPath";
-    if (allowPrint) {
-      command =
-        'Write-Host "注意：下面会打印完整 AIPHUI_API_KEY，只发给接入老师时可用，公开截图前请遮住。" -ForegroundColor Yellow; ' +
-        command;
-    }
-    return command;
-  }
-
-  function windowsCodexCommand(model, key) {
-    return windowsAiphuiConfigCommand(model, key, {
-      allowPrint: state.allowKeyPrint,
-      includeTrust: true,
-    });
-  }
-
-  function macAiphuiConfigCommand(model, key, options) {
-    options = options || {};
-    var allowPrint = options.allowPrint !== false;
-    var config = configLinesForOS(model, "mac", true);
-    var body = config.join("\n");
-    var command =
-      "export AIPHUI_API_KEY=" +
-      shellSingleQuote(key) +
-      '; printf "\\nexport AIPHUI_API_KEY=%s\\n" "$(printf %q "$AIPHUI_API_KEY")" >> "$HOME/.zshrc"; mkdir -p "$HOME/.codex" "$HOME/codex-work"; printf %b ' +
-      shellPrintfLiteral(body) +
-      ' > "$HOME/.codex/config.toml"; ' +
-      'echo "===== AIPHUI Codex 配置写入完成 ====="; ' +
-      'echo "CONFIG = $HOME/.codex/config.toml"; ' +
-      (allowPrint ? 'echo "AIPHUI_API_KEY = $AIPHUI_API_KEY"; ' : 'echo "AIPHUI_API_KEY = 已写入"; ') +
-      'cat "$HOME/.codex/config.toml"';
-    if (allowPrint) {
-      command = 'echo "注意：下面会打印完整 AIPHUI_API_KEY，公开截图前请遮住。"; ' + command;
-    }
-    return command;
-  }
-
-  function macModelsCheckCommand(key) {
-    var apiKeySetter = key
-      ? "export AIPHUI_API_KEY=" + shellSingleQuote(key) + "; "
-      : 'source "$HOME/.zshrc" 2>/dev/null; ';
-    return (
-      apiKeySetter +
-      'if [ -z "$AIPHUI_API_KEY" ]; then echo "没有读到 AIPHUI_API_KEY，请先执行配置命令。"; exit 1; fi; ' +
-      'echo "AIPHUI_API_KEY = $AIPHUI_API_KEY"; ' +
-      "curl -sS " +
-      shellSingleQuote(CONFIG.baseUrl + "/responses") +
-      ' -H "Authorization: Bearer $AIPHUI_API_KEY" -H "Content-Type: application/json" -d ' +
-      shellSingleQuote(JSON.stringify({ model: CONFIG.codexModel, input: "只回复 OK" }))
-    );
+  function macAiphuiConfigCommand(model) {
+    var body = configLinesForOS(model, "mac").join("\n");
+    return [
+      "(",
+      "set -e",
+      'trap \'rm -f "$desiredPath" "$mergedPath" "$keyTemp"\' EXIT',
+      'printf "请粘贴 AIPHUI API Key: "; IFS= read -rs AIPHUI_API_KEY; printf "\\n"',
+      '[ -n "$AIPHUI_API_KEY" ] || { echo "API Key 不能为空。" >&2; exit 1; }',
+      "umask 077",
+      'codexDir="$HOME/.codex"',
+      'mkdir -p "$codexDir" "$HOME/codex-work"',
+      'keyPath="$codexDir/aiphui_api_key"',
+      'keyTemp="$(mktemp "$codexDir/aiphui-api-key.XXXXXX")"',
+      'printf %s "$AIPHUI_API_KEY" > "$keyTemp"',
+      'chmod 600 "$keyTemp"',
+      'mv "$keyTemp" "$keyPath"',
+      'configPath="$codexDir/config.toml"',
+      'if [ -f "$configPath" ]; then cp "$configPath" "$configPath.bak.$(date +%Y%m%d%H%M%S)"; else : > "$configPath"; fi',
+      'desiredPath="$(mktemp "$codexDir/aiphui-config.XXXXXX")"',
+      'mergedPath="$(mktemp "$codexDir/config.toml.tmp.XXXXXX")"',
+      "cat > \"$desiredPath\" <<'AIPHUI_CONFIG'",
+      body,
+      "AIPHUI_CONFIG",
+      "awk '" + macCodexConfigMergeAwk() + "' \"$desiredPath\" \"$configPath\" > \"$mergedPath\"",
+      'chmod 600 "$mergedPath"',
+      'mv "$mergedPath" "$configPath"',
+      'unset AIPHUI_API_KEY',
+      'echo "Codex 配置已更新，原文件已备份。Key 已保存到权限为 600 的本地凭据文件。"',
+      ")",
+    ].join("\n");
   }
 
   function macInstallCodexCommand() {
@@ -428,69 +533,16 @@
   }
 
   function windowsManualAiphuiConfigCommand(model) {
-    var configLines = aiphuiConfigLines(model, true);
-    var command =
-      '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' +
-      "$ApiKey=Read-Host '请粘贴 AIPHUI API Key'; " +
-      '[Environment]::SetEnvironmentVariable("AIPHUI_API_KEY",$ApiKey,"User"); ' +
-      "$env:AIPHUI_API_KEY=$ApiKey; " +
-      '$codexDir=Join-Path $env:USERPROFILE ".codex"; ' +
-      "New-Item -ItemType Directory -Path $codexDir -Force | Out-Null; " +
-      '$configPath=Join-Path $codexDir "config.toml"; ' +
-      "$lines=" +
-      powershellStringArray(configLines) +
-      "; " +
-      "Set-Content -Path $configPath -Value $lines -Encoding UTF8; " +
-      "New-Item -ItemType Directory -Path " +
-      powershellDoubleQuote(CONFIG.codexWorkDir) +
-      " -Force | Out-Null; " +
-      'Write-Host "===== AIPHUI Codex 配置写入完成 =====" -ForegroundColor Green; ' +
-      'Write-Host "CONFIG = $configPath"; ' +
-      'Write-Host "AIPHUI_API_KEY = $env:AIPHUI_API_KEY"; ' +
-      "Get-Content $configPath";
-    command =
-      'Write-Host "注意：下面会打印完整 AIPHUI_API_KEY，只发给接入老师时可用，公开截图前请遮住。" -ForegroundColor Yellow; ' +
-      command;
-    return command;
+    return windowsAiphuiConfigCommand(model);
   }
 
   function macManualAiphuiConfigCommand(model) {
-    var config = configLinesForOS(model, "mac", true);
-    var body = config.join("\n");
-    return (
-      'echo "注意：下面会打印完整 AIPHUI_API_KEY，公开截图前请遮住。"; ' +
-      'printf "请粘贴 AIPHUI API Key: "; IFS= read -r AIPHUI_API_KEY; export AIPHUI_API_KEY; ' +
-      'printf "\\nexport AIPHUI_API_KEY=%s\\n" "$(printf %q "$AIPHUI_API_KEY")" >> "$HOME/.zshrc"; ' +
-      'mkdir -p "$HOME/.codex" "$HOME/codex-work"; printf %b ' +
-      shellPrintfLiteral(body) +
-      ' > "$HOME/.codex/config.toml"; echo "CONFIG = $HOME/.codex/config.toml"; echo "AIPHUI_API_KEY = $AIPHUI_API_KEY"; cat "$HOME/.codex/config.toml"'
-    );
+    return macAiphuiConfigCommand(model);
   }
 
   function aiphuiConfigTemplate(model) {
-    return [
-      'model = "' + model + '"',
-      'model_provider = "aiphui"',
-      'approval_policy = "on-request"',
-      'sandbox_mode = "workspace-write"',
-      'model_reasoning_effort = "high"',
-      "",
-      "[model_providers.aiphui]",
-      'name = "AIPHUI"',
-      'base_url = "' + CONFIG.baseUrl + '"',
-      'env_key = "AIPHUI_API_KEY"',
-      'wire_api = "responses"',
-      "",
-      "[windows]",
-      'sandbox = "elevated"',
-      "",
-      "[sandbox_workspace_write]",
-      "network_access = true",
-      "",
-      '[projects."C:\\\\codex-work"]',
-      'trust_level = "trusted"',
-    ]
-      .join("\n");
+    var lines = aiphuiConfigLines(model, "windows");
+    return lines.join("\n");
   }
 
   function codexNextStepGuide(os, model) {
@@ -500,27 +552,31 @@
         "1. 在同一个终端执行 cd \"$HOME/codex-work\"。\n" +
         "2. 如果已安装 Codex CLI，执行 codex \"只回复 OK\"。\n" +
         "3. 如果提示没有 codex 命令，先执行 npm install -g @openai/codex@latest，再执行 codex --version。\n" +
-        "4. 如果 Codex 询问是否信任目录，选择信任。Mac 终端读取的是 ~/.codex/config.toml 和 AIPHUI_API_KEY 环境变量。\n\n" +
+        "4. 如果 Codex 询问是否信任目录，选择信任。Mac 终端配置在 ~/.codex/config.toml，认证命令从 ~/.codex/aiphui_api_key 读取 Key。\n\n" +
         "配置标准：provider=aiphui，model=" +
         model +
         "，base_url=" +
         CONFIG.baseUrl +
-        "，env_key=AIPHUI_API_KEY，wire_api=responses。\n\n" +
-        "官方 Codex 配置形态：用户级配置在 ~/.codex/config.toml，自定义供应商放在 [model_providers.aiphui]，认证用 env_key。"
+        "，model_catalog_url=" +
+        CONFIG.baseUrl +
+        "/models，wire_api=responses，并启用在线模型发现以自动获取新增模型。\n\n" +
+        "配置使用 auth.command 从本地凭据文件读取 Key，不要把 Key 放进环境变量、配置文件或公开回复。"
       );
     }
     return (
       "执行后下一步：\n" +
       "1. 完全退出 Codex 桌面 App，包括任务栏托盘，再重新打开。\n" +
       "2. 打开或新建 C:\\codex-work，选择 Local 后发送“只回复 OK”。\n" +
-      "3. 如果桌面 App 一直 Working，再点“测试 AIPHUI API”或“安装 CLI 验证”。CLI 能回就说明 AIPHUI API 大概率没问题，优先查 App 是否读到 %USERPROFILE%\\.codex\\config.toml 和 User 级环境变量。\n\n" +
+      "3. 如果桌面 App 一直 Working，再点“测试 AIPHUI API”或“安装 CLI 验证”。CLI 能回就说明 AIPHUI API 大概率没问题，优先查 App 是否读到 %USERPROFILE%\\.codex\\config.toml 和本地凭据文件。\n\n" +
       "配置标准：provider=aiphui，model=" +
       model +
       "，base_url=" +
       CONFIG.baseUrl +
-      "，env_key=AIPHUI_API_KEY，wire_api=responses。\n\n" +
+      "，model_catalog_url=" +
+      CONFIG.baseUrl +
+      "/models，wire_api=responses，并启用在线模型发现。认证命令从 %USERPROFILE%\\.codex\\aiphui_api_key 读取 Key。\n\n" +
       "常见问题和修复：\n" +
-      "401：Key 错、复制多了空格或令牌被禁用。重新创建 Key，再写入 User 环境变量。\n" +
+      "401：本地凭据文件缺失、Key 错误或令牌被禁用。重新创建 Key 并运行配置步骤。\n" +
       "403：Key 可用但模型权限、分组或余额不足。检查令牌是否允许 gpt-6.1-sol。\n" +
       "404：base_url 必须是 " +
       CONFIG.baseUrl +
@@ -560,24 +616,26 @@
     ].join("\n");
   }
 
-  function modelsCheckCommand(key) {
-    if (state.selectedOS === "mac") return macModelsCheckCommand(key);
-    var apiKeySetter = key
-      ? '$env:AIPHUI_API_KEY=' + powershellDoubleQuote(key) + "; "
-      : '$env:AIPHUI_API_KEY=[Environment]::GetEnvironmentVariable("AIPHUI_API_KEY","User"); ';
-    return (
-      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " +
-      apiKeySetter +
-      'if (-not $env:AIPHUI_API_KEY) { Write-Host "没有读到 AIPHUI_API_KEY，请先执行配置命令。" -ForegroundColor Red; exit 1 }; ' +
-      'Write-Host "AIPHUI_API_KEY = $env:AIPHUI_API_KEY"; ' +
-      '$headers=@{"Authorization"="Bearer $env:AIPHUI_API_KEY";"Content-Type"="application/json"}; ' +
-      '$body=@{model="' +
-      CONFIG.codexModel +
-      '";input="只回复 OK"} | ConvertTo-Json -Depth 10; ' +
-      'Invoke-RestMethod -Uri "' +
-      CONFIG.baseUrl +
-      '/responses" -Method Post -Headers $headers -Body $body'
-    );
+  function macModelsCheckCommand() {
+    return [
+      '( AIPHUI_API_KEY="$(cat "$HOME/.codex/aiphui_api_key" 2>/dev/null)"',
+      'if [ -z "$AIPHUI_API_KEY" ]; then echo "没有读到本地 API Key 文件，请先执行配置命令。"; exit 1; fi',
+      'curl -sS "' + CONFIG.baseUrl + '/responses" -H "Authorization: Bearer $AIPHUI_API_KEY" -H "Content-Type: application/json" -d ' +
+        shellSingleQuote(JSON.stringify({ model: CONFIG.codexModel, input: "只回复 OK" })),
+      ")",
+    ].join("; ");
+  }
+
+  function modelsCheckCommand(os) {
+    if ((os || state.selectedOS) === "mac") return macModelsCheckCommand();
+    return [
+      '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8',
+      '$ApiKey=[System.IO.File]::ReadAllText((Join-Path $HOME ".codex/aiphui_api_key")).Trim()',
+      'if (-not $ApiKey) { Write-Host "没有读到本地 API Key 文件，请先执行配置命令。" -ForegroundColor Red; exit 1 }',
+      '$headers=@{"Authorization"="Bearer $ApiKey";"Content-Type"="application/json"}',
+      '$body=@{model="' + CONFIG.codexModel + '";input="只回复 OK"} | ConvertTo-Json -Depth 10',
+      'try { Invoke-RestMethod -Uri "' + CONFIG.baseUrl + '/responses" -Method Post -Headers $headers -Body $body } finally { Remove-Variable ApiKey,headers,body -ErrorAction SilentlyContinue }',
+    ].join("\n");
   }
 
   function currentRouteKey() {
@@ -2185,7 +2243,7 @@
     var clicked = clickVisibleButton();
     typeAssistant(
       clicked
-        ? "我已经帮你点开创建令牌入口。\n\n接下来只填写名称、分组和模型权限。接入命令可以打印完整 Key，公开截图或发到群里之前要遮住。"
+        ? "我已经帮你点开创建令牌入口。\n\n接下来只填写名称、分组和模型权限。接入配置会把 Key 保存在本机凭据文件，不会打印完整 Key。"
         : "我在当前页面没有找到明确的创建按钮。\n\n你可以点“开始自动接入 Codex”，我会通过安全接口直接为当前账号创建 Key。",
       {
         actions: [
@@ -2291,7 +2349,6 @@
     state.selectedModel = CONFIG.codexModel;
     state.selectedOS = "windows";
     state.aiphuiMode = "desktop";
-    state.allowKeyPrint = true;
     state.generatedKey = "";
     state.awaitingCustomModel = false;
     state.pendingPageOperation = null;
@@ -2303,9 +2360,11 @@
     typeAssistant(
       "需要我的帮助吗？有任何问题都可以问我。\n\n我是 AIPHUI 的 Codex 接入老师，专门帮零代码用户把 Windows Codex 桌面 App、Windows CLI 或 Mac 终端里的 Codex 接到 AIPHUI。\n\n固定配置：provider=aiphui，base_url=" +
         CONFIG.baseUrl +
-        "，env_key=AIPHUI_API_KEY，model=" +
+        "，model_catalog_url=" +
+        CONFIG.baseUrl +
+        "/models，model=" +
         CONFIG.codexModel +
-        "，wire_api=responses。\n\n我会直接打印完整命令和完整读取到的 API Key，避免你手动替换格式出错。截图公开发送前记得遮住 Key。",
+        "，wire_api=responses。\n\n我会生成在线模型目录配置，并将认证 Key 保存在本机凭据文件。命令执行结果不会打印完整 Key。",
       {
         actions: [
           { label: "开始接入 AIPHUI", value: "codex" },
@@ -2352,7 +2411,7 @@
   function startAiphuiFlow() {
     state.awaitingCustomModel = false;
     state.selectedModel = CONFIG.codexModel;
-    typeAssistant("先选你的接入场景。\n\nWindows 桌面 App 不一定需要 CLI；CLI 只是验证工具。Mac 终端接入会按官方 Codex 配置方式写入 ~/.codex/config.toml，并用 AIPHUI_API_KEY 环境变量认证。", {
+    typeAssistant("先选你的接入场景。\n\nWindows 桌面 App 不一定需要 CLI；CLI 只是验证工具。Mac 终端配置写入 ~/.codex/config.toml，认证命令从 ~/.codex/aiphui_api_key 读取 Key，模型列表从服务端在线更新。", {
       actions: [
         { label: "Windows 桌面 App", value: "aiphui-preset:windows-desktop" },
         { label: "Windows CLI 验证", value: "aiphui-preset:windows-cli" },
@@ -2413,11 +2472,11 @@
     var isMac = state.selectedOS === "mac";
     typeAssistant(
       (isMac
-        ? "可以。Mac 终端接入会写入 ~/.codex/config.toml，并把 AIPHUI_API_KEY 写入当前终端和 ~/.zshrc。"
+        ? "可以。Mac 终端接入会写入 ~/.codex/config.toml，并用权限为 600 的 ~/.codex/aiphui_api_key 保存凭据。"
         : isCli
           ? "可以。CLI 是验证工具，不是桌面 App 接入 AIPHUI 的必要条件。\n\n我会先生成 AIPHUI 标准配置，再给你 Node/npm、Codex CLI 和 C:\\codex-work 的验证命令。"
-          : "可以。不安装 Codex CLI 也能接入桌面 App。\n\n最稳的做法是：完全退出 Codex 桌面 App，把 AIPHUI_API_KEY 写入 User 级环境变量，再写入 %USERPROFILE%\\.codex\\config.toml。") +
-        "\n\n我建议直接为当前登录账号创建一枚 Codex 专用 Key。命令里会包含完整 Key，执行结果也会打印完整读取到的 Key，避免你手动替换格式出错。",
+          : "可以。不安装 Codex CLI 也能接入桌面 App。\n\n配置会写入 %USERPROFILE%\\.codex\\config.toml，认证命令从同目录的 aiphui_api_key 文件读取凭据。") +
+        "\n\n我建议直接为当前登录账号创建一枚 Codex 专用 Key。命令会完成本地凭据和在线模型目录配置，执行结果不会打印完整 Key。",
       {
         actions: [
           { label: "创建 Key 并生成命令", value: "authorize-create" },
@@ -2440,26 +2499,15 @@
     return chooseAiphuiMode(state.aiphuiMode);
   }
 
-  function enableKeyPrint() {
-    state.allowKeyPrint = true;
-    typeAssistant("已确认：接下来生成的命令会显示完整 AIPHUI_API_KEY。\n\n这是为了让零代码用户不用手动替换占位符。截图公开发送前请遮住 Key；如果 Key 已经外泄，测试完重置。", {
-      tone: "warning",
-      actions: [
-        { label: "创建 Key 并生成命令", value: "authorize-create" },
-        { label: "关闭重开会话", value: "end-session" },
-      ],
-    });
-  }
-
   function confirmCreateToken() {
     var configPath = state.selectedOS === "mac" ? "~/.codex/config.toml" : "%USERPROFILE%\\.codex\\config.toml";
-    var envTarget = state.selectedOS === "mac" ? "当前终端和 ~/.zshrc" : "Windows User 级环境变量";
+    var keyPath = state.selectedOS === "mac" ? "~/.codex/aiphui_api_key" : "%USERPROFILE%\\.codex\\aiphui_api_key";
     typeAssistant(
-      "接下来我会为当前登录账号创建一枚 AIPHUI Codex 专用 Key，并生成完整终端命令。\n\n命令会把 AIPHUI_API_KEY 写入 " +
-        envTarget +
+      "接下来我会为当前登录账号创建一枚 AIPHUI Codex 专用 Key，并生成配置步骤。\n\n你需要先点一次“复制 API Key”，再在终端的隐藏输入提示中粘贴。Key 会保存到本机凭据文件 " +
+        keyPath +
         "，并写入 " +
         configPath +
-        "。config.toml 只保存 env_key，不保存明文 Key。\n\n完整 Key 会出现在命令里，执行后也会打印读取到的完整 Key，方便新手核对格式。",
+        "。Codex 通过本地认证命令读取 Key，再从服务端在线获取模型目录。执行结果不会打印完整 Key。",
       {
         actions: [
           { label: "授权创建并生成配置", value: "authorize-create" },
@@ -2521,7 +2569,7 @@
   function showCodexConfig(os, model, key, tokenName, tokenMetadata) {
     var isMac = os === "mac";
     var metadata = tokenMetadata || {};
-    var command = isMac ? macAiphuiConfigCommand(model, key, { allowPrint: true }) : windowsCodexCommand(model, key);
+    var command = isMac ? macAiphuiConfigCommand(model) : windowsCodexCommand(model);
     if (state.aiphuiMode === "cli") {
       command += "\n\n# CLI 验证步骤：如果只写配置，可以不执行下面这些。\n" + installCodexCommand();
     }
@@ -2535,20 +2583,21 @@
       "｜计费：" +
       billingLabel;
     typeAssistant(
-      "配置已经生成。\n\n复制完整" +
+      "配置步骤已经生成。\n\n先点“复制 API Key”，再复制并执行完整" +
         (isMac ? "Mac 终端" : "PowerShell") +
-        "命令执行。" +
-        (isMac ? "它会写入 ~/.codex/config.toml，并把 Key 写入当前终端和 ~/.zshrc。" : "先完全退出 Codex 桌面 App，包括任务栏托盘。") +
+        "命令。终端会隐藏 Key 输入内容。" +
+        (isMac ? "它会写入 ~/.codex/config.toml 和权限为 600 的 ~/.codex/aiphui_api_key。" : "它会写入 %USERPROFILE%\\.codex\\config.toml 和本地凭据文件。") +
         "\n\n" +
         codexNextStepGuide(os, model) +
         nameLine +
         ownershipLine +
-        "\n\n本次命令会打印完整 Key。脱敏预览：" +
+        "\n\n命令输出不会打印完整 Key。脱敏预览：" +
         (metadata.masked_key || maskKey(key)) +
         "\n结束会话会清空本窗口历史，请先完成复制和测试。",
       {
         code: command,
         actions: [
+          { label: "复制 API Key", value: "copy-generated-key" },
           { label: "测试 AIPHUI API", value: "models-check" },
           { label: isMac ? "Mac CLI 验证" : "Windows CLI 验证", value: "aiphui-mode:cli" },
           { label: isMac ? "改用 Windows" : "改用 Mac", value: isMac ? "aiphui-preset:windows-desktop" : "aiphui-preset:mac-terminal" },
@@ -2582,7 +2631,7 @@
     typeAssistant(
       "这是“我已有 Key”的终端输入命令。\n\n它不会让你把完整 Key 发到网页聊天框，而是在你自己的" +
         (isMac ? "Mac 终端" : "PowerShell") +
-        "里输入 Key。执行后会打印读取到的完整 Key，方便核对。",
+        "里输入 Key。执行后会将 Key 写入本机凭据文件，不会打印完整 Key。",
       {
         code: command,
         actions: [
@@ -2607,8 +2656,8 @@
 
   function showModelsCheck() {
     if (!state.generatedKey) {
-      typeAssistant("这是 AIPHUI /v1/responses 连通性测试。\n\n我会先从当前" + (state.selectedOS === "mac" ? "Mac 终端环境或 ~/.zshrc" : "PowerShell 的 User 级环境变量") + "读取 AIPHUI_API_KEY，并打印完整读取结果，方便新手核对。", {
-        code: modelsCheckCommand(""),
+      typeAssistant("这是 AIPHUI /v1/responses 连通性测试。\n\n我会先从本机凭据文件读取 AIPHUI API Key，并发送一次最小响应请求。完整 Key 不会打印。", {
+        code: modelsCheckCommand(state.selectedOS),
         actions: [
           { label: "创建 Key 并生成配置", value: "authorize-create" },
           { label: "401 怎么办", value: "err-401" },
@@ -2617,8 +2666,8 @@
       });
       return;
     }
-    typeAssistant("这是 AIPHUI /v1/responses 连通性测试。\n\n它会发送“只回复 OK”，并打印完整读取到的 AIPHUI_API_KEY。成功说明 Key、base_url、model 和 responses 接口大概率没问题。", {
-      code: modelsCheckCommand(state.generatedKey),
+    typeAssistant("这是 AIPHUI /v1/responses 连通性测试。\n\n它会发送“只回复 OK”，完整 Key 不会打印。成功说明凭据、base_url、model 和 responses 接口大概率没问题。", {
+      code: modelsCheckCommand(state.selectedOS),
       actions: [
         { label: "401 怎么办", value: "err-401" },
         { label: "403 怎么办", value: "err-403" },
@@ -2724,13 +2773,14 @@
       "err-node-missing": "结论：node/npm 不识别，通常是 Node 没装，或安装后 PATH 没刷新。\n\n下一步先执行 node -v 和 npm.cmd -v。如果 C:\\Program Files\\nodejs\\node.exe 存在但命令不识别，关闭 PowerShell 重新打开，或执行：\n$env:Path=\"$env:Path;C:\\Program Files\\nodejs;$env:APPDATA\\npm\"; node -v; npm.cmd -v",
       "err-winget": "结论：winget 的 0x80072efd / InternetOpenUrl() failed / search 能搜到但 install 失败，多半是 winget 源网络或商店协议问题。\n\n不要反复执行同一条 install。更稳的下一步是下载安装 Node.js LTS MSI，安装后关闭 PowerShell 重开，再执行 node -v 和 npm.cmd -v。",
       "err-config-write": "结论：config/batchWrite failed、Failed to set trust、$configPath 为空、WriteAllText 空路径，都是写配置或 trust 失败，不要在 Codex TUI 里继续乱试。\n\n下一步：手动写 %USERPROFILE%\\.codex\\config.toml，使用 C:\\codex-work，并写入 [projects.\"C:\\\\codex-work\"] trust_level = \"trusted\"。如果在 C:\\Windows\\system32，先切到 C:\\codex-work。",
-      "err-old-config": "结论：这是旧模板或错误模板。AIPHUI 标准配置不能用 model_provider=\"xingren\"、[model_providers.xingren]、wire_api=\"chat\" 或 --profile xingren。\n\n下一步：覆盖为 provider=aiphui，base_url=https://api.aiphui.top/v1，env_key=AIPHUI_API_KEY，wire_api=responses。不要把 base_url 写成 /v1/responses。",
-      "err-app-not-working": "结论：如果 CLI 或 /v1/responses 能回 OK，但桌面 App 不回，AIPHUI API 大概率没问题，问题在桌面 App 没读到默认 config.toml/User 环境变量，或 App 没完全退出重启。\n\n下一步：完全退出 Codex App 包括任务栏托盘，重新打开；还不行重启 Windows。测试目录用 C:\\codex-work，不要用 C:\\Windows\\system32。",
+      "err-tls": "结论：先核对主机名。AIPHUI 正式入口是 https://api.aiphui.top/v1，模型目录是 https://api.aiphui.top/v1/models。截图中的 api.aihui.top 与正式域名不一致。\n\n下一步：重新生成在线目录配置并运行一次迁移命令。不要关闭 TLS 证书校验，也不要使用 curl -k 或跳过证书验证。如果正式域名仍报证书错误，保留完整错误文字，检查当前网络、代理和系统证书链。",
+      "err-old-config": "结论：这是旧模板或错误模板。AIPHUI 标准配置不能用 model_provider=\"xingren\"、[model_providers.xingren]、wire_api=\"chat\"、静态 model_catalog_json 或 --profile xingren。\n\n下一步：重新生成 provider=aiphui 的在线配置，base_url=https://api.aiphui.top/v1，model_catalog_url=https://api.aiphui.top/v1/models，wire_api=responses，并启用 api_key_model_discovery。配置使用 auth.command 从本机凭据文件读取 Key。不要把 base_url 写成 /v1/responses。",
+      "err-app-not-working": "结论：如果 CLI 或 /v1/responses 能回 OK，但桌面 App 不回，AIPHUI API 大概率没问题，问题在桌面 App 没读到默认 config.toml 或 auth.command 没读到本地凭据文件。\n\n下一步：完全退出 Codex App 包括任务栏托盘，重新打开；还不行重启 Windows。确认凭据文件存在于 %USERPROFILE%\\.codex\\aiphui_api_key。测试目录用 C:\\codex-work，不要用 C:\\Windows\\system32。",
       "err-working": "结论：Codex App 一直 Working，优先查配置读取、Key 权限、当前目录和 trust/sandbox。\n\n下一步最短路径：先跑“测试 AIPHUI API”。如果返回 OK，再完全退出 App、重启，选择 C:\\codex-work 和 Local，发送“只回复 OK”。",
       "err-english-ui": "结论：Codex 桌面 App 英文界面不影响 AIPHUI 接入，也不影响中文回复。\n\n下一步：在新会话里输入“以后全部用中文回复我”。目前不要承诺桌面 App 一定能切中文界面。",
       "err-system32": "结论：C:\\Windows\\system32 是管理员 PowerShell 默认目录，不适合 Codex 项目测试。\n\n下一步执行：\nNew-Item -ItemType Directory -Path \"C:\\codex-work\" -Force | Out-Null\ncd C:\\codex-work\ncodex.cmd \"只回复 OK\"",
       "err-key-exposed": "结论：截图里如果露出完整 API Key，有安全风险。\n\n下一步：测试完成后到令牌管理删除或重置这枚 Key。后续截图请遮住 sk- 后面的完整内容，我也不会在回复里复述完整 Key。",
-      "err-401": "401 通常表示 Key 没传对、复制多了空格、令牌被禁用，或者客户端没有正确发送 Authorization。\n\n下一步：先重新生成配置，再跑 /v1/responses 检查命令。\n\n可能问题：环境变量没生效、Key 不是当前账号生成、复制时多了空格、令牌被停用。修复：重新创建 Key，完全退出 Codex 后重开。",
+      "err-401": "401 通常表示凭据文件缺失、Key 错误、令牌被禁用，或者客户端没有正确发送 Authorization。\n\n下一步：先重新生成配置，再跑 /v1/responses 检查命令。\n\n可能问题：本机凭据文件未写入、Key 不是当前账号生成、复制时多了空格、令牌被停用。修复：重新创建 Key，完全退出 Codex 后重开。",
       "err-403": "403 通常表示 Key 可用，但这个令牌没有访问该模型，或者余额和分组权限不够。\n\n下一步：检查令牌模型权限、账号余额和分组。\n\n可能问题：模型没勾选 " + CONFIG.codexModel + "、月卡 Key 限制了模型、余额不足。修复：换授权模型重新创建 Key，或到模型广场核对权限。",
       "err-404": "404 通常是路径写错。\n\nAIPHUI 的 base_url 必须是 " + CONFIG.baseUrl + "，不要写成 https://api.aiphui.top，也不要写成 https://api.aiphui.top/v1/responses。Codex 会自己拼 responses 路径。\n\n下一步：重新生成 AIPHUI 标准配置并覆盖旧 config.toml。",
       "err-timeout": "timeout 先查 Base URL 和网络。\n\n下一步：确认 base_url 是 " + CONFIG.baseUrl + "，不要写成 /responses。\n\n可能问题：网络访问失败、代理拦截、桌面 App 没重启、Claude Code 地址误填到通用 Codex。修复：PowerShell 先跑 /v1/responses 检查，成功后重启 Codex 桌面 App。",
@@ -2769,6 +2819,7 @@
     if (hasAnyText(lower, ["node : 无法将", "npm : 无法将", "无法将“node”", "无法将“npm”", "node 不识别", "npm 不识别"])) return "err-node-missing";
     if (hasAnyText(lower, ["0x80072efd", "internetopenurl() failed", "internetopenurl failed", "msstore", "winget search", "winget install"])) return "err-winget";
     if (hasAnyText(lower, ["config/batchwrite failed", "failed to set trust", "get-content", "path，因为该参数是空值", "writealltext", "空路径名", "$configpath"])) return "err-config-write";
+    if (hasAnyText(lower, ["tls", "ssl_error", "certificate verify", "证书验证失败", "证书校验失败"])) return "err-tls";
     if (hasAnyText(lower, ['wire_api = "chat"', "wire_api=chat", "model_provider = \"xingren\"", "[model_providers.xingren]", "--profile xingren", "base_url = \"https://api.aiphui.top\"", "base_url = \"https://api.aiphui.top/v1/responses\""])) return "err-old-config";
     if (hasAnyText(lower, ["cli 能回", "cli能回", "桌面 app 不回", "桌面app不回", "api 没写入", "api没写入"])) return "err-app-not-working";
     if (hasAnyText(lower, ["working", "一直 working", "卡在 working"])) return "err-working";
@@ -3021,7 +3072,7 @@
     if (value === "os:windows") return chooseOS("windows");
     if (value.indexOf("aiphui-preset:") === 0) return chooseAiphuiPreset(value.slice("aiphui-preset:".length));
     if (value.indexOf("aiphui-mode:") === 0) return chooseAiphuiMode(value.slice("aiphui-mode:".length));
-    if (value === "allow-key-print") return enableKeyPrint();
+    if (value === "copy-generated-key") return copyText(state.generatedKey);
     if (value === "manual-key-command") return showManualKeyCommand();
     if (value === "node-missing") return showNodeInstall();
     if (value === "authorize-create") return authorizeAndCreate();
@@ -3137,6 +3188,10 @@
     }
     list.querySelectorAll("[data-xr-action]").forEach(function (button) {
       button.addEventListener("click", function () {
+        if (button.getAttribute("data-xr-action") === "copy-generated-key") {
+          copyText(state.generatedKey, button);
+          return;
+        }
         handleAction(button.getAttribute("data-xr-action") || "");
       });
     });
@@ -3383,7 +3438,18 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { validateCodexTokenPayload: validateCodexTokenPayload };
+    module.exports = {
+      validateCodexTokenPayload: validateCodexTokenPayload,
+      configLinesForOS: configLinesForOS,
+      windowsAiphuiConfigCommand: windowsAiphuiConfigCommand,
+      macAiphuiConfigCommand: macAiphuiConfigCommand,
+      windowsManualAiphuiConfigCommand: windowsManualAiphuiConfigCommand,
+      macManualAiphuiConfigCommand: macManualAiphuiConfigCommand,
+      aiphuiConfigTemplate: aiphuiConfigTemplate,
+      macCodexConfigMergeAwk: macCodexConfigMergeAwk,
+      modelsCheckCommand: modelsCheckCommand,
+      localAiphuiErrorType: localAiphuiErrorType,
+    };
   }
 
   if (typeof document === "undefined" || typeof window === "undefined") {

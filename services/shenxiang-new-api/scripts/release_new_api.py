@@ -485,6 +485,14 @@ class Release:
         for script in sorted(scripts_dir.glob("test_*.py")):
             run(["python3", "-B", "-m", "unittest", script.stem], cwd=scripts_dir)
 
+        onboarding_test = (
+            self.checkout
+            / "services/shenxiang-new-api/src-patch/web/xingren-api-onboarding-assistant.test.cjs"
+        )
+        if not onboarding_test.is_file():
+            raise ReleaseError("candidate is missing the Codex onboarding configuration test")
+        run(["node", "--test", str(onboarding_test)], cwd=onboarding_test.parent)
+
         classic_root = self.source_dir / "web/classic"
         classic_tests = sorted((classic_root / "src").rglob("*.test.mjs"))
         if not classic_tests:

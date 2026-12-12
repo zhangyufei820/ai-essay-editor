@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Card, Space, Typography } from '@douyinfe/semi-ui';
 import { API, showError } from '../../../../helpers';
-import {
-  buildCodexCatalog,
-  buildCodexConfig,
-  CODEX_CATALOG_FILENAME,
-} from './codexCatalog';
+import { buildCodexCatalog, buildCodexConfig } from './codexCatalog';
 
 function download(filename, content, type) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -18,6 +14,7 @@ function download(filename, content, type) {
 
 export default function CodexConfigDownload({ tokenId }) {
   const [catalog, setCatalog] = useState(null);
+  const [apiKey, setApiKey] = useState('');
   const [loading, setLoading] = useState(false);
   async function loadCatalog() {
     setLoading(true);
@@ -36,6 +33,7 @@ export default function CodexConfigDownload({ tokenId }) {
       const next = buildCodexCatalog(payload.data);
       if (!next.models.length) throw new Error();
       setCatalog(next);
+      setApiKey(key);
     } catch {
       showError('无法读取此令牌的可用模型，请确认令牌已启用后重试。');
     } finally {
@@ -51,24 +49,21 @@ export default function CodexConfigDownload({ tokenId }) {
           <>
             <Typography.Text>此令牌可用模型：{catalog.models.map((model) => model.display_name).join('、')}</Typography.Text>
             <Space wrap>
-              <Button type='primary' htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog), 'text/plain')}>
-                下载推荐配置（在线更新模型）
+              <Button type='primary' htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog, { platform: 'windows' }), 'text/plain')}>
+                下载 Windows 配置
               </Button>
-              <Button htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog, { useLocalCatalog: true }), 'text/plain')}>
-                下载旧版静态目录配置
+              <Button htmlType='button' onClick={() => download('config.toml', buildCodexConfig(catalog, { platform: 'unix' }), 'text/plain')}>
+                下载 macOS / Linux 配置
               </Button>
-              <Button htmlType='button' onClick={() => download(CODEX_CATALOG_FILENAME, JSON.stringify(catalog, null, 2), 'application/json')}>
-                下载模型目录
+              <Button htmlType='button' onClick={() => download('aiphui_api_key', apiKey, 'text/plain')}>
+                下载 API Key 文件
               </Button>
             </Space>
             <Typography.Text type='secondary'>
-              首次接入时，将下载的配置放入 Codex 配置目录（macOS 或 Linux 为 ~/.codex，Windows 为 %USERPROFILE%\.codex）。已有 config.toml 时，把 [features] 与 [model_providers.aiphui] 中的设置合并到现有段落，避免重复 TOML 表。将 AIPHUI_API_KEY 环境变量设为当前令牌的 Key，再打开 Codex。
+              将对应平台的 config.toml 和 aiphui_api_key 文件放入 Codex 配置目录。macOS / Linux 路径是 ~/.codex，Windows 路径是 %USERPROFILE%\.codex。macOS / Linux 用户还需执行 chmod 600 ~/.codex/aiphui_api_key。已有 config.toml 时，备份后合并 [features] 与 [model_providers.aiphui] 设置，确保保留 auth 子段并删除旧的 model_catalog_json 配置。随后完全退出并重开 Codex。
             </Typography.Text>
             <Typography.Text type='secondary'>
-              推荐近期 Codex 使用在线模型发现。配置开启 api_key_model_discovery 并通过 model_catalog_url 请求服务端目录，新增模型会自动进入 Codex 的模型列表。
-            </Typography.Text>
-            <Typography.Text type='secondary'>
-              已使用本地静态目录的用户需一次性迁移：备份 config.toml，移除 model_catalog_json 配置项，导入推荐配置并彻底退出、重开 Codex。只要配置仍包含此项，Codex 就会优先读取本地目录，服务端新增模型不会自动出现。
+              配置通过本地认证命令读取 API Key，并从服务端在线获取可用模型。以后上架的新模型会进入模型列表，无需再次下载静态目录。
             </Typography.Text>
           </>
         ) : (

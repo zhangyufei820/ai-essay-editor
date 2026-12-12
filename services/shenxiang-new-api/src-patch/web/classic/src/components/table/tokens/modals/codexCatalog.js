@@ -33,8 +33,6 @@ const CLAUDE_EFFORTS = {
   'claude-sonnet-5-5': ADAPTIVE_EFFORTS,
   'claude-haiku-4-5-20251001': STANDARD_EFFORTS,
 };
-export const CODEX_CATALOG_FILENAME = 'xingren-models.json';
-
 export function buildCodexCatalog(rows) {
   const ids = new Set(
     rows.map(({ id }) => id).filter((id) =>
@@ -89,21 +87,41 @@ export function buildCodexCatalog(rows) {
   };
 }
 
-export function buildCodexConfig(catalog, { useLocalCatalog = false } = {}) {
+export function buildCodexConfig(catalog, { platform = 'unix' } = {}) {
   const model = catalog.models[0]?.slug;
   if (!model) throw new Error('此令牌当前没有可导入的 Codex 模型。');
+  const windowsAuthCommand = [
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      "[Console]::Write((Get-Content -Raw (Join-Path $HOME '.codex/aiphui_api_key')).Trim())",
+    ],
+  ];
+  const unixAuthCommand = [
+    '/bin/sh',
+    ['-c', 'cat "$HOME/.codex/aiphui_api_key"'],
+  ];
+  const [authCommand, authArgs] =
+    platform === 'windows' ? windowsAuthCommand : unixAuthCommand;
   return [
     'model = ' + JSON.stringify(model),
     'model_provider = "aiphui"',
-    ...(useLocalCatalog ? ['model_catalog_json = "' + CODEX_CATALOG_FILENAME + '"'] : []),
     '',
-    ...(useLocalCatalog ? [] : ['[features]', 'api_key_model_discovery = true', '']),
+    '[features]',
+    'api_key_model_discovery = true',
+    '',
     '[model_providers.aiphui]',
     'name = "AIPHUI"',
     'base_url = "https://api.aiphui.top/v1"',
-    ...(!useLocalCatalog ? ['model_catalog_url = "https://api.aiphui.top/v1/models"'] : []),
-    'env_key = "AIPHUI_API_KEY"',
+    'model_catalog_url = "https://api.aiphui.top/v1/models"',
     'wire_api = "responses"',
+    '',
+    '[model_providers.aiphui.auth]',
+    'command = ' + JSON.stringify(authCommand),
+    'args = ' + JSON.stringify(authArgs),
+    'timeout_ms = 5000',
+    'refresh_interval_ms = 0',
     '',
   ].join('\n');
 }

@@ -355,6 +355,10 @@ func TestXingrenCodexFrontendRejectsInvalidPayloadBeforeConfiguration(t *testing
 		"codexModel: \"gpt-6-astra\"",
 		"fallbackCodexModel: \"gpt-6.1-sol\"",
 		"model_provider = \"aiphui\"",
+		"api_key_model_discovery = true",
+		"model_catalog_url = \"' + CONFIG.baseUrl + '/models\"",
+		"[model_providers.aiphui.auth]",
+		"aiphui_api_key",
 		"function validateCodexTokenPayload(payload, userId)",
 		"return validateCodexTokenPayload(payload, userId);",
 		"state.generatedKey = \"\";",
@@ -369,5 +373,93 @@ func TestXingrenCodexFrontendRejectsInvalidPayloadBeforeConfiguration(t *testing
 	acceptIndex := strings.Index(text, "state.generatedKey = payload.key;")
 	if resetIndex < 0 || requestIndex < 0 || acceptIndex < 0 || resetIndex >= requestIndex || requestIndex >= acceptIndex {
 		t.Fatal("onboarding assistant can enter configured state before payload validation")
+	}
+}
+
+func TestXingrenAssistantCodexConfigRequiresOnlineModelDiscovery(t *testing.T) {
+	prompt := xingrenAssistantSystemPrompt()
+	for _, marker := range []string{
+		"model_catalog_url 是 https://api.aiphui.top/v1/models",
+		"features.api_key_model_discovery 必须为 true",
+		"api_key_model_discovery = true",
+		"model_catalog_url = \"https://api.aiphui.top/v1/models\"",
+		"auth.command",
+		"不使用 env_key 或 model_catalog_json",
+		"~/.codex/aiphui_api_key",
+	} {
+		if !strings.Contains(prompt, marker) {
+			t.Fatalf("onboarding assistant prompt is missing online model discovery marker %q", marker)
+		}
+	}
+}
+
+func TestXingrenAssistantHardcodedConfigRepairsUseOnlineDiscovery(t *testing.T) {
+	for _, message := range []string{
+		"config/batchwrite failed",
+		"Mac 终端 ~/.codex/config.toml",
+	} {
+		reply := xingrenAssistantKnowledgeReply(message, nil, nil)
+		for _, marker := range []string{
+			"model_catalog_url",
+			"api_key_model_discovery",
+			"aiphui_api_key",
+		} {
+			if !strings.Contains(reply, marker) {
+				t.Fatalf("repair reply for %q is missing %q: %s", message, marker, reply)
+			}
+		}
+		if !strings.Contains(reply, "[model_providers.aiphui.auth]") && !strings.Contains(reply, "auth.command") {
+			t.Fatalf("repair reply for %q is missing local command-based authentication: %s", message, reply)
+		}
+		if strings.Contains(reply, "env_key =") || strings.Contains(reply, "model_catalog_json") {
+			t.Fatalf("repair reply for %q still recommends static or environment-key configuration: %s", message, reply)
+		}
+	}
+}
+
+func TestXingrenAssistantScreenshotFallbackUsesLocalCredentialFile(t *testing.T) {
+	reply := xingrenAssistantScreenshotFallbackReply("Codex 模型列表没有 GPT-6.3")
+	for _, marker := range []string{
+		"model_catalog_url",
+		"api_key_model_discovery",
+		"aiphui_api_key",
+	} {
+		if !strings.Contains(reply, marker) {
+			t.Fatalf("screenshot fallback reply is missing %q: %s", marker, reply)
+		}
+	}
+	if !strings.Contains(reply, "[model_providers.aiphui.auth]") && !strings.Contains(reply, "auth.command") {
+		t.Fatalf("screenshot fallback reply is missing local command-based authentication: %s", reply)
+	}
+	if strings.Contains(reply, "测试命令要打印完整") || strings.Contains(reply, "输出完整 API Key") {
+		t.Fatalf("screenshot fallback reply must not ask users to print the full API key: %s", reply)
+	}
+}
+
+func TestXingrenAssistantTLSRepairUsesCanonicalHost(t *testing.T) {
+	reply := xingrenAssistantKnowledgeReply("TLS certificate verification failed for https://api.aihui.top/v1/models", nil, nil)
+	for _, marker := range []string{
+		"https://api.aiphui.top/v1",
+		"https://api.aiphui.top/v1/models",
+		"不要关闭 TLS 证书校验",
+	} {
+		if !strings.Contains(reply, marker) {
+			t.Fatalf("TLS repair reply is missing %q: %s", marker, reply)
+		}
+	}
+	if !strings.Contains(reply, "不要使用 curl -k") || !strings.Contains(reply, "不要关闭 TLS 证书校验") {
+		t.Fatalf("TLS repair reply must explicitly reject bypassing certificate verification: %s", reply)
+	}
+}
+
+func TestXingrenAssistant401RepairDoesNotExposeCredentials(t *testing.T) {
+	reply := xingrenAssistantKnowledgeReply("401", nil, nil)
+	for _, marker := range []string{"凭据文件", "不会打印完整 Key", "测试 AIPHUI API"} {
+		if !strings.Contains(reply, marker) {
+			t.Fatalf("401 repair reply is missing %q: %s", marker, reply)
+		}
+	}
+	if strings.Contains(reply, "AIPHUI_API_KEY") || strings.Contains(reply, "打印完整读取") {
+		t.Fatalf("401 repair reply must not recommend environment variables or printing the API key: %s", reply)
 	}
 }

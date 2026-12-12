@@ -13,7 +13,7 @@
   },
   {
     "package": "./.",
-    "run": "^(TestBuildXingrenCodexTokenResponse.*|TestXingrenCodexTokenNameIncludesAccountID|TestXingrenOnboardingCodexTokenHandler.*|TestXingrenCodexModelAcceptsAstra|TestXingrenCodexFrontendRejectsInvalidPayloadBeforeConfiguration|TestXingrenHomeChatResponseSafetyContract)$"
+    "run": "^(TestBuildXingrenCodexTokenResponse.*|TestXingrenCodexTokenNameIncludesAccountID|TestXingrenOnboardingCodexTokenHandler.*|TestXingrenCodexModelAcceptsAstra|TestXingrenCodexFrontendRejectsInvalidPayloadBeforeConfiguration|TestXingrenAssistantCodexConfigRequiresOnlineModelDiscovery|TestXingrenAssistantHardcodedConfigRepairsUseOnlineDiscovery|TestXingrenAssistantScreenshotFallbackUsesLocalCredentialFile|TestXingrenAssistant401RepairDoesNotExposeCredentials|TestXingrenAssistantTLSRepairUsesCanonicalHost|TestXingrenHomeChatResponseSafetyContract)$"
   },
   {
     "package": "./middleware",

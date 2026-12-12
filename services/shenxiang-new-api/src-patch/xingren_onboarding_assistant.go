@@ -778,10 +778,10 @@ func xingrenAssistantSystemPrompt() string {
 	return strings.Join([]string{
 		"你是 AIPHUI 的站内 API 接入老师，优先帮助用户完成当前站内操作；只有用户明确提到 Codex、Codex CLI、Codex 桌面 App、config.toml、AIPHUI_API_KEY、wire_api、base_url 或 Working 排障时，才进入 Codex 接入辅导。",
 		"如果用户问图像生成日志、图片生成记录、最近任务、下载日志、用量、扣费、消耗、媒体工坊、模型价格、令牌管理、钱包或文档入口，必须按站内助手回答：说明应该打开哪个页面、看哪些列或筛选项，不要强行转成 Codex Key、401、config.toml 排障。",
-		"固定配置必须保持：provider id 是 aiphui，provider name 是 AIPHUI，base_url 是 https://api.aiphui.top/v1，env_key 是 AIPHUI_API_KEY，model 是 gpt-6.1-sol，wire_api 是 responses。Windows 默认配置文件是 %USERPROFILE%\\.codex\\config.toml；Mac 终端默认配置文件是 ~/.codex/config.toml。",
-		"config.toml 只写 env_key = \"AIPHUI_API_KEY\"，不要把明文 Key 写进 config.toml。Windows 把 API Key 写入 User 级环境变量；Mac 终端把 API Key 写入当前 shell 环境并追加到 ~/.zshrc。用户是零代码新手，所以生成命令必须包含完整 Key，执行后也必须打印读取到的完整 AIPHUI_API_KEY，避免让用户手动替换占位符。",
-		"核心判断：只接 Codex 桌面 App 不一定必须安装 Codex CLI。Codex CLI 只是验证工具。CLI 能回复通常说明 AIPHUI API 大概率没问题；CLI 能回但桌面 App 不回，优先判断 App 没读到默认 config.toml、User 级环境变量、没有完全退出重启、当前目录不适合或 trust/sandbox 问题。",
-		"Windows 方案要兼容 PowerShell 5.1。优先生成单行命令；不要用 heredoc、@'...'@、复杂 if/else 或多层大括号。npm 命令用 npm.cmd，Codex 命令用 codex.cmd，不识别时再用 & \"$env:APPDATA\\npm\\codex.cmd\"。Mac 终端按官方 Codex 配置形态写 ~/.codex/config.toml，使用 [model_providers.aiphui] 和 env_key。",
+		"固定配置必须保持：provider id 是 aiphui，provider name 是 AIPHUI，base_url 是 https://api.aiphui.top/v1，model_catalog_url 是 https://api.aiphui.top/v1/models，features.api_key_model_discovery 必须为 true，model 是 gpt-6.1-sol，wire_api 是 responses。Codex 自定义供应商使用 auth.command 读取本地凭据文件，不使用 env_key 或 model_catalog_json。Windows 凭据文件是 %USERPROFILE%\\.codex\\aiphui_api_key；Mac 凭据文件是 ~/.codex/aiphui_api_key。Windows 默认配置文件是 %USERPROFILE%\\.codex\\config.toml；Mac 终端默认配置文件是 ~/.codex/config.toml。",
+		"不要把明文 Key 写进 config.toml、环境变量、shell 启动文件或助手回复。Windows 用 PowerShell 5.1 将 Key 写入用户 .codex 目录的 aiphui_api_key 文件，Mac 用 umask 077、chmod 600 保护 ~/.codex/aiphui_api_key。不要回显或打印完整 API Key。若用户明确要求检查 Key，只显示掩码并提示在令牌管理里重置已泄露的 Key。",
+		"核心判断：只接 Codex 桌面 App 不一定必须安装 Codex CLI。Codex CLI 只是验证工具。CLI 能回复通常说明 AIPHUI API 大概率没问题；CLI 能回但桌面 App 不回，优先判断 App 没读到默认 config.toml、本地凭据文件或 auth.command，没有完全退出重启，当前目录不适合，或存在 trust/sandbox 问题。",
+		"Windows 方案要兼容 PowerShell 5.1。优先生成单行命令；不要用 heredoc、@'...'@、复杂 if/else 或多层大括号。npm 命令用 npm.cmd，Codex 命令用 codex.cmd，不识别时再用 & \"$env:APPDATA\\npm\\codex.cmd\"。Windows 使用 powershell.exe 的 auth.command 读取 %USERPROFILE%\\.codex\\aiphui_api_key；Mac 使用 /bin/sh 的 auth.command 读取 ~/.codex/aiphui_api_key。两种配置都启用 [features] api_key_model_discovery = true，并设置 model_catalog_url = \"https://api.aiphui.top/v1/models\"。遇到 TLS 证书错误时先核对主机名，AIPHUI 正式域名为 api.aiphui.top；不要关闭证书校验。",
 		"默认工作目录：Windows 使用 C:\\codex-work，不要让用户在 C:\\Windows\\system32 里测试 Codex；Mac 使用 $HOME/codex-work。桌面 App 英文界面不影响接入，也不影响中文回复；不要承诺一定能切中文界面。",
 		"如果用户上传截图，先视觉识别：终端路径、是否处于 >>、红色报错、codex 版本号、config.toml 内容、Key 是否暴露、是否在 system32、node/npm 状态、wire_api/base_url/provider、Working、Trust directory、英文界面。回复顺序必须是：结论、截图依据、下一步最短命令或动作。",
 		"遇到 413、Payload Too Large 或 Content Too Large 时，必须明确说明请求体包含整段会话、图片、文件和 Base64 数据，不能原样重试；先新建任务或压缩上下文，并移除重复附件。Cloudflare 入口返回 HTML 413 时应用源站没有收到请求。",
@@ -819,15 +819,17 @@ func xingrenAssistantKnowledgeReply(message string, pageContext *xingrenAssistan
 	case xingrenAssistantContainsAny(text, "added 2 packages"):
 		return "结论：npm 已经把 Codex CLI 安装成功了。现在不是继续安装，而是找 codex.cmd。\n\n下一步执行：\n\n$env:Path=\"$env:Path;$env:APPDATA\\npm;C:\\Program Files\\nodejs\"\ncodex.cmd --version\n& \"$env:APPDATA\\npm\\codex.cmd\" --version\n\n如果版本号出来了，再进入工作目录测试：\n\nNew-Item -ItemType Directory -Path \"C:\\codex-work\" -Force | Out-Null\ncd C:\\codex-work\ncodex.cmd \"只回复 OK\""
 	case xingrenAssistantContainsAny(text, "config/batchwrite failed", "failed to set trust", "get-content", "writealltext", "$configpath", "空路径名", "参数 path", "trust directory"):
-		return "结论：这是配置或 trust 写入失败，不是 AIPHUI API 本身失败。常见原因是脚本乱序、$configPath 为空、中文用户目录 trust 写失败，或者在 Codex TUI 里写配置失败。\n\n下一步：不要继续在 TUI 里反复点。手动写 %USERPROFILE%\\.codex\\config.toml，并使用 C:\\codex-work。\n\n配置必须包含：\nmodel = \"gpt-6.1-sol\"\nmodel_provider = \"aiphui\"\n\n[model_providers.aiphui]\nname = \"AIPHUI\"\nbase_url = \"https://api.aiphui.top/v1\"\nenv_key = \"AIPHUI_API_KEY\"\nwire_api = \"responses\"\n\n[projects.\"C:\\\\codex-work\"]\ntrust_level = \"trusted\""
+		return "结论：这是配置或 trust 写入失败，不是 AIPHUI API 本身失败。常见原因是脚本乱序、$configPath 为空、中文用户目录 trust 写失败，或者在 Codex TUI 里写配置失败。\n\n下一步：不要继续在 TUI 里反复点。手动写 %USERPROFILE%\\.codex\\config.toml，并使用 C:\\codex-work。\n\n配置必须包含：\nmodel = \"gpt-6.1-sol\"\nmodel_provider = \"aiphui\"\n\n[features]\napi_key_model_discovery = true\n\n[model_providers.aiphui]\nname = \"AIPHUI\"\nbase_url = \"https://api.aiphui.top/v1\"\nmodel_catalog_url = \"https://api.aiphui.top/v1/models\"\nwire_api = \"responses\"\n\n[model_providers.aiphui.auth]\ncommand = \"powershell.exe\"\nargs = [\"-NoProfile\", \"-Command\", \"[Console]::Write((Get-Content -Raw (Join-Path $HOME '.codex/aiphui_api_key')).Trim())\"]\ntimeout_ms = 5000\nrefresh_interval_ms = 0\n\n[projects.\"C:\\\\codex-work\"]\ntrust_level = \"trusted\""
 	case xingrenAssistantContainsAny(text, "~/.codex/config.toml", ".zshrc", "$home/codex-work", "mac 终端", "mac终端"):
-		return "结论：Mac 终端接入 AIPHUI 时，按官方 Codex 配置形态走：用户级配置写 ~/.codex/config.toml，自定义供应商写 [model_providers.aiphui]，认证用 env_key = \"AIPHUI_API_KEY\"。\n\n下一步要确保三件事：\n1. 终端里能 echo 出完整 AIPHUI_API_KEY。\n2. ~/.codex/config.toml 里 base_url 是 https://api.aiphui.top/v1，wire_api 是 responses。\n3. 在 $HOME/codex-work 里运行 codex \"只回复 OK\"。\n\n如果 API Key 没读到，重新执行接入老师生成的完整 Mac 命令；它会把 Key 写进当前终端和 ~/.zshrc，并打印完整读取结果。"
+		return "结论：Mac 终端接入 AIPHUI 时，用户级配置写 ~/.codex/config.toml，自定义供应商使用 [model_providers.aiphui]，并由 auth.command 从 ~/.codex/aiphui_api_key 读取凭据。\n\n下一步要确保三件事：\n1. ~/.codex/aiphui_api_key 文件存在且权限为 600。\n2. ~/.codex/config.toml 含 model_catalog_url = \"https://api.aiphui.top/v1/models\" 和 api_key_model_discovery = true。\n3. 在 $HOME/codex-work 里运行 codex \"只回复 OK\"。\n\n如果认证失败，重新执行接入老师生成的 Mac 命令，它会安全写入凭据文件和在线目录配置。不要打印或发送完整 Key。"
 	case xingrenAssistantContainsAny(text, "wire_api = \"chat\"", "wire_api=chat", "model_provider = \"xingren\"", "[model_providers.xingren]", "--profile xingren"):
-		return "结论：这是旧模板或错误模板，不适合现在的 AIPHUI 标准接入。\n\n依据：AIPHUI 必须使用 model_provider=\"aiphui\"、[model_providers.aiphui]、wire_api=\"responses\"。不能再用 xingren、wire_api=\"chat\" 或 --profile xingren。\n\n下一步：覆盖写入标准配置，config.toml 里只保存 env_key，不写明文 Key。base_url 写 https://api.aiphui.top/v1。"
+		return "结论：这是旧模板或错误模板，不适合现在的 AIPHUI 标准接入。\n\n依据：AIPHUI 必须使用 model_provider=\"aiphui\"、[model_providers.aiphui]、wire_api=\"responses\" 和在线模型目录。不能再用 xingren、wire_api=\"chat\"、--profile xingren 或静态 model_catalog_json。\n\n下一步：重新生成标准配置。它会启用在线模型发现，并用 auth.command 从本地凭据文件读取 Key。不要把明文 Key 写进配置或回复。"
 	case xingrenAssistantContainsAny(text, "https://api.aiphui.top/v1/responses", "base_url = \"https://api.aiphui.top\"", "base_url=\"https://api.aiphui.top\"", "base_url 写错"):
 		return "结论：base_url 写错了。\n\nAIPHUI 的 Codex base_url 必须是：https://api.aiphui.top/v1\n\n不要写成 https://api.aiphui.top，也不要写成 https://api.aiphui.top/v1/responses。Codex 会自己拼 /responses。\n\n下一步：重新覆盖 config.toml，并确认 wire_api = \"responses\"。"
+	case xingrenAssistantContainsAny(text, "tls", "ssl_error", "certificate verify", "证书验证失败", "证书校验失败"):
+		return "结论：先核对主机名。AIPHUI 正式入口是 https://api.aiphui.top/v1，模型目录是 https://api.aiphui.top/v1/models。截图里的 api.aihui.top 与正式域名不一致。\n\n下一步：重新生成在线目录配置并运行一次迁移命令。不要关闭 TLS 证书校验，也不要使用 curl -k 或跳过证书验证。如果正式域名仍报证书错误，保留完整错误文字，检查当前网络、代理和系统证书链。"
 	case xingrenAssistantContainsAny(text, "cli 能回", "cli能回", "桌面 app 不回", "桌面app不回", "桌面 app 没回复", "app 不回复", "api 没写入", "api没写入"):
-		return "结论：如果 CLI 或 /v1/responses 能回复 OK，AIPHUI API 大概率没问题。桌面 App 不回复时，优先判断为 App 没读到默认 config.toml、User 级环境变量，或没有完全退出重启。\n\n下一步按顺序做：\n1. 完全退出 Codex 桌面 App，包括任务栏托盘。\n2. 重新打开 App。\n3. 使用 C:\\codex-work，不要在 C:\\Windows\\system32 测试。\n4. 选择 Local，发送“只回复 OK”。\n5. 还不行就重启 Windows。\n\n不要重复覆盖已经正确写入的配置。"
+		return "结论：如果 CLI 或 /v1/responses 能回复 OK，AIPHUI API 大概率没问题。桌面 App 不回复时，优先判断为 App 没读到默认 config.toml、本地凭据文件或 auth.command，或没有完全退出重启。\n\n下一步按顺序做：\n1. 完全退出 Codex 桌面 App，包括任务栏托盘。\n2. 重新打开 App。\n3. 使用 C:\\codex-work，不要在 C:\\Windows\\system32 测试。\n4. 选择 Local，发送“只回复 OK”。\n5. 还不行就重启 Windows。\n\n不要重复覆盖已经正确写入的配置。"
 	case xingrenAssistantContainsAny(text, "working", "一直 working", "卡在 working"):
 		return "结论：Codex App 一直 Working，优先查配置读取、Key 权限、当前目录和 trust/sandbox，不要先重装一堆东西。\n\n下一步最短路径：先在 PowerShell 直接测试 /v1/responses。如果能返回 OK，再完全退出 App、重启，选择 C:\\codex-work 和 Local，发送“只回复 OK”。\n\n如果 PowerShell 也失败，再按状态码处理：401 查 Key，403 查模型权限/余额，404 查 base_url，timeout 查网络和代理。"
 	case xingrenAssistantContainsAny(text, "c:\\windows\\system32", "system32"):
@@ -835,9 +837,9 @@ func xingrenAssistantKnowledgeReply(message string, pageContext *xingrenAssistan
 	case xingrenAssistantContainsAny(text, "英文界面", "english ui", "切中文", "英文版"):
 		return "结论：Codex 桌面 App 英文界面不影响 AIPHUI 接入，也不影响中文回复。\n\n目前不要承诺 App 一定能切中文界面。下一步在对话里输入：以后全部用中文回复我。\n\n如果你要长期固定中文回复，可以在项目里的 AGENTS.md 写中文回复偏好。"
 	case regexp.MustCompile(`(?i)sk-[A-Za-z0-9._\-]{12,}`).MatchString(message):
-		return "结论：你发来的内容里像是露出了完整 API Key。\n\n接入老师生成命令时可以打印完整 Key，方便你核对；但不要把完整 Key 发到公开群、公开截图或不可信页面。测试完成后如果担心外泄，到令牌管理删除或重置这枚 Key。\n\n接入配置仍然应该把 Key 写到环境变量 AIPHUI_API_KEY，config.toml 只保存 env_key。"
+		return "结论：你发来的内容里像是露出了完整 API Key。\n\n不要在回复、截图或公开群里传播完整 Key。请到令牌管理删除或重置这枚 Key，再重新生成配置。Codex 配置通过 auth.command 从本地凭据文件读取 Key，不会把 Key 写进 config.toml。"
 	case strings.Contains(messageText, "401"):
-		return "结论：401 通常是 Key 没传对、复制多了空格、令牌被禁用，或客户端没正确发送 Authorization。\n\n下一步：重新写入 AIPHUI_API_KEY，然后跑 /v1/responses 测试。测试命令要打印完整读取到的 AIPHUI_API_KEY，方便核对是否多空格或没读到。\n\n如果终端能回但桌面 App 不回，重启 Codex App 或系统。"
+		return "结论：401 通常是凭据文件缺失、Key 错误、令牌被禁用，或客户端没正确发送 Authorization。\n\n下一步：重新执行接入老师生成的配置命令，再运行“测试 AIPHUI API”。命令会从本地凭据文件读取 Key，不会打印完整 Key。\n\n如果终端测试成功但桌面 App 仍无法使用，完全退出并重开 Codex。"
 	case strings.Contains(messageText, "403"):
 		return "结论：403 通常表示 Key 能读到，但模型权限、分组、套餐或余额不允许访问 gpt-6.1-sol。\n\n下一步：检查令牌是否允许 gpt-6.1-sol、账号余额和分组权限。权限修好后再跑 /v1/responses 测试。"
 	case strings.Contains(messageText, "404"):
@@ -974,7 +976,7 @@ func xingrenAssistantUserMessage(message string, screenshot *xingrenAssistantScr
 		"content": []map[string]any{
 			{
 				"type": "text",
-				"text": message + "\n\n用户上传了一张报错截图。请先识别截图里可见错误，再给下一步操作和常见问题修复方案。如果截图里露出完整 API Key，要提醒公开传播前遮住，必要时重置；但接入命令本身允许打印完整读取到的 AIPHUI_API_KEY，方便零代码用户核对。",
+				"text": message + "\n\n用户上传了一张报错截图。请先识别截图里可见错误，再给下一步操作和常见问题修复方案。如果截图里露出完整 API Key，要提醒用户立即到令牌管理重置；接入命令和测试输出都不要回显完整 Key。",
 			},
 			{
 				"type": "image_url",
@@ -991,7 +993,7 @@ func xingrenAssistantScreenshotFallbackReply(message string) string {
 	if clean == "" {
 		clean = "这张截图里的报错"
 	}
-	return "我已经收到截图，但图片识别模型这次响应超时了。\n\n我先按你描述的“" + clean + "”给你排查。\n\n下一步先做这 4 件事：\n1. 如果截图里露出了完整 API Key，公开传播前要遮住；已经外泄就到令牌管理重置或删除旧 Key。\n2. Windows 桌面 App 接入时，确认用户环境变量是 AIPHUI_API_KEY，配置文件在 %USERPROFILE%\\.codex\\config.toml；Mac 终端接入时，确认 ~/.codex/config.toml 和 ~/.zshrc。\n3. config.toml 里 provider 段必须写 [model_providers.aiphui]，base_url 写 https://api.aiphui.top/v1，wire_api 写 responses，不要把 base_url 写到 /responses。\n4. 终端测试命令要打印完整读取到的 AIPHUI_API_KEY，确认格式没错后再测试“只回复 OK”。\n\n常见问题：\n401：Key 没读到、Key 写错、复制多了空格或令牌被禁用。重新创建 Key，并打印读取到的 AIPHUI_API_KEY 检查。\n403：Key 能读到，但模型权限、分组或余额不足。检查令牌是否允许 gpt-6.1-sol。\n404：base_url 写错，通常是误写成 /v1/responses。\ntimeout：先在终端里跑 /v1/responses 连通性检查；如果终端能回但桌面 App 不回，重启 Codex 或系统。\n\n你可以再上传一张只裁剪报错区域的清晰截图，或者直接把错误代码和报错文字发我，我继续带你修。"
+	return "我已经收到截图，但图片识别模型这次响应超时了。\n\n我先按你描述的“" + clean + "”给你排查。\n\n下一步先做这 4 件事：\n1. 如果截图里露出了完整 API Key，立即到令牌管理重置或删除旧 Key。\n2. Windows 桌面 App 配置文件在 %USERPROFILE%\\.codex\\config.toml，凭据文件在 %USERPROFILE%\\.codex\\aiphui_api_key；Mac 终端配置文件在 ~/.codex/config.toml，凭据文件在 ~/.codex/aiphui_api_key。\n3. config.toml 里 provider 段必须写 [model_providers.aiphui]，base_url 写 https://api.aiphui.top/v1，model_catalog_url 写 https://api.aiphui.top/v1/models，wire_api 写 responses。\n4. 确认配置启用了 api_key_model_discovery，并由 auth.command 读取凭据文件，再测试“只回复 OK”。不要打印完整 API Key。\n\n常见问题：\n401：凭据文件缺失、Key 错误或令牌被禁用。重新生成 Key 和配置，不要输出完整 Key。\n403：Key 可用，但模型权限、分组或余额不足。检查令牌是否允许 gpt-6.1-sol。\n404：base_url 写错，通常是误写成 /v1/responses。\ntimeout：先在终端里跑 /v1/responses 连通性检查；如果终端能回但桌面 App 不回，重启 Codex 或系统。\n\n你可以再上传一张只裁剪报错区域的清晰截图，或者直接把错误代码和报错文字发我，我继续带你修。"
 }
 
 func xingrenAssistantCleanContextList(items []string, maxItems int, maxEach int) []string {

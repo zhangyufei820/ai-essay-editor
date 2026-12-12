@@ -122,6 +122,11 @@ class ReleaseNewApiTest(unittest.TestCase):
         self.assertIn('"--mode",\n                "responses"', release_core)
         self.assertIn('PUBLIC_API_BASE_URL=https://api.aiphui.top', release_core)
 
+    def test_release_runs_codex_onboarding_configuration_tests(self) -> None:
+        release_core = MODULE_PATH.read_text(encoding="utf-8")
+        self.assertIn("xingren-api-onboarding-assistant.test.cjs", release_core)
+        self.assertIn('run(["node", "--test", str(onboarding_test)]', release_core)
+
     def test_release_syncs_manifest_pinned_codex_entry_guard(self) -> None:
         self.assertIn("scripts/codex_entry_guard.sh", MODULE.GOVERNANCE_FILES)
 
