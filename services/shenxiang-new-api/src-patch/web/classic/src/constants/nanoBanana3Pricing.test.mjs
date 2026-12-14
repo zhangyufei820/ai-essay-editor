@@ -6,6 +6,7 @@ import {
   NANO_BANANA_3_MODEL,
   NANO_BANANA_3_OUTPUT_CNY,
 } from './nanoBanana3Pricing.js';
+import * as specialImagePricing from './specialImagePricing.js';
 import * as tuziMediaPricing from './tuziMediaPricing.js';
 
 import {
@@ -81,14 +82,17 @@ function loadMediaPricingHelpers() {
     {
       NANO_BANANA_3_MODEL,
       NANO_BANANA_3_OUTPUT_CNY,
+      ...specialImagePricing,
       ...tuziMediaPricing,
     },
   );
 }
 
-test('Tuzi media prices are fixed CNY retail values across every group', () => {
+test('Media prices are fixed CNY retail values across every group', () => {
   const { calculateModelPrice, getModelPriceItems } = loadMediaPricingHelpers();
   for (const [model, price, unit] of [
+    ['gpt-image-2.5-special', '¥0.12', '张'],
+    ['gpt-image-2.6-special', '¥0.12', '张'],
     [tuziMediaPricing.FLUX_31_MODEL, '¥0.165', '张'],
     [tuziMediaPricing.MAGI_2_MODEL, '¥0.616', '秒'],
   ]) {
