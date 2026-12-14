@@ -82,7 +82,15 @@ body.mp-route-active
   .mp-gallery-filters
   button[aria-pressed='true'] {
   background: var(--mp-accent-soft);
-  color: var(--mp-accent-primary);
+  color: var(--mp-accent-contrast);
+}
+body.mp-route-active
+  .mp-page
+  .mp-collection-tools
+  .mp-gallery-filters
+  button[aria-pressed='true']
+  span {
+  color: inherit;
 }
 .mp-collection-actions button:disabled {
   cursor: default;
@@ -90,17 +98,22 @@ body.mp-route-active
 }
 .mp-artworks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
 }
 .mp-artwork {
   position: relative;
   min-width: 0;
+  width: 100%;
   aspect-ratio: 1.25;
-  max-height: max(160px, calc((100dvh - 264px) / 3));
   border-radius: 15px;
   background: var(--mp-bg-preview);
   isolation: isolate;
+}
+@media (min-width: 621px) {
+  .mp-artworks:has(> :nth-child(4)) .mp-artwork {
+    max-height: max(160px, calc((100dvh - 264px) / 3));
+  }
 }
 .mp-artwork-open {
   position: absolute;
@@ -125,6 +138,36 @@ body.mp-route-active
   object-fit: cover;
   object-position: center;
   background: var(--mp-bg-preview);
+}
+/* A single work sets its own frame from the media's intrinsic dimensions. */
+.mp-artwork:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: auto;
+  min-width: min(160px, 100%);
+  max-width: 100%;
+  aspect-ratio: auto;
+  box-shadow: var(--mp-shadow-card);
+}
+.mp-artwork:only-child .mp-artwork-open {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  height: auto;
+  min-height: 132px;
+}
+.mp-artwork:only-child .mp-artwork-open :is(img, video) {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: clamp(320px, 100dvh - 330px, 740px);
+  object-fit: contain;
+}
+.mp-artwork:only-child .mp-artwork-failed {
+  width: 440px;
+  max-width: 100%;
+  min-height: 240px;
 }
 .mp-artwork-caption {
   position: absolute;
@@ -162,6 +205,9 @@ body.mp-route-active
   gap: 6px;
   font-size: 13px;
   color: var(--mp-text-secondary);
+}
+.mp-artwork-failed {
+  color: #f3f3ef;
 }
 .mp-artwork-check,
 .mp-artwork-save {
@@ -222,7 +268,7 @@ body.mp-route-active
 }
 .mp-detail-download {
   color: var(--mp-text-on-accent);
-  background: var(--mp-accent-primary);
+  background: var(--mp-accent-primary-solid);
   padding-inline: 15px;
 }
 #mp-result-detail .mp-result-inspector {
@@ -279,7 +325,6 @@ body.mp-route-active
   }
   .mp-artwork {
     aspect-ratio: 1;
-    max-height: none;
     border-radius: 12px;
   }
   .mp-artwork-caption {

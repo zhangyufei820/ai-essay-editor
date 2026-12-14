@@ -47,7 +47,7 @@ const requiredClassicOnlyMarkers = {
   mediaPromptLimitProp: 'activeVideoModel.promptMaxLength || MEDIA_PROMPT_MAX_LENGTH',
   moon25Video: "value: 'moon-video-2.5-480p'",
   moon25B720Video: "value: 'moon-video-2.5-720p'",
-  promptTextareaMaxLength: 'maxLength={promptLimit}',
+  promptTextareaMaxLength: 'promptMaxLength={promptLimit}',
   discountImage2StableLabel: "statusLabel: '稳定'",
   discountImage2TierPriceLabel: '1K ¥0.06 / 2K ¥0.09 / 4K ¥0.13',
   compactModelOptionLabel: 'function modelOptionDisplayLabel(model)',

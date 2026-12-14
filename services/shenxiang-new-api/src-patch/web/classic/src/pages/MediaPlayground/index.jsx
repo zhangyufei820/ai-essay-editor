@@ -576,8 +576,9 @@ const IMAGE_MODELS = [
 ];
 
 function modelOptionDisplayLabel(model) {
-  const tags = [model.statusLabel, model.priceLabel].filter(Boolean);
-  return tags.length ? `${model.label} · ${tags.join(' · ')}` : model.label;
+  return model.statusLabel
+    ? `${model.label} · ${model.statusLabel}`
+    : model.label;
 }
 
 function toModelSelectOptions(models) {
@@ -3333,6 +3334,9 @@ function NativeSelect({
         optionList={options}
         onChange={onChange}
         disabled={disabled}
+        getPopupContainer={() =>
+          document.querySelector('.mp-page') || document.body
+        }
         dropdownClassName='mp-select-dropdown'
         style={{ width: '100%' }}
       />
@@ -7168,6 +7172,25 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
           message: taskMessage || t('任务已提交，等待生成结果。'),
         }
       : null);
+  useEffect(() => {
+    if (
+      (!submitting && !videoPolling) ||
+      !window.matchMedia?.('(max-width: 860px)').matches
+    ) {
+      return undefined;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .querySelector(
+          '.mp-inspector[data-busy="true"] .mp-queue-card.is-current',
+        )
+        ?.scrollIntoView({
+          block: 'center',
+          behavior: getWorkbenchScrollBehavior(),
+        });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [submitting, videoPolling]);
   const queueItems = liveQueueTasks.filter(
     (item) => item.id !== activeQueueItem?.id,
   );
@@ -7503,7 +7526,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                         ? undefined
                         : `${studioFrame.example.thumbnail} 272w, ${studioFrame.example.medium} ${studioFrame.example.mediumWidth}w, ${studioFrame.example.retina} ${studioFrame.example.retinaWidth}w, ${studioFrame.example.image} 1440w`
                     }
-                    sizes='(max-width: 979px) calc(100vw - 24px), 1px'
+                    sizes='30px'
                     alt=''
                   />
                   <span>
@@ -7761,13 +7784,27 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                     <div
                       className='mp-control-bar'
                       role='group'
-                      aria-label={t('创作控制条')}
+                      aria-label={t('生成参数')}
                     >
                       <div className='mp-control-bar-title'>
-                        <SectionTitle>{t('生成参数')}</SectionTitle>
                         <span>
-                          {workflowLabel} · {outputSpec}
+                          <strong>{workflowLabel}</strong> · {outputSpec}
                         </span>
+                        {(!fixedMediaParameters || happyWanSelected) && (
+                          <Button
+                            theme='borderless'
+                            type='tertiary'
+                            className='mp-advanced-toggle mp-btn-ghost'
+                            aria-expanded={showAdvancedParams}
+                            onClick={() =>
+                              setShowAdvancedParams((value) => !value)
+                            }
+                          >
+                            <SlidersHorizontal size={15} aria-hidden />
+                            {showAdvancedParams ? t('收起高级') : t('高级设置')}
+                            <ChevronDown size={14} aria-hidden />
+                          </Button>
+                        )}
                       </div>
                       <div className='mp-control-grid'>
                         {mode === 'video' &&
@@ -7873,21 +7910,6 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                             <span>{t('格式')}</span>
                             <strong>{formatLabel}</strong>
                           </div>
-                        )}
-                        {(!fixedMediaParameters || happyWanSelected) && (
-                          <Button
-                            theme='borderless'
-                            type='tertiary'
-                            className='mp-advanced-toggle mp-btn-ghost'
-                            aria-expanded={showAdvancedParams}
-                            onClick={() =>
-                              setShowAdvancedParams((value) => !value)
-                            }
-                          >
-                            <SlidersHorizontal size={15} aria-hidden />
-                            {showAdvancedParams ? t('收起高级') : t('高级设置')}
-                            <ChevronDown size={14} aria-hidden />
-                          </Button>
                         )}
                       </div>
                     </div>
