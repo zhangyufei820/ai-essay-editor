@@ -3513,6 +3513,12 @@ body.mp-route-active .mp-page [role='button']:focus-visible {
     gap: 18px;
   }
 
+  body.mp-route-active .mp-page .mp-workbench,
+  body.mp-route-active .mp-page .mp-workbench.is-specialty {
+    grid-template-areas: 'inspector' 'canvas' !important;
+    gap: 18px;
+  }
+
   body.mp-route-active .mp-page .mp-workbench-topbar {
     grid-template-columns: 38px minmax(0, 1fr) auto;
     grid-template-areas: 'home title teacher' 'tools tools tools';
@@ -3602,7 +3608,7 @@ body.mp-route-active .mp-page [role='button']:focus-visible {
   }
 
   body.mp-route-active .mp-page .mp-inspector > .mp-studio-framing {
-    height: clamp(368px, 114vw, 560px);
+    height: clamp(250px, 82vw, 330px);
     min-height: 0;
     border-radius: 16px;
   }

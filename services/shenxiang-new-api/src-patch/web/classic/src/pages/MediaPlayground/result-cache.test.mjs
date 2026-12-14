@@ -23,7 +23,7 @@ function cache(legacy, get) {
   );
   const api = runInNewContext(
     `${constants}${helpers}
-     ({ restoreStoredResults, restoreLegacyResults, persistResults, mergeRestoredResults })`,
+     ({ restoreStoredResults, restoreLegacyResults, persistResults, mergeRestoredResults, unexpiredMediaResults, MEDIA_RESULT_TTL_MS })`,
     { window: { localStorage }, API: { get }, SEEDREAM_MODEL },
   );
   return { ...api, contents };
@@ -119,7 +119,7 @@ test('an incomplete history cannot finalize a partial import and is retryable', 
 test('expired, untraceable and server-restored entries require no history request', async () => {
   const store = cache(
     [
-      { ...card('expired'), createdAt: Date.now() - 72 * 3600000 },
+      { ...card('expired'), createdAt: Date.now() - 73 * 3600000 },
       { ...card('seedream'), model: SEEDREAM_MODEL },
       { ...card('direct-1', 'video'), taskId: '' },
     ],
@@ -128,5 +128,58 @@ test('expired, untraceable and server-restored entries require no history reques
   assert.equal(
     (await store.restoreLegacyResults(1, new AbortController().signal)).length,
     0,
+  );
+});
+
+test('72-hour result window filters local storage and legacy history', async () => {
+  const older = {
+    ...card('older'),
+    createdAt: Date.now() - 73 * 3600000,
+  };
+  const recent = {
+    ...card('recent'),
+    createdAt: Date.now() - 71 * 3600000,
+  };
+  const store = cache([older, recent], () => page([task('recent')]));
+
+  store.persistResults(1, [older, recent], false, {});
+  assert.deepEqual(ids(store.restoreStoredResults(1).items), ['image-recent']);
+  assert.deepEqual(
+    ids(await store.restoreLegacyResults(1, new AbortController().signal)),
+    ['image-recent'],
+  );
+  assert.deepEqual(
+    ids(
+      store.mergeRestoredResults(
+        [],
+        [older, recent],
+        {},
+      ),
+    ),
+    ['image-recent'],
+  );
+});
+
+test('the 72-hour result window expires at its exact boundary', () => {
+  const store = cache([]);
+  const now = Date.now();
+  const withinWindow = { ...card('within'), createdAt: now - 71 * 3600000 };
+  const atBoundary = {
+    ...card('boundary'),
+    createdAt: now - store.MEDIA_RESULT_TTL_MS,
+  };
+  const beyondWindow = {
+    ...card('beyond'),
+    createdAt: now - store.MEDIA_RESULT_TTL_MS - 1,
+  };
+
+  assert.deepEqual(
+    ids(
+      store.unexpiredMediaResults(
+        [withinWindow, atBoundary, beyondWindow],
+        now,
+      ),
+    ),
+    ['image-within'],
   );
 });

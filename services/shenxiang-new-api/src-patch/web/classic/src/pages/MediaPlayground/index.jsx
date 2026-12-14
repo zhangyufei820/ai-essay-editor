@@ -1942,17 +1942,23 @@ function isPersistentMediaURL(url) {
   return url.startsWith('/') || /^https?:\/\//i.test(url);
 }
 
-function recentMediaResults(items) {
+function unexpiredMediaResults(items, now = Date.now()) {
   if (!Array.isArray(items)) return [];
-  const now = Date.now();
   return items.filter(
     (item) =>
-      typeof item?.id === 'string' &&
+      Number.isFinite(item?.createdAt) &&
+      now - item.createdAt < MEDIA_RESULT_TTL_MS,
+  );
+}
+
+function recentMediaResults(items, now = Date.now()) {
+  if (!Array.isArray(items)) return [];
+  return unexpiredMediaResults(items, now).filter(
+    (item) =>
+      typeof item.id === 'string' &&
       item.id &&
       item.model !== SEEDREAM_MODEL &&
       ['image', 'video'].includes(item.kind) &&
-      Number.isFinite(item.createdAt) &&
-      now - item.createdAt < MEDIA_RESULT_TTL_MS &&
       isPersistentMediaURL(item.cachedUrl || item.url),
   );
 }
@@ -2067,10 +2073,14 @@ async function restoreLegacyResults(userId, signal) {
 }
 
 function mergeRestoredResults(current, previous, removed) {
-  const ids = new Set(current.map((item) => item.id));
+  const recentCurrent = unexpiredMediaResults(current);
+  const recentPrevious = unexpiredMediaResults(previous);
+  const ids = new Set(recentCurrent.map((item) => item.id));
   return [
-    ...current,
-    ...previous.filter((item) => !ids.has(item.id) && !removed[item.id]),
+    ...recentCurrent,
+    ...recentPrevious.filter(
+      (item) => !ids.has(item.id) && !removed[item.id],
+    ),
   ];
 }
 
@@ -5038,6 +5048,22 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   useEffect(() => {
     persistResults(userId, results, legacyMigrated, removedResults.current);
   }, [userId, results, legacyMigrated]);
+
+  useEffect(() => {
+    if (!results.length) return undefined;
+    const now = Date.now();
+    const nextExpiry = Math.min(
+      ...results.map((item) =>
+        Number.isFinite(item?.createdAt)
+          ? item.createdAt + MEDIA_RESULT_TTL_MS
+          : now,
+      ),
+    );
+    const timer = window.setTimeout(() => {
+      setResults((current) => unexpiredMediaResults(current));
+    }, Math.max(0, nextExpiry - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [results]);
 
   useEffect(() => {
     if ((!submitting && !videoPolling) || !submitStartedAt) {
