@@ -994,8 +994,7 @@ def request_messages(base_url: str, api_key: str, model: str) -> dict[str, Any]:
             "model": model,
             "messages": [{"role": "user", "content": "Reply with OK only."}],
             "stream": True,
-            "max_tokens": 4,
-            "temperature": 0,
+            "max_tokens": 64,
         },
         ensure_ascii=False,
     ).encode("utf-8")

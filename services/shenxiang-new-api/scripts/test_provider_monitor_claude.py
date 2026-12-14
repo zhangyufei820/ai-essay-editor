@@ -97,6 +97,7 @@ class ProviderMonitorClaudeTest(unittest.TestCase):
         self.assertEqual(headers["x-api-key"], "test-secret")
         self.assertEqual(headers["anthropic-version"], "2023-06-01")
         self.assertEqual(body["model"], "claude-sonnet-5")
+        self.assertNotIn("temperature", body)
         self.assertTrue(body["stream"])
         self.assertTrue(result["ok"])
 

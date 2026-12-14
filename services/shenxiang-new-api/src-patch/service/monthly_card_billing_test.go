@@ -157,6 +157,8 @@ func TestMonthlyCardClaudeAndGeminiSettleMarketplaceQuotaOnTheMonthlyCard(t *tes
 		{"codex_auto", "subscription_first", ClaudeKiroStablePricingGroupName, model.CodexAutoTokenName, "claude-opus-5-5"},
 		{"native_claude", "monthly_card_and_wallet", ClaudeExternalPricingGroupName, SystemClaudeTokenName, "claude-sonnet-4-6"},
 		{"monthly_card_key", "wallet_only", ClaudeKiroStablePricingGroupName, MonthlyCardTokenName, "claude-fable-5-1"},
+		{"fable52_auto", "subscription_first", ClaudeKiroStablePricingGroupName, model.CodexAutoTokenName, "claude-fable-5-2"},
+		{"fable52_card", "wallet_only", ClaudeKiroStablePricingGroupName, MonthlyCardTokenName, "claude-fable-5-2"},
 		{"gemini_neon", "subscription_first", "default", model.CodexAutoTokenName, "gemini-4-neon"},
 		{"gemini_hydrogen", "monthly_card_and_wallet", "discount", model.CodexAutoTokenName, "gemini-4-hydrogen"},
 		{"gemini_flash_38", "wallet_only", "default", MonthlyCardTokenName, "gemini-3.8-flash"},

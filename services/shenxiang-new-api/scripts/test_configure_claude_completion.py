@@ -7,6 +7,42 @@ import configure_claude_completion as completion
 
 
 class ConfigureClaudeCompletionTest(unittest.TestCase):
+    def test_aihub_fallback_is_preserved_without_promotion_or_reactivation(self) -> None:
+        sync = completion.sync
+        tag = sync.AIHUB_CLAUDE_TAG
+        models = sync.AIHUB_CLAUDE_MODELS
+        self.assertEqual(len(models), 8)
+        self.assertEqual(set(models), set(sync.CLAUDE_STABLE_PRICES))
+        self.assertTrue(set(models).issubset(sync.CLAUDE_ALLOWED_MODELS))
+        self.assertIn(tag, sync.CLAUDE_CHANNEL_TAGS_BY_GROUP["kiro-stable"])
+        for route in CODEX_CLAUDE_ROUTES:
+            if route.channel_tag == tag:
+                self.assertEqual((route.group, route.channel_type, route.protocol), ("kiro-stable", 1, "messages"))
+
+        channels = [["280", ",".join(models), "-20", "100", tag, "kiro-stable"]]
+        with (
+            patch.object(sync, "active_groups", return_value=["default", "kiro-stable"]),
+            patch.object(sync, "monitor_disabled_ability_pairs", return_value=set()),
+            patch.object(sync, "banana3_channel_state", return_value=(0, "absent")),
+            patch.object(sync, "flux31_channel_state", return_value=(0, "absent")),
+            patch.object(sync, "mysql", side_effect=[channels, [[model] for model in models], []]) as query,
+            patch.object(sync, "mysql_exec") as write,
+        ):
+            sync.sync_abilities()
+            sync.prefer_aihub_routes(apply=True)
+
+        sql = write.call_args.args[0]
+        self.assertNotIn("SELECT 'kiro-stable', 'claude-", sql)
+        guard = next(line for line in sql.splitlines() if f"WHERE c.tag = '{tag}' AND NOT (" in line)
+        self.assertIn("c.type = 1", guard)
+        self.assertIn("c.model_mapping", guard)
+        for model in models:
+            self.assertIn(f"'{model}'", guard)
+        exclusive = next(line for line in sql.splitlines() if line.startswith("UPDATE abilities SET enabled = 0 WHERE model IN (") and "claude-opus-5-5" in line)
+        self.assertIn(tag, exclusive)
+        eligible = query.call_args.args[0].split("fallback_priorities AS", 1)[0]
+        self.assertIn(f"COALESCE(c.tag, '') <> '{tag}'", eligible)
+
     def test_route_selection_contains_only_approved_model_sources(self) -> None:
         tags = completion.selected_routes([])
         self.assertEqual(

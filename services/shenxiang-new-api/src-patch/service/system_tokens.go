@@ -61,6 +61,7 @@ func PublicClaudeTokenModels(group string) ([]string, bool) {
 		return []string{
 			"claude-fable-5",
 			"claude-fable-5-1",
+			"claude-fable-5-2",
 			"claude-haiku-4-5-20251001",
 			"claude-opus-4-5-20251101",
 			"claude-opus-4-6",
