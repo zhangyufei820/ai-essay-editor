@@ -26,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaypkg "github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 
@@ -140,7 +141,7 @@ func retrySeedreamResultDelivery(now time.Time) {
 	}
 	err := model.DB.Where("platform = ? AND status = ? AND quota > 0 AND updated_at < ?",
 		constant.TaskPlatformPlaygroundImage, model.TaskStatusInProgress, now.Add(-time.Minute).Unix()).
-		Where(modelName+" = ?", dto.Seedream55Model).
+		Where(modelName+" IN ?", []string{dto.Seedream55Model, dto.QunaImage25Model, dto.QunaImage26Model}).
 		Order("updated_at, id").Limit(10).Find(&tasks).Error
 	if err != nil {
 		common.SysError("failed to find interrupted image deliveries: " + err.Error())
@@ -149,7 +150,7 @@ func retrySeedreamResultDelivery(now time.Time) {
 	for i := range tasks {
 		task := &tasks[i]
 		var payload playgroundImageTaskPayload
-		if task.GetData(&payload) != nil || payload.Model != dto.Seedream55Model ||
+		if task.GetData(&payload) != nil || !service.UsesDeliveryBasedImageBilling(payload.Model) ||
 			payload.RequestFile == "" {
 			continue
 		}
@@ -158,7 +159,11 @@ func retrySeedreamResultDelivery(now time.Time) {
 		if payload.ActualQuota > 0 && err == nil && json.Unmarshal(raw, &response) == nil && len(response.Data) > 0 {
 			gopool.Go(func() { finishSeedreamImageTask(task, &response, http.StatusOK, payload.ActualQuota) })
 		} else if payload.DeadlineAt > 0 && now.Unix() > payload.DeadlineAt+int64(15*time.Minute/time.Second) {
-			markSeedreamImageTaskPending(task)
+			if dto.IsQunaImageModel(payload.Model) {
+				markPlaygroundImageTaskFailure(task, "图片结果未能交付，请重新提交。")
+			} else {
+				markSeedreamImageTaskPending(task)
+			}
 		}
 	}
 }
@@ -240,13 +245,15 @@ func recoverInterruptedPlaygroundImageTaskOnStartup(task *model.Task) bool {
 	}
 	var payload playgroundImageTaskPayload
 	_ = task.GetData(&payload)
-	if payload.Model == dto.Seedream55Model && task.Status == model.TaskStatusInProgress {
+	if service.UsesDeliveryBasedImageBilling(payload.Model) && task.Status == model.TaskStatusInProgress {
 		var response dto.ImageResponse
 		body, err := os.ReadFile(payload.RequestFile + ".outputs")
 		if err != nil || json.Unmarshal(body, &response) != nil || len(response.Data) == 0 {
-			if task.Quota > 0 {
+			if payload.Model == dto.Seedream55Model && task.Quota > 0 {
 				return markSeedreamImageTaskPending(task)
 			}
+			// Once claimed, a special image task could have reached the provider.
+			// Startup may resume delivery of its verified output, but never its POST.
 			return false
 		}
 		gopool.Go(func() { finishSeedreamImageTask(task, &response, http.StatusOK, payload.ActualQuota) })
@@ -471,6 +478,12 @@ func createImageTask(c *gin.Context, openAICompat bool) {
 				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid stored image request"})
 				return
 			}
+		}
+	}
+	if dto.IsQunaImageModel(imageReq.Model) {
+		if err := helper.ValidateQunaImageRequest(c, &imageReq, relayconstant.Path2RelayMode(path)); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+			return
 		}
 	}
 	if imageReq.Model == dto.Flux31Model {
@@ -1357,7 +1370,7 @@ func runPlaygroundImageTask(taskID string, userID int, username string, role int
 	}
 	capture.Response = &response
 
-	if payload.Model == dto.Seedream55Model {
+	if service.UsesDeliveryBasedImageBilling(payload.Model) {
 		// A restart during media transfer may resume this exact response, never another generation.
 		if err := saveSeedreamImageTaskResponse(payload.RequestFile, responseBody); err != nil {
 			logger.LogError(relayCtx, "failed to checkpoint generated images for task "+taskID)
@@ -1477,7 +1490,7 @@ func canRetryPlaygroundImageTaskFailure(payload *playgroundImageTaskPayload, tas
 	if payload == nil || strings.TrimSpace(payload.RequestFile) == "" {
 		return false
 	}
-	if payload.ActualQuota > 0 || taskQuota > 0 {
+	if dto.IsQunaImageModel(payload.Model) || payload.ActualQuota > 0 || taskQuota > 0 {
 		return false
 	}
 	maxRetries := playgroundImageTaskRetryTimes()
@@ -1897,7 +1910,7 @@ func capturePlaygroundImageTaskBilling(taskID string, actualQuota int, info *rel
 	if err != nil || !exists || task == nil {
 		return
 	}
-	if info == nil || info.OriginModelName != dto.Seedream55Model {
+	if info == nil || !service.UsesDeliveryBasedImageBilling(info.OriginModelName) {
 		task.Quota = actualQuota
 	}
 	if info != nil {
@@ -1905,7 +1918,7 @@ func capturePlaygroundImageTaskBilling(taskID string, actualQuota int, info *rel
 		task.Group = truncatePlaygroundText(info.UsingGroup, 50)
 		task.PrivateData.BillingSource = info.BillingSource
 		task.PrivateData.SubscriptionId = info.SubscriptionId
-		if info.OriginModelName != dto.Seedream55Model {
+		if !service.UsesDeliveryBasedImageBilling(info.OriginModelName) {
 			task.PrivateData.TokenId = info.TokenId
 		}
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
@@ -1957,7 +1970,7 @@ func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *pla
 		if encoded == "" {
 			return nil, errors.New("image task returned no image url")
 		}
-		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model {
+		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model || dto.IsQunaImageModel(payload.Model) {
 			// Stream the validated image to its final cache file. Constructing a
 			// data URL for an 8K PNG would copy the entire base64 image again.
 			ext := ".png"
@@ -1991,7 +2004,7 @@ func markPlaygroundImageTaskSuccess(task *model.Task, item *playgroundMediaItem,
 	payload.RequestFile = ""
 	if actualQuota > 0 {
 		payload.ActualQuota = actualQuota
-		if payload.Model == dto.Seedream55Model {
+		if service.UsesDeliveryBasedImageBilling(payload.Model) {
 			service.PrepareDeliveredImageBilling(task, actualQuota)
 		} else {
 			task.Quota = actualQuota
@@ -2016,10 +2029,10 @@ func markPlaygroundImageTaskSuccess(task *model.Task, item *playgroundMediaItem,
 	if actualQuota > 0 {
 		extra["actual_quota"] = actualQuota
 	}
-	if payload.Model == dto.Seedream55Model && task.Quota != actualQuota {
+	if service.UsesDeliveryBasedImageBilling(payload.Model) && task.Quota != actualQuota {
 		delete(extra, "actual_quota")
 		extra["billing_settlement"] = "image_delivery_pending"
-	} else if payload.Model == dto.Seedream55Model {
+	} else if service.UsesDeliveryBasedImageBilling(payload.Model) {
 		extra["billing_settlement"] = "image_delivery_settled"
 		extra["charged_quota"] = task.Quota
 	}

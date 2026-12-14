@@ -257,8 +257,8 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 // preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
-	if c != nil && s.relayInfo.OriginModelName == dto.Seedream55Model && Seedream55TaskID(c) != "" {
-		return s.reserveSeedream55Task(c, quota)
+	if c != nil && UsesDeliveryBasedImageBilling(s.relayInfo.OriginModelName) && Seedream55TaskID(c) != "" {
+		return s.reserveImageTask(c, quota)
 	}
 	effectiveQuota := quota
 

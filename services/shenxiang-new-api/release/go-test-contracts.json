@@ -322,5 +322,21 @@
   {
     "package": "./service",
     "run": "^TestMagi2"
+  },
+  {
+    "package": "./controller",
+    "run": "^TestQunaImage"
+  },
+  {
+    "package": "./relay",
+    "run": "^TestQunaImage"
+  },
+  {
+    "package": "./relay/helper",
+    "run": "^TestQunaImage"
+  },
+  {
+    "package": "./service",
+    "run": "^TestQunaImage"
   }
 ]

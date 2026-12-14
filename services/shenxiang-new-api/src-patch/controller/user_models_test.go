@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -363,4 +364,26 @@ func TestBuildInitialUserTokenUsesStablePublicGroup(t *testing.T) {
 	require.Equal(t, 42, token.UserId)
 	require.Equal(t, "default", token.Group)
 	require.False(t, token.CrossGroupRetry)
+}
+
+func TestQunaImageCatalogPinsCNYPriceAndHidesInternalRoutes(t *testing.T) {
+	original := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 8
+	t.Cleanup(func() { operation_setting.USDExchangeRate = original })
+	items := []model.Pricing{
+		{ModelName: dto.QunaImage25Model, EnableGroup: []string{"default", "internal"}, ModelPrice: 50, BillingMode: "tiered_expr"},
+		{ModelName: dto.QunaImage26Model, EnableGroup: []string{"default"}},
+		{ModelName: "gpt-image-2.5-flare-超分", EnableGroup: []string{"default"}},
+		{ModelName: dto.QunaImage26Model, EnableGroup: []string{"internal"}},
+	}
+	visible := filterPricingByUsableGroups(items, map[string]string{"default": "default"})
+	require.Len(t, visible, 2)
+	for i, item := range visible {
+		require.Equal(t, items[i].ModelName, item.ModelName)
+		require.Equal(t, []string{"default"}, item.EnableGroup)
+		require.Equal(t, "支持 1K／2K／4K 超分", item.Description)
+		require.Equal(t, 1, item.QuotaType)
+		require.Equal(t, 0.12, item.ModelPrice*8)
+		require.Empty(t, item.BillingMode)
+	}
 }

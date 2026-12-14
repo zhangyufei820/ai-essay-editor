@@ -74,6 +74,11 @@ func playgroundMediaPolicyFor(modelName string, workflow string) playgroundMedia
 
 	normalized := strings.ToLower(modelName)
 	switch {
+	case dto.IsQunaImageModel(normalized):
+		policy.MaxImages = 1
+		policy.MaxImageBytes = dto.QunaImageReferenceMax
+		policy.MaxTotalBytes = dto.QunaImageReferenceMax
+		policy.ProviderLimitNote = "编辑可使用一张不超过 20 MiB 的 PNG、JPEG 或 WebP 参考图。"
 	case isPlaygroundGPTImageUploadModel(normalized):
 		// OpenAI image edits require each input image to be strictly below 50MB.
 		policy.MaxImageBytes = playgroundMediaGPTImageBytes

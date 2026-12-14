@@ -107,6 +107,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
 
         with (
             mock.patch.object(self.module, "flux31_channel_state", return_value=(41, "staged")),
+            mock.patch.object(self.module, "quna_image_channel_state", return_value=({}, "staged")),
             mock.patch.object(
                 self.module,
                 "happywan_video_channel_state",
@@ -118,7 +119,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             result = self.module.ensure_admin_staged_media_access()
 
         self.assertEqual(models, [
-            ("image", [self.module.FLUX31_MODEL]),
+            ("image", [self.module.FLUX31_MODEL, *self.module.quna_image.MODELS]),
             ("video", ["happywan"]),
         ])
         self.assertEqual(result, {"image": 1, "video": 1})
@@ -126,6 +127,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
     def test_periodic_permission_sync_reextends_staged_magi_admin_token(self) -> None:
         with (
             mock.patch.object(self.module, "flux31_channel_state", return_value=(41, "absent")),
+            mock.patch.object(self.module, "quna_image_channel_state", return_value=({}, "published")),
             mock.patch.object(self.module, "happywan_video_channel_state", return_value=(0, "published")),
             mock.patch.object(self.module, "magi2_video_channel_state", return_value=(44, "staged")),
             mock.patch.object(
@@ -1386,8 +1388,13 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.module.upsert_json_option = lambda key, values: captured_options.update({key: values})
         self.module.banana3_channel_state = lambda: (90, "published")
         self.module.flux31_channel_state = lambda: (91, "published")
+        self.module.quna_image_channel_state = lambda: ({}, "published")
 
         self.module.sync_public_image_pricing()
+        for name in self.module.quna_image.MODELS:
+            self.assertAlmostEqual(captured_options["ModelPrice"][name], 0.12 / 7.3, places=12)
+            self.assertNotIn(name, captured_options["ModelRatio"])
+            self.assertNotIn(name, captured_options["CompletionRatio"])
 
         self.assertAlmostEqual(captured_options["ModelPrice"][self.module.BANANA3_MODEL], 0.018082191781, places=12)
         self.assertAlmostEqual(captured_options["ModelPrice"][self.module.FLUX31_MODEL], 0.022602739726, places=12)

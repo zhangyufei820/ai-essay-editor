@@ -39,8 +39,27 @@ import {
   MAGI_2_MODEL,
   MAGI_2_CNY_PER_SECOND,
 } from '../constants/tuziMediaPricing';
+import {
+  SPECIAL_IMAGE_CATALOG,
+  SPECIAL_IMAGE_HINT,
+  SPECIAL_IMAGE_PRICE,
+} from '../constants/specialImagePricing';
 
 const PRICING_DISPLAY_OVERRIDES = {
+  ...Object.fromEntries(
+    SPECIAL_IMAGE_CATALOG.map(({ value, label }) => [
+      value,
+      {
+        display_name: label,
+        description: `${SPECIAL_IMAGE_HINT}、文生图和单张参考图编辑。`,
+        fixed_group_ratio: 1,
+        fixed_price_label: SPECIAL_IMAGE_PRICE,
+        price_unit_label: '张',
+        billing_label: '按张计费',
+        icon: 'OpenAI',
+      },
+    ]),
+  ),
   [NANO_BANANA_3_MODEL]: {
     fixed_group_ratio: 1,
     price_components: [

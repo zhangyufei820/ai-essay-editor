@@ -34,7 +34,13 @@ func CheckpointSeedream55Reservation(c *gin.Context) error {
 	return nil
 }
 
-func (s *BillingSession) reserveSeedream55Task(c *gin.Context, quota int) *types.NewAPIError {
+// UsesDeliveryBasedImageBilling identifies image tasks with durable reservations
+// that are settled only after a verified result is available to the user.
+func UsesDeliveryBasedImageBilling(name string) bool {
+	return name == dto.Seedream55Model || dto.IsQunaImageModel(name)
+}
+
+func (s *BillingSession) reserveImageTask(c *gin.Context, quota int) *types.NewAPIError {
 	info := s.relayInfo
 	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
 	if channelID <= 0 {

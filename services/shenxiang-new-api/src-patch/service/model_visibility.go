@@ -1,6 +1,10 @@
 package service
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/dto"
+)
 
 const (
 	PublicDiscountImage2ModelName   = "特价 image-2"
@@ -43,7 +47,7 @@ func IsSupplierExposedModelName(modelName string) bool {
 	if normalized == "" {
 		return false
 	}
-	if supplierExposedModelNames[normalized] {
+	if supplierExposedModelNames[normalized] || dto.IsQunaImageUpstreamModel(normalized) {
 		return true
 	}
 	for _, marker := range supplierExposedModelMarkers {

@@ -411,10 +411,14 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	isFlux31 := relayInfo.OriginModelName == dto.Flux31Model
 	verifiedFlux31, _ := ctx.Get(flux31OutputKey)
 	flux31Size, flux31Delivered := verifiedFlux31.(image.Point)
+	isQunaImage := dto.IsQunaImageModel(relayInfo.OriginModelName)
+	verifiedQunaImage, _ := ctx.Get(qunaImageOutputKey)
+	qunaImageSize, qunaImageDelivered := verifiedQunaImage.(image.Point)
+	durableReservation := ctx.GetBool(Seedream55ReservationCheckpointedKey) && (isQunaImage || GetSeedream55Billing(ctx) != nil)
 
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
-	if originUsage != nil && !isNanoBanana3 && !isFlux31 {
+	if originUsage != nil && !isNanoBanana3 && !isFlux31 && !isQunaImage {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
 			tieredUsedVars = billingexpr.UsedVars(snap.ExprString)
@@ -443,6 +447,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		if flux31Delivered {
 			summary.Quota = relayInfo.PriceData.QuotaToPreConsume
 		}
+	case isQunaImage:
+		summary.Quota = 0
+		if qunaImageDelivered {
+			summary.Quota = relayInfo.PriceData.QuotaToPreConsume
+		}
 	default:
 		summary.Quota, upstreamCostBilling = ApplyUpstreamCostBilling(relayInfo, usage, summary.Quota)
 	}
@@ -459,7 +468,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		))
 	}
 	missingBillableUsage := seedreamBill == nil && (isNanoBanana3 && !banana3Delivered || isFlux31 && !flux31Delivered ||
-		!isNanoBanana3 && !isFlux31 && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied))
+		isQunaImage && !qunaImageDelivered ||
+		!isNanoBanana3 && !isFlux31 && !isQunaImage && summary.TotalTokens == 0 && (upstreamCostBilling == nil || !upstreamCostBilling.Applied))
 	missingUsageAfterOutput := missingBillableUsage && responseStreamOutputSent
 	settledBillingQuota := billingQuota
 
@@ -486,12 +496,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			extraContent = append(extraContent, "未向用户输出有效内容，上游没有返回计费信息，本次按 0 扣费并返还预扣")
 		}
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, displayModelName, relayInfo.FinalPreConsumedQuota))
-	} else if seedreamBill == nil {
+	} else if seedreamBill == nil && !isQunaImage {
 		model.UpdateUsageStats(relayInfo.UserId, relayInfo.ChannelId, billingQuota)
 	}
 
 	var settleErr error
-	if seedreamBill != nil && ctx.GetBool(Seedream55ReservationCheckpointedKey) {
+	if durableReservation {
 		settledBillingQuota, settleErr = SettleBillingAtPreConsumedQuota(ctx, relayInfo)
 		extraContent = append(extraContent, "预扣已记录，图片交付后按实际张数结算")
 	} else if missingUsageAfterOutput {
@@ -501,11 +511,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if settleErr != nil {
 		logger.LogError(ctx, "error settling billing: "+settleErr.Error())
-		if seedreamBill != nil || isFlux31 {
+		if seedreamBill != nil || isFlux31 || isQunaImage {
 			return settleErr
 		}
 	}
-	if seedreamBill != nil && !ctx.GetBool(Seedream55ReservationCheckpointedKey) {
+	if (seedreamBill != nil || isQunaImage && qunaImageDelivered) && !durableReservation {
 		model.UpdateUsageStats(relayInfo.UserId, relayInfo.ChannelId, billingQuota)
 	}
 	if missingUsageAfterOutput && settledBillingQuota != 0 {
@@ -514,7 +524,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if callback, ok := ctx.Get("playground_image_billing_capture"); ok {
 		if capture, ok := callback.(func(int, *relaycommon.RelayInfo)); ok {
 			captureQuota := settledBillingQuota
-			if seedreamBill != nil && ctx.GetBool(Seedream55ReservationCheckpointedKey) {
+			if durableReservation {
 				captureQuota = billingQuota
 			}
 			capture(captureQuota, relayInfo)
@@ -554,6 +564,17 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other["image_width"] = flux31Size.X
 		other["image_height"] = flux31Size.Y
 		other["charged_quota"] = settledBillingQuota
+	}
+	if isQunaImage && qunaImageDelivered && settleErr == nil {
+		other["image_price_version"] = dto.QunaImagePriceVersion
+		other["image_output_count"] = 1
+		other["image_width"] = qunaImageSize.X
+		other["image_height"] = qunaImageSize.Y
+		other["image_total_cny"] = dto.QunaImagePriceCNY
+		other["charged_quota"] = settledBillingQuota
+		if durableReservation {
+			other["billing_settlement"] = "image_delivery_pending"
+		}
 	}
 	if seedreamBill != nil {
 		seedreamBill.Audit(other)

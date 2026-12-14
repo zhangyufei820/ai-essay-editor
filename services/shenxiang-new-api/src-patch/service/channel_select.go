@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
@@ -32,7 +33,7 @@ func PreferredChannelEligible(c *gin.Context, group, modelName string, preferred
 	if !channelAllowedOnPath(group, requestPath) || !model.ChannelSupportsRelayPath(preferred, requestPath, modelName) {
 		return false
 	}
-	if usesLiveChannelSelection(group, requestPath) || HasExplicitTokenGroupChain(c) || IsZwacaGeminiModel(modelName) {
+	if usesLiveChannelSelection(group, requestPath) || HasExplicitTokenGroupChain(c) || IsZwacaGeminiModel(modelName) || dto.IsQunaImageModel(modelName) {
 		channel, err := model.SelectLiveChannelForGroupModel(group, modelName, requestPath, nil, preferred.Id)
 		return err == nil && channel != nil && channel.Id == preferred.Id
 	}
@@ -43,7 +44,7 @@ func (p *RetryParam) selectChannel(group string, retry int, live bool) (*model.C
 	if live && !channelAllowedOnPath(group, p.RequestPath) {
 		return nil, nil
 	}
-	if !live && !usesLiveChannelSelection(group, p.RequestPath) && !IsZwacaGeminiModel(p.ModelName) {
+	if !live && !usesLiveChannelSelection(group, p.RequestPath) && !IsZwacaGeminiModel(p.ModelName) && !dto.IsQunaImageModel(p.ModelName) {
 		return model.GetRandomSatisfiedChannel(group, p.ModelName, retry, p.RequestPath)
 	}
 	used := p.Ctx.GetStringSlice("use_channel")

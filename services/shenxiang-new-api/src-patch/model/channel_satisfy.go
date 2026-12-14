@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm/clause"
 )
@@ -49,6 +50,9 @@ func SelectLiveChannelForGroupModel(group, modelName, requestPath string, tried 
 					continue
 				}
 			}
+			if dto.IsQunaImageModel(modelName) && (route.ChannelType != constant.ChannelTypeOpenAI || dto.QunaImageUpstreamForTag(modelName, route.ChannelTag) == "") {
+				continue
+			}
 			if !containsChannelGroup(route.ChannelGroup, group) {
 				continue
 			}
@@ -66,7 +70,7 @@ func SelectLiveChannelForGroupModel(group, modelName, requestPath string, tried 
 			if len(candidates) > 0 && priority < maxPriority {
 				break
 			}
-			if requestPath != "" && route.ChannelType == constant.ChannelTypeAdvancedCustom {
+			if dto.IsQunaImageModel(modelName) || requestPath != "" && route.ChannelType == constant.ChannelTypeAdvancedCustom {
 				channel, err := getLiveCandidateChannel(route.ChannelId)
 				if err != nil {
 					return nil, err
@@ -103,11 +107,46 @@ func ChannelSupportsRelayPath(channel *Channel, requestPath, modelName string) b
 	if channel == nil {
 		return false
 	}
+	if dto.IsQunaImageModel(modelName) {
+		switch requestPath {
+		case "/v1/images/generations", "/v1/images/edits", "/pg/images/generations", "/pg/images/edits":
+			return channel.IsQunaImageChannel(modelName)
+		default:
+			return false
+		}
+	}
 	if requestPath == "" || channel.Type != constant.ChannelTypeAdvancedCustom {
 		return true
 	}
 	config := channel.GetOtherSettings().AdvancedCustom
 	return config != nil && config.SupportsPathForModel(requestPath, modelName)
+}
+
+func (channel *Channel) IsQunaImageChannel(modelName string) bool {
+	return channel != nil && channel.Models == modelName && channel.Group == "default,standard,pro,code,internal" && channel.matchesQunaImageRoute(modelName)
+}
+
+func (channel *Channel) IsStagedQunaImageChannel(modelName string) bool {
+	return channel != nil && channel.Models == "" && channel.Group == "internal" && channel.matchesQunaImageRoute(modelName)
+}
+
+func (channel *Channel) matchesQunaImageRoute(modelName string) bool {
+	if channel == nil || channel.Status != common.ChannelStatusEnabled ||
+		channel.Type != constant.ChannelTypeOpenAI || channel.GetBaseURL() != dto.QunaImageBaseURL ||
+		len(channel.GetParamOverride()) != 0 || len(channel.GetHeaderOverride()) != 0 {
+		return false
+	}
+	upstream := dto.QunaImageUpstreamForTag(modelName, channel.GetTag())
+	if upstream == "" {
+		return false
+	}
+	settings := channel.GetSetting()
+	if settings.PassThroughBodyEnabled || settings.Proxy != "" {
+		return false
+	}
+	var mapping map[string]string
+	return common.Unmarshal([]byte(channel.GetModelMapping()), &mapping) == nil &&
+		len(mapping) == 1 && mapping[modelName] == upstream
 }
 
 func containsChannelGroup(channelGroups, group string) bool {

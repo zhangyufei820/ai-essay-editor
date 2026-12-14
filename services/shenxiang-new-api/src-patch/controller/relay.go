@@ -393,6 +393,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 	}
+	isQunaImage := dto.IsQunaImageModel(relayInfo.OriginModelName)
+	if isQunaImage {
+		c.Header("X-AIPHUI-Retryable", "false")
+		request, _ := relayInfo.Request.(*dto.ImageRequest)
+		if err := helper.ValidateQunaImageRequest(c, request, relayInfo.RelayMode); err != nil {
+			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			return
+		}
+	}
 	if relayInfo.OriginModelName == dto.Flux31Model {
 		request, _ := relayInfo.Request.(*dto.ImageRequest)
 		if err := validateFlux31Request(c, request, relayInfo.RelayMode); err != nil {
@@ -443,7 +452,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
 
-	reserveAfterChannelSelection := relayInfo.OriginModelName == dto.Seedream55Model && service.Seedream55TaskID(c) != ""
+	reserveAfterChannelSelection := service.UsesDeliveryBasedImageBilling(relayInfo.OriginModelName) && service.Seedream55TaskID(c) != ""
 	if priceData.FreeModel {
 		logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
 	} else if !reserveAfterChannelSelection {
@@ -468,7 +477,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					relayInfo.Billing.Refund(c)
 				}
 			}
-			service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			if !isQunaImage {
+				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			}
 		}
 	}()
 
@@ -488,7 +499,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if groupChainLength := len(service.GetTokenGroupChain(c)); groupChainLength > 1 {
 		maxRetryTimes = (maxRetryTimes+1)*groupChainLength - 1
 	}
-	forcePlaygroundImageChannel(c, request, relayInfo)
+	if isQunaImage {
+		// There are three eligible variants per alias. Do not enter another group.
+		maxRetryTimes = 2
+	} else {
+		forcePlaygroundImageChannel(c, request, relayInfo)
+	}
 	if forcedChannelIDs := getPlaygroundForcedChannelIDs(c); len(forcedChannelIDs) > 1 && maxRetryTimes < len(forcedChannelIDs)-1 {
 		maxRetryTimes = len(forcedChannelIDs) - 1
 	}
@@ -507,6 +523,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		if relayInfo.OriginModelName == dto.Flux31Model && !isFlux31RelayChannel(channel) {
 			newAPIError = types.NewErrorWithStatusCode(errors.New("FLUX 3.1 渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			break
+		}
+		if isQunaImage && !qunaImageChannelAllowed(c, relayInfo, channel) {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("图片渠道暂不可用"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 			break
 		}
 		if fallbackBillingErr := prepareTokenGroupFallbackBilling(c, relayInfo, meta); fallbackBillingErr != nil {
@@ -561,6 +581,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) || relayInfo.OriginModelName == dto.Flux31Model {
 			c.Header("X-AIPHUI-Retryable", "false")
 			break
+		}
+		if isQunaImage {
+			if !canFallbackQunaImage(c, maxRetryTimes-retryParam.GetRetry()) {
+				break
+			}
+			service.RecordRelayRetryAttempt(c, channel.Id, channel.Name, retryParam.GetRetry(), newAPIError)
+			c.Set(relay.QunaImageCanFallbackKey, false)
+			continue
 		}
 		if c.GetBool(service.Seedream55ReservationCheckpointedKey) {
 			break
@@ -1274,7 +1302,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return channel, nil
 	}
 	if shouldReuseInitialSelectedChannel(c, info, retryParam) {
-		if dto.IsNanoBanana3Model(info.OriginModelName) || info.OriginModelName == dto.Flux31Model ||
+		if dto.IsQunaImageModel(info.OriginModelName) || dto.IsNanoBanana3Model(info.OriginModelName) || info.OriginModelName == dto.Flux31Model ||
 			dto.IsMagi2Model(info.OriginModelName) || dto.IsHappyWanModel(info.OriginModelName) {
 			// The lightweight channel below lacks the settings used by the route guard.
 			channel, err := model.GetChannelById(c.GetInt("channel_id"), false)
@@ -1393,6 +1421,20 @@ func getNextPlaygroundForcedChannel(c *gin.Context, info *relaycommon.RelayInfo,
 		types.ErrorCodeGetChannelFailed,
 		types.ErrOptionWithSkipRetry(),
 	)
+}
+
+func qunaImageChannelAllowed(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel) bool {
+	if channel.IsQunaImageChannel(info.OriginModelName) {
+		return true
+	}
+	// Staged routes have no public abilities. Pin each acceptance request to its intended route.
+	return info.UserId == 1 && info.TokenId > 0 && c.GetString("token_name") == "星人图像生成令牌" &&
+		channel.IsStagedQunaImageChannel(info.OriginModelName) && c.GetString("specific_channel_id") == strconv.Itoa(channel.Id)
+}
+
+func canFallbackQunaImage(c *gin.Context, retriesRemaining int) bool {
+	_, fixedChannel := c.Get("specific_channel_id")
+	return retriesRemaining > 0 && !fixedChannel && c.Request.Context().Err() == nil && c.GetBool(relay.QunaImageCanFallbackKey)
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {

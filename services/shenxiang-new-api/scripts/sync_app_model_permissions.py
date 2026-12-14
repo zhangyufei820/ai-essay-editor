@@ -13,6 +13,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import NamedTuple
 
+import quna_image
 from codex_claude_routes import (
     CODEX_AUTO_TOKEN_NAME,
     CODEX_CLAUDE_MODELS,
@@ -170,6 +171,7 @@ SUPPLIER_EXPOSED_MODELS = {
     INTERNAL_DISCOUNT_IMAGE2_MODEL,
     FALLBACK_DISCOUNT_IMAGE2_MODEL,
     INTERNAL_STABLE_IMAGE2_MODEL,
+    *quna_image.UPSTREAM_MODELS,
 }
 PUBLIC_ALIAS_BACKING_MODELS = {
     INTERNAL_DISCOUNT_IMAGE2_MODEL: DISCOUNT_IMAGE2_PUBLIC_MODEL,
@@ -1106,6 +1108,28 @@ def canonical_image_token_join() -> str:
     return canonical_media_token_join("image")
 
 
+def quna_image_token_updates(*, publish: bool) -> tuple[list[str], list[str]]:
+    """Change only the special aliases on each owner's canonical managed image token."""
+    join = canonical_image_token_join()
+    updates = []
+    keys = []
+    for model in quna_image.MODELS:
+        quoted = sql_quote(model)
+        predicate = f"FIND_IN_SET({quoted},COALESCE(model_limits,''))"
+        if publish:
+            scope = f"model_limits_enabled=1 AND {predicate}=0"
+            change = f"CONCAT_WS(',',NULLIF(model_limits,''),{quoted})"
+            guard = " AND @publish_models"
+        else:
+            scope = f"model_limits_enabled=1 AND user_id<>{ADMIN_SYSTEM_TOKEN_USER_ID} AND {predicate}>0"
+            change = f"TRIM(BOTH ',' FROM REPLACE(CONCAT(',',model_limits,','),{sql_quote(',' + model + ',')},','))"
+            guard = ""
+        rows = mysql_raw(f"SELECT `key` FROM tokens {join} WHERE {scope}")
+        keys.extend(row[0] for row in rows)
+        updates.append(f"UPDATE tokens {join} SET model_limits={change} WHERE {scope}{guard};")
+    return updates, list(dict.fromkeys(keys))
+
+
 def ensure_admin_staged_token_models(profile: str, models: list[str]) -> int:
     """Temporarily allow a staged model on its admin-owned system token."""
     if profile not in {"image", "video"} or not models or any(not model for model in models):
@@ -1156,6 +1180,8 @@ def ensure_admin_staged_media_access() -> dict[str, int]:
     staged_models = {"image": [], "video": []}
     if flux31_channel_state()[1] == "staged":
         staged_models["image"].append(FLUX31_MODEL)
+    if quna_image_channel_state()[1] == "staged":
+        staged_models["image"].extend(quna_image.MODELS)
     for model in HAPPYWAN_VIDEO_MODELS:
         if happywan_video_channel_state(model)[1] == "staged":
             staged_models["video"].append(model)
@@ -2136,9 +2162,21 @@ def model_lists() -> dict[str, list[str]]:
         if model not in profiles[profile]:
             profiles[profile].append(model)
 
+    published_special_images = set()
+    if any(model in quna_image.MODELS for _id, model, _tags in rows):
+        published_special_images = {
+            row[0] for row in mysql(
+                "SELECT DISTINCT a.model FROM abilities a JOIN channels c ON c.id=a.channel_id "
+                "WHERE a.enabled=1 AND a.`group`='default' AND " + quna_image.ability_sql("a", "c")
+            )
+        }
     for _id, model, raw_tags in rows:
         tags = {item.strip().lower() for item in raw_tags.split(",") if item.strip()}
         if "internal-hidden" in tags:
+            continue
+        if model.strip().lower() in quna_image.MANAGED_NAMES:
+            if "image" in tags and model in quna_image.MODELS and model in published_special_images:
+                append_model("image", model)
             continue
         if model == BANANA3_MODEL and ("image" not in tags or banana3_state != "published"):
             continue
@@ -2412,6 +2450,23 @@ def banana3_channel_state() -> tuple[int, str]:
 def flux31_channel_state() -> tuple[int, str]:
     return isolated_image_channel_state(FLUX31_CHANNEL_TAG, FLUX31_CHANNEL_TYPE, FLUX31_BASE_URL,
                                         FLUX31_MODEL, FLUX31_PUBLIC_GROUPS)
+
+
+def quna_image_channel_state() -> tuple[dict[str, int], str]:
+    rows = mysql(
+        "SELECT c.tag,c.id,CASE "
+        f"WHEN {quna_image.configured_sql('c', staged=True)} THEN 'staged' "
+        f"WHEN {quna_image.configured_sql('c', staged=False)} THEN 'published' "
+        "ELSE 'drifted' END FROM channels c "
+        f"WHERE c.tag IN ({quna_image.sql_list(quna_image.CHANNEL_TAGS)})"
+    )
+    if not rows:
+        return {}, "absent"
+    ids = {tag: int(channel_id) for tag, channel_id, _ in rows}
+    states = {state for _, _, state in rows}
+    if len(rows) != len(quna_image.ROUTES) or ids.keys() != quna_image.CHANNEL_TAGS or len(states) != 1:
+        return {}, "drifted"
+    return ids, states.pop()
 
 
 def flux31_public_route_conditions(alias: str) -> str:
@@ -3187,6 +3242,15 @@ def sync_public_image_pricing() -> None:
         model_ratios.pop(FLUX31_MODEL, None)
         completion_ratios.pop(FLUX31_MODEL, None)
 
+    special_image_state = quna_image_channel_state()[1]
+    for model in quna_image.MODELS:
+        model_ratios.pop(model, None)
+        completion_ratios.pop(model, None)
+        if special_image_state in {"staged", "published"} or (special_image_state == "drifted" and model in model_prices):
+            model_prices[model] = decimal_to_float(quna_image.PRICE_CNY / exchange_rate)
+        else:
+            model_prices.pop(model, None)
+
     upsert_json_option("ModelRatio", model_ratios)
     upsert_json_option("CompletionRatio", completion_ratios)
     upsert_json_option("ModelPrice", model_prices)
@@ -3883,7 +3947,7 @@ def sync_abilities() -> None:
     for channel_id, raw_models, _priority, _weight, tag, raw_groups in channel_rows:
         channel_groups = [item.strip() for item in raw_groups.split(",") if item.strip()]
         channel_models = [item.strip() for item in raw_models.split(",") if item.strip()]
-        if tag in ZWACA_MODEL_BY_CHANNEL:
+        if tag.strip().lower() in quna_image.CHANNEL_TAGS or tag in ZWACA_MODEL_BY_CHANNEL:
             continue
         if tag == SEEDREAM55_CHANNEL_TAG:
             sync_groups = list(SEEDREAM55_PUBLIC_GROUPS) if (
@@ -4103,6 +4167,8 @@ def sync_abilities() -> None:
                 and group not in ISOLATED_CLAUDE_GROUPS
             ]
         for model in channel_models:
+            if model.lower() in quna_image.MANAGED_NAMES:
+                continue
             if model == FLUX31_MODEL and tag != FLUX31_CHANNEL_TAG:
                 continue
             if model in ZWACA_GEMINI_MODELS or model in completion_only_models:
@@ -4579,6 +4645,7 @@ def sync_abilities() -> None:
         " AND NOT ((`group` IN (" + ", ".join(sql_quote(group) for group in ZWACA_GROUPS)
         + ")) AND (" + zwaca_route_predicate + "));"
     )
+    statements.extend(quna_image.drift_statements())
     statements.append("COMMIT;")
     mysql_exec("\n".join(statements))
     if invalid_discount_channels:

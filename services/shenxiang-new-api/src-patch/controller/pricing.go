@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -29,6 +30,26 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 		}
 		item = sanitizePublicPricingItem(item)
 		item.EnableGroup = publicPricingGroups(item.EnableGroup, usableGroup)
+		if dto.IsQunaImageModel(item.ModelName) {
+			if !common.StringsContains(item.EnableGroup, "default") {
+				continue
+			}
+			exchange := operation_setting.USDExchangeRate
+			if exchange <= 0 {
+				exchange = 7.3
+			}
+			item = model.Pricing{
+				ModelName:              item.ModelName,
+				Description:            "支持 1K／2K／4K 超分",
+				Icon:                   "OpenAI",
+				Tags:                   item.Tags,
+				VendorID:               item.VendorID,
+				QuotaType:              1,
+				ModelPrice:             dto.QunaImagePriceCNY / exchange,
+				EnableGroup:            []string{"default"},
+				SupportedEndpointTypes: item.SupportedEndpointTypes,
+			}
+		}
 		if len(item.EnableGroup) > 0 {
 			filtered = append(filtered, item)
 		}
