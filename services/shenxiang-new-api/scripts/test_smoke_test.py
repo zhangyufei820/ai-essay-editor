@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).with_name('smoke_test.sh')
 
 
 class SmokeModelSelectionTest(unittest.TestCase):
-    def run_smoke(self, models):
+    def run_smoke(self, models, ending='response.completed', text='OK'):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / '.env').write_text('')
@@ -34,14 +34,20 @@ if '/v1/models' in url:
   print(json.dumps({'data':[{'id':m} for m in models]}))
 elif url.endswith('/v1/responses'):
  payload=json.loads(args[args.index('-d')+1])
+ assert payload['stream'] and 'Accept: text/event-stream' in args
  with open(os.environ['TEST_INFERENCE_LOG'],'w') as f: f.write(payload['model'])
- print(json.dumps({'output':[{'content':[{'text':'OK'}]}]}))
+ for delta in os.environ['TEST_TEXT']:
+  print('data:',json.dumps({'type':'response.output_text.delta','delta':delta}))
+ if os.environ['TEST_ENDING']:
+  print('data:',json.dumps({'type':os.environ['TEST_ENDING'],'response':{'status':'completed'}}))
+ print('data: [DONE]')
 else:
  print('HTTP/1.1 200 OK')
 ''')
             curl.chmod(0o755)
             log = root / 'inference'
             env = {**os.environ, 'PATH': str(binary) + ':' + os.environ['PATH'],
+                   'TEST_ENDING': ending, 'TEST_TEXT': text,
                    'APP_DIR': str(root), 'TEST_MODELS': json.dumps(models), 'TEST_INFERENCE_LOG': str(log)}
             result = subprocess.run(['bash', str(SCRIPT), '--profile', 'codex', '--mode', 'responses'],
                                     env=env, text=True, capture_output=True)
@@ -62,6 +68,15 @@ else:
         result, model = self.run_smoke(['gpt-6.1-sol', 'gpt-6.2-sol'])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(model, 'gpt-6.2-sol')
+
+    def test_stream_requires_successful_completion_and_visible_output(self):
+        for ending, text in [('', 'OK'), ('response.failed', 'OK'), ('response.incomplete', 'OK'),
+                             ('error', 'OK'), ('response.completed', ''), ('response.completed', 'NOT OK')]:
+            with self.subTest(ending=ending, text=text):
+                result, model = self.run_smoke(['gpt-6.2-sol'], ending, text)
+                self.assertEqual(model, 'gpt-6.2-sol')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('sk-test-admin-fixture', result.stdout + result.stderr)
 
     def test_empty_or_non_codex_model_list_fails_before_inference(self):
         for models in ([], ['gpt-image-2-4K'], ['claude-sonnet-4-6']):

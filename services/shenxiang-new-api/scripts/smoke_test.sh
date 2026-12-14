@@ -198,29 +198,43 @@ print("Codex catalog passed: gpt-6.3-astra, low/medium/high/xhigh/max, Ultra map
         --connect-timeout 10 \
         --max-time 90 \
         -H "Content-Type: application/json" \
+        -H "Accept: text/event-stream" \
         -H "User-Agent: shenxiang-admin-smoke/20260926" \
         -d '{
           "model": "'"${MODEL}"'",
           "instructions": "Reply exactly OK.",
           "input": [{"role":"user","content":[{"type":"input_text","text":"OK?"}]}],
-          "stream": false,
+          "stream": true,
           "store": false,
-          "max_output_tokens": 16
+          "max_output_tokens": 256
         }'
     })"
     printf '%s' "$response" | python3 -c '
 import json, sys
-payload = json.load(sys.stdin)
-if payload.get("error"):
-    raise SystemExit("responses smoke returned an error")
-text = str(payload.get("output_text") or "")
-if not text:
-    for item in payload.get("output") or []:
-        for content in item.get("content") or []:
-            text += str(content.get("text") or "")
-if "OK" not in text.upper():
+completed = False
+text = []
+for line in sys.stdin:
+    if not line.startswith("data:"):
+        continue
+    data = line[5:].strip()
+    if not data or data == "[DONE]":
+        continue
+    event = json.loads(data)
+    kind = event.get("type")
+    if event.get("error") or kind in ("error", "response.failed", "response.incomplete"):
+        raise SystemExit("responses smoke returned an error")
+    if kind == "response.output_text.delta":
+        text.append(event["delta"])
+    if kind == "response.completed":
+        response = event["response"]
+        if response.get("status") != "completed" or response.get("error"):
+            raise SystemExit("responses smoke returned an unsuccessful completion")
+        completed = True
+if not completed:
+    raise SystemExit("responses smoke ended before completion")
+if "".join(text).strip().upper() != "OK":
     raise SystemExit("responses smoke returned no visible OK output")
-print("Responses smoke succeeded with visible output")
+print("Responses smoke succeeded with visible output and a completed stream")
 '
     ;;
 esac
