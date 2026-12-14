@@ -33,6 +33,7 @@ func TestCodexClaudeSelectsOnlyVerifiedSameModelFallback(t *testing.T) {
 		{702, fallback.ChannelTag, fallback.ChannelType, 10},
 		{703, "fixture-unverified-channel", constant.ChannelTypeOpenAI, 100},
 		{704, fallback.ChannelTag, constant.ChannelTypeOpenAI, 30},
+		{705, "xingren-claude-aihub-s013-max", constant.ChannelTypeOpenAI, -20},
 	} {
 		require.NoError(t, db.Exec(
 			`INSERT INTO channels (id, status, "group", tag, type) VALUES (?, ?, ?, ?, ?)`,
@@ -53,6 +54,10 @@ func TestCodexClaudeSelectsOnlyVerifiedSameModelFallback(t *testing.T) {
 	require.NotNil(t, channel)
 	require.Equal(t, 702, channel.Id)
 	channel, err = SelectLiveChannelForGroupModel(primary.Group, modelName, "/v1/responses", []int{701, 702}, 0)
+	require.NoError(t, err)
+	require.NotNil(t, channel)
+	require.Equal(t, 705, channel.Id)
+	channel, err = SelectLiveChannelForGroupModel(primary.Group, modelName, "/v1/responses", []int{701, 702, 705}, 0)
 	require.NoError(t, err)
 	require.Nil(t, channel)
 }

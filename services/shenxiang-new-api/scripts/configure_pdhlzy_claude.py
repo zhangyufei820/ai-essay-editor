@@ -15,7 +15,7 @@ import subprocess
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
-from sync_app_model_permissions import CLAUDE_COMPLETION_PRICES, CLAUDE_OPUS5_MODEL, CLAUDE_STABLE_GROUP_RATIO, claude_stable_price_description
+from sync_app_model_permissions import CLAUDE_STABLE_PRICES, CLAUDE_STABLE_GROUP_RATIO, claude_stable_price_description
 
 
 ROOT = Path("/opt/shenxiang-new-api")
@@ -24,24 +24,29 @@ OLD_CHANNEL_TAGS = (
     "xingren-claude-moonapix-fallback",
     "xingren-claude-geek2api-primary",
 )
-OPUS5_STABLE_PRICE = CLAUDE_COMPLETION_PRICES[CLAUDE_OPUS5_MODEL]
+
+
+def stable_base_prices(model: str) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    price = CLAUDE_STABLE_PRICES[model]
+    return (
+        price.input_cny / CLAUDE_STABLE_GROUP_RATIO,
+        price.output_cny / CLAUDE_STABLE_GROUP_RATIO,
+        price.cache_create_cny / CLAUDE_STABLE_GROUP_RATIO,
+        price.cache_read_cny / CLAUDE_STABLE_GROUP_RATIO,
+    )
+
 
 MODEL_PRICES_CNY = {
-    "claude-fable-5": (Decimal("10"), Decimal("50"), Decimal("12.5"), Decimal("1")),
+    "claude-fable-5": stable_base_prices("claude-fable-5"),
     "claude-haiku-4-5-20251001": (Decimal("1"), Decimal("5"), Decimal("1.25"), Decimal("0.1")),
     "claude-opus-4-5-20251101": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
     "claude-opus-4-6": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
     "claude-opus-4-7": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
-    "claude-opus-4-8": (Decimal("5"), Decimal("25"), Decimal("6.25"), Decimal("0.5")),
-    CLAUDE_OPUS5_MODEL: (
-        OPUS5_STABLE_PRICE.input_cny / CLAUDE_STABLE_GROUP_RATIO,
-        OPUS5_STABLE_PRICE.output_cny / CLAUDE_STABLE_GROUP_RATIO,
-        OPUS5_STABLE_PRICE.cache_create_cny / CLAUDE_STABLE_GROUP_RATIO,
-        OPUS5_STABLE_PRICE.cache_read_cny / CLAUDE_STABLE_GROUP_RATIO,
-    ),
+    "claude-opus-4-8": stable_base_prices("claude-opus-4-8"),
+    "claude-opus-5": stable_base_prices("claude-opus-5"),
     "claude-sonnet-4-5-20250929": (Decimal("3"), Decimal("15"), Decimal("3.75"), Decimal("0.3")),
     "claude-sonnet-4-6": (Decimal("3"), Decimal("15"), Decimal("3.75"), Decimal("0.3")),
-    "claude-sonnet-5": (Decimal("2"), Decimal("10"), Decimal("2.5"), Decimal("0.2")),
+    "claude-sonnet-5": stable_base_prices("claude-sonnet-5"),
 }
 ALL_MODELS = tuple(MODEL_PRICES_CNY)
 
@@ -297,8 +302,8 @@ def option_updates(options: dict[str, object], exchange_rate: Decimal) -> dict[s
 
 
 def model_description(model: str) -> str:
-    if model == CLAUDE_OPUS5_MODEL:
-        return claude_stable_price_description(model, OPUS5_STABLE_PRICE)
+    if model in CLAUDE_STABLE_PRICES:
+        return claude_stable_price_description(model, CLAUDE_STABLE_PRICES[model])
     input_price, output_price, cache_write, cache_read = MODEL_PRICES_CNY[model]
     return (
         f"Claude {model}｜输入人民币 ¥{input_price:.4f}/M Tokens｜输出人民币 ¥{output_price:.4f}/M Tokens｜"

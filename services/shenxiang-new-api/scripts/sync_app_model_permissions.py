@@ -16,6 +16,7 @@ from typing import NamedTuple
 from codex_claude_routes import (
     CODEX_AUTO_TOKEN_NAME,
     CODEX_CLAUDE_MODELS,
+    CODEX_CLAUDE_ROUTES,
     active_codex_claude_models,
     codex_claude_route_filter,
 )
@@ -355,6 +356,8 @@ GROK_CHANNEL_MODEL_BY_TAG = {
 GROK_CHANNEL_TAGS = tuple(GROK_CHANNEL_MODEL_BY_TAG)
 GROK_TEXT_MODELS = tuple(dict.fromkeys(GROK_CHANNEL_MODEL_BY_TAG.values()))
 CLAUDE_COMPLETION_GROUP = "kiro-stable"
+AIHUB_CLAUDE_TAG = "xingren-claude-aihub-s013-max"
+AIHUB_CLAUDE_MODELS = tuple(route.model for route in CODEX_CLAUDE_ROUTES if route.channel_tag == AIHUB_CLAUDE_TAG)
 DRAGTOKENS_OPUS55_TAG = "xingren-claude-dragtokens-opus-5-5"
 CLAUDE_COMPLETION_CHANNELS = {
     "xingren-claude-expanded-pdhlzy-fable-5-1": (
@@ -404,6 +407,7 @@ CLAUDE_COMPLETION_CHANNEL_MODELS = {
 }
 MANAGED_CLAUDE_CHANNEL_GROUPS = {
     **dict.fromkeys(CLAUDE_DEDICATED_CHANNELS, CLAUDE_COMPLETION_GROUP),
+    AIHUB_CLAUDE_TAG: CLAUDE_COMPLETION_GROUP,
     "xingren-claude-pdhlzy-kiro": "kiro",
     "xingren-claude-pdhlzy-kiro-stable": "kiro-stable",
     "xingren-claude-moonapix-fallback": "kiro-stable",
@@ -477,18 +481,25 @@ class ClaudeCnyPrice(NamedTuple):
     cache_create_1h_cny: Decimal
 
 
-# Effective website prices in CNY per million tokens, including the stable group multiplier.
+# Effective kiro-stable retail prices in CNY per million tokens, at 130% of AIHub list.
+# The 1h write rate is estimated at twice the input rate.
+CLAUDE_STABLE_PRICES = {
+    "claude-opus-4-8": ClaudeCnyPrice(Decimal("6.5"), Decimal("32.5"), Decimal("0.65"), Decimal("8.125"), Decimal("13")),
+    "claude-opus-5": ClaudeCnyPrice(Decimal("6.5"), Decimal("32.5"), Decimal("0.65"), Decimal("8.125"), Decimal("13")),
+    "claude-opus-5-5": ClaudeCnyPrice(Decimal("5.2"), Decimal("26"), Decimal("0.26"), Decimal("6.5"), Decimal("10.4")),
+    "claude-sonnet-5": ClaudeCnyPrice(Decimal("2.6"), Decimal("13"), Decimal("0.26"), Decimal("3.25"), Decimal("5.2")),
+    "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("2.6"), Decimal("13"), Decimal("0.13"), Decimal("3.25"), Decimal("5.2")),
+    "claude-fable-5": ClaudeCnyPrice(Decimal("13"), Decimal("65"), Decimal("1.3"), Decimal("16.25"), Decimal("26")),
+    "claude-fable-5-1": ClaudeCnyPrice(Decimal("13"), Decimal("65"), Decimal("0.325"), Decimal("16.25"), Decimal("26")),
+    "claude-fable-5-2": ClaudeCnyPrice(Decimal("10.4"), Decimal("52"), Decimal("0.26"), Decimal("13"), Decimal("20.8")),
+}
 CLAUDE_COMPLETION_PRICES = {
-    "claude-fable-5-1": ClaudeCnyPrice(Decimal("3.6"), Decimal("18"), Decimal("0.36"), Decimal("4.5"), Decimal("7.2")),
-    "claude-opus-5": ClaudeCnyPrice(Decimal("1.8"), Decimal("9"), Decimal("0.18"), Decimal("2.25"), Decimal("3.6")),
-    # Opus 5.5 uses the published dragtokens Claude-Kiro tariff (0.4x) times three.
-    "claude-opus-5-5": ClaudeCnyPrice(Decimal("4.8"), Decimal("24"), Decimal("0.24"), Decimal("6"), Decimal("9.6")),
-    # Geek2API charged its standard write rate on explicit 1h requests for Sonnet.
-    "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("0.9"), Decimal("4.5"), Decimal("0.09"), Decimal("1.125"), Decimal("1.125")),
+    model: CLAUDE_STABLE_PRICES[model] for _, model, _ in CLAUDE_COMPLETION_CHANNELS.values()
 }
 CLAUDE_ALLOWED_MODELS = [
     "claude-fable-5",
     "claude-fable-5-1",
+    "claude-fable-5-2",
     "claude-haiku-4-5-20251001",
     "claude-opus-4-5-20251101",
     "claude-opus-4-6",
@@ -1161,11 +1172,13 @@ def ensure_admin_staged_media_access() -> dict[str, int]:
 def claude_completion_route_conditions(tag: str, alias: str = "c") -> str:
     mapping = CLAUDE_COMPLETION_CHANNEL_MODELS[tag]
     model = next(iter(mapping))
+    # The channel editor pretty-prints the identity mapping when saving a route.
+    mapped = f"{alias}.model_mapping"
     return (
         f"COALESCE({alias}.type, 0) = 1 AND {alias}.tag = {sql_quote(tag)} "
         f"AND COALESCE({alias}.`group`, '') = {sql_quote(CLAUDE_COMPLETION_GROUP)} "
         f"AND COALESCE({alias}.models, '') = {sql_quote(model)} "
-        f"AND COALESCE({alias}.model_mapping, '') = {sql_quote(json.dumps(mapping, separators=(',', ':')))}"
+        f"AND IF(JSON_VALID({mapped}), CAST({mapped} AS JSON) = CAST({sql_quote(json.dumps(mapping))} AS JSON), 0)"
     )
 
 
@@ -1415,7 +1428,8 @@ def option_value(key: str) -> str | None:
     rows = mysql_raw(f"SELECT `value` FROM options WHERE `key` = {sql_quote(key)} LIMIT 1")
     if not rows:
         return None
-    return rows[0][0]
+    # This query returns one scalar. The admin editor can save multiline JSON.
+    return "\n".join("\t".join(row) for row in rows)
 
 
 def parse_json_option(key: str) -> dict[str, float]:
@@ -1837,6 +1851,13 @@ def ensure_codex_text_channel_models() -> dict[str, int]:
     }
 
 
+# Compact editor-formatted mappings before the MySQL batch client escapes newlines.
+CHANNEL_MODELS_SELECT = (
+    "SELECT id, COALESCE(models, ''), COALESCE(CAST(NULLIF(TRIM(model_mapping), '') AS JSON), JSON_OBJECT()) "
+    "FROM channels"
+)
+
+
 def retire_codex_text_models() -> dict[str, int]:
     retired_models = ", ".join(sql_quote(model) for model in RETIRED_CODEX_TEXT_MODELS)
     active_model_rows = mysql(
@@ -1863,9 +1884,7 @@ def retire_codex_text_models() -> dict[str, int]:
             token_updates.append((token_id, next_limits, token_key))
 
     channel_updates: list[tuple[str, str, str, list[str]]] = []
-    for channel_id, raw_models, raw_mapping in mysql(
-        "SELECT id, COALESCE(models, ''), COALESCE(model_mapping, '') FROM channels"
-    ):
+    for channel_id, raw_models, raw_mapping in mysql(CHANNEL_MODELS_SELECT):
         models = [item.strip() for item in raw_models.split(",") if item.strip()]
         mapping = json.loads(raw_mapping) if raw_mapping.strip() else {}
         if not isinstance(mapping, dict):
@@ -1970,8 +1989,8 @@ def retire_claude_models() -> dict[str, int]:
             token_updates.append((token_id, next_limits, token_key))
 
     channel_rows = mysql(
-        "SELECT id, COALESCE(models, ''), COALESCE(model_mapping, '') FROM channels "
-        "WHERE LOWER(COALESCE(models, '')) LIKE '%claude%' OR LOWER(COALESCE(model_mapping, '')) LIKE '%claude%';"
+        CHANNEL_MODELS_SELECT
+        + " WHERE LOWER(COALESCE(models, '')) LIKE '%claude%' OR LOWER(COALESCE(model_mapping, '')) LIKE '%claude%';"
     )
     channel_updates: list[tuple[str, str, str]] = []
     channel_models_removed = 0
@@ -4061,7 +4080,7 @@ def sync_abilities() -> None:
                 sync_groups = []
         elif tag in DEFAULT_CODEX_CHANNEL_TAGS:
             sync_groups = ["default"] if channel_groups == ["default"] else []
-        elif tag in CLAUDE_DEDICATED_CHANNELS:
+        elif tag in CLAUDE_DEDICATED_CHANNELS or tag == AIHUB_CLAUDE_TAG:
             # The activation transaction creates these abilities. The generic sync
             # must preserve an operator's or a circuit breaker's disabled state.
             sync_groups = []
@@ -4527,7 +4546,7 @@ def sync_abilities() -> None:
         )
     completion_only_models_sql = ", ".join(sql_quote(model) for model in sorted(completion_only_models))
     completion_tags_sql = ", ".join(
-        sql_quote(tag) for tag in (*CLAUDE_COMPLETION_CHANNELS, *CLAUDE_VERIFIED_BACKUP_CHANNELS)
+        sql_quote(tag) for tag in (*CLAUDE_COMPLETION_CHANNELS, *CLAUDE_VERIFIED_BACKUP_CHANNELS, AIHUB_CLAUDE_TAG)
     )
     statements.append(
         "UPDATE abilities SET enabled = 0 WHERE model IN ("
@@ -4535,6 +4554,16 @@ def sync_abilities() -> None:
         + ") AND channel_id NOT IN (SELECT id FROM channels WHERE tag IN ("
         + completion_tags_sql
         + "));"
+    )
+    # One shared fallback serves the exact public IDs without model remapping.
+    aihub_models = ", ".join(sql_quote(model) for model in AIHUB_CLAUDE_MODELS)
+    statements.append(
+        "UPDATE abilities AS a JOIN channels AS c ON c.id = a.channel_id SET a.enabled = 0 "
+        f"WHERE c.tag = {sql_quote(AIHUB_CLAUDE_TAG)} AND NOT (c.status = 1 AND c.type = 1 "
+        f"AND c.`group` = {sql_quote(CLAUDE_COMPLETION_GROUP)} AND a.`group` = c.`group` "
+        f"AND BINARY COALESCE(a.tag, '') = BINARY c.tag AND BINARY a.model IN ({aihub_models}) "
+        "AND FIND_IN_SET(BINARY a.model, REPLACE(COALESCE(c.models, ''), ' ', '')) > 0 "
+        "AND TRIM(COALESCE(c.model_mapping, '')) IN ('', '{}'));"
     )
     for tag, (_, model, _) in CLAUDE_DEDICATED_CHANNELS.items():
         statements.append(
@@ -4637,6 +4666,7 @@ WITH eligible_routes AS (
     FROM abilities AS a
     JOIN channels AS c ON c.id = a.channel_id
     WHERE a.enabled = 1 AND c.status = 1
+      AND COALESCE(c.tag, '') <> {sql_quote(AIHUB_CLAUDE_TAG)}
       AND a.model NOT IN ({managed_gpt_models})
       AND COALESCE(a.tag, '') = COALESCE(c.tag, '')
       AND FIND_IN_SET(a.`group`, REPLACE(c.`group`, ' ', '')) > 0

@@ -757,6 +757,14 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertEqual(self.module.option_value("billing_setting.billing_expr"), '{"model":"tier(\\"base\\", 1)"}')
         self.assertIn("billing_setting.billing_expr", captured[0])
 
+    def test_multiline_price_options_from_admin_editor(self) -> None:
+        with mock.patch.object(self.module, "mysql_raw", return_value=[["{"], ["", '"claude-opus-5": 2.03'], ["}"]]):
+            self.assertEqual(self.module.parse_json_option("ModelRatio"), {"claude-opus-5": 2.03})
+        expression = 'tier("base", p * 4.1 + c * 20.5)'
+        raw = self.module.json.dumps({"claude-opus-5": expression}, indent=2)
+        with mock.patch.object(self.module, "mysql_raw", return_value=[[line] for line in raw.splitlines()]):
+            self.assertEqual(self.module.parse_json_string_option("billing_setting.billing_expr"), {"claude-opus-5": expression})
+
     def test_model_lists_allows_codex_to_use_public_15k_image_model(self) -> None:
         def fake_mysql(query: str) -> list[list[str]]:
             if "FROM models" not in query:
@@ -1801,11 +1809,11 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         sql = "\n".join(statements)
         self.assertIn("WHERE model_name = @claude_model AND deleted_at IS NULL", sql)
         self.assertIn("IFNULL(@claude_model_id, (SELECT MIN(id) FROM models WHERE model_name = @claude_model))", sql)
-        self.assertIn("输入人民币 ¥3.6000/M Tokens", sql)
-        self.assertIn("输出人民币 ¥18.0000/M Tokens", sql)
-        self.assertIn("缓存读取人民币 ¥0.3600/M Tokens", sql)
-        self.assertIn("5分钟缓存写入人民币 ¥4.5000/M Tokens", sql)
-        self.assertIn("1小时缓存写入人民币 ¥7.2000/M Tokens", sql)
+        self.assertIn("输入人民币 ¥13.0000/M Tokens", sql)
+        self.assertIn("输出人民币 ¥65.0000/M Tokens", sql)
+        self.assertIn("缓存读取人民币 ¥0.3250/M Tokens", sql)
+        self.assertIn("5分钟缓存写入人民币 ¥16.2500/M Tokens", sql)
+        self.assertIn("1小时缓存写入人民币 ¥26.0000/M Tokens", sql)
         self.assertNotIn("claude-opus-5", sql)
         self.assertNotIn("START TRANSACTION", sql)
         self.assertNotIn("COMMIT", sql)
@@ -1816,15 +1824,49 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             key: self.module.json.loads(value.replace("\\\\", "\\"))["claude-fable-5-1"]
             for key, value in self.module.re.findall(r"VALUES \('([^']+)', '([^']+)'\)", sql)
         }
-        self.assertAlmostEqual(option_values["ModelRatio"] * 2 * 7.3 * 0.22, 3.6)
+        self.assertAlmostEqual(option_values["ModelRatio"] * 2 * 7.3 * 0.22, 13)
         self.assertEqual(option_values["CompletionRatio"], 5.0)
-        self.assertEqual(option_values["CacheRatio"], 0.1)
+        self.assertEqual(option_values["CacheRatio"], 0.025)
         self.assertEqual(option_values["CreateCacheRatio"], 1.25)
         self.assertEqual(option_values["billing_setting.billing_mode"], "tiered_expr")
         coefficients = self.module.re.findall(r"(\w+) \* ([0-9.]+)", option_values["billing_setting.billing_expr"])
-        for (category, rate), expected in zip(coefficients, (3.6, 18, .36, 4.5, 7.2), strict=True):
+        for (category, rate), expected in zip(coefficients, (13, 65, .325, 16.25, 26), strict=True):
             with self.subTest(category=category):
                 self.assertAlmostEqual(float(rate) * 7.3 * .22, expected)
+
+    def test_claude_stable_repricing_applies_markup_to_all_eight_models(self) -> None:
+        # List input and cache-read rates in CNY per million tokens.
+        list_prices = {
+            "claude-opus-4-8": (5, .5),
+            "claude-opus-5": (5, .5),
+            "claude-opus-5-5": (4, .2),
+            "claude-sonnet-5": (2, .2),
+            "claude-sonnet-5-5": (2, .1),
+            "claude-fable-5": (10, 1),
+            "claude-fable-5-1": (10, .25),
+            "claude-fable-5-2": (8, .2),
+        }
+        prices = self.module.CLAUDE_STABLE_PRICES
+        self.assertEqual(set(prices), set(list_prices))
+        with mock.patch.object(self.module, "usd_exchange_rate", return_value=self.module.Decimal("7.3")):
+            sql = "\n".join(self.module.claude_model_publish_statements(prices, pricing_only=True))
+        self.assertEqual(sql.count("UPDATE models SET description"), len(prices))
+        self.assertNotIn("INSERT INTO models", sql)
+        self.assertNotIn("UPDATE channels", sql)
+        self.assertNotIn("abilities", sql)
+        options = {
+            key: self.module.json.loads(value.replace("\\\\", "\\"))
+            for key, value in self.module.re.findall(r"VALUES \('([^']+)', '([^']+)'\)", sql)
+        }
+        for model, (input_rate, cache_read) in list_prices.items():
+            with self.subTest(model=model):
+                self.assertEqual(options["billing_setting.billing_mode"][model], "tiered_expr")
+                expr = options["billing_setting.billing_expr"][model]
+                coefficients = self.module.re.findall(r"(\w+) \* ([0-9.]+)", expr)
+                self.assertEqual([name for name, _ in coefficients], ["p", "c", "cr", "cc", "cc1h"])
+                expected = (input_rate, 5 * input_rate, cache_read, 1.25 * input_rate, 2 * input_rate)
+                for (_, rate), listed in zip(coefficients, expected, strict=True):
+                    self.assertAlmostEqual(float(rate) * 7.3 * .22, listed * 1.30)
 
     def test_ensure_claude_opus5_preserves_dedicated_route(self) -> None:
         with (
@@ -1862,9 +1904,9 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.assertIn("xingren-claude-pdhlzy-kiro-stable", sql)
         self.assertNotIn("xingren-claude-pdhlzy-kiro'", sql)
         self.assertIn("Kiro 稳定版 0.22x", sql)
-        self.assertIn("输入人民币 ¥1.8000/M Tokens", sql)
-        self.assertIn("缓存写入人民币 ¥2.2500/M Tokens", sql)
-        self.assertIn("VALUES ('ModelRatio', '{\"claude-opus-5\": 0.560398505604}')", sql)
+        self.assertIn("输入人民币 ¥6.5000/M Tokens", sql)
+        self.assertIn("缓存写入人民币 ¥8.1250/M Tokens", sql)
+        self.assertIn("VALUES ('ModelRatio', '{\"claude-opus-5\": 2.023661270237}')", sql)
         self.assertIn("VALUES ('CompletionRatio', '{\"claude-opus-5\": 5.0}')", sql)
         self.assertIn("VALUES ('CacheRatio', '{\"claude-opus-5\": 0.1}')", sql)
         self.assertIn("VALUES ('CreateCacheRatio', '{\"claude-opus-5\": 1.25}')", sql)

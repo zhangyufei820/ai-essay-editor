@@ -45,6 +45,7 @@ func TestMonthlyCardChannelSupportsPublicClaudeModelsAtMarketplacePrice(t *testi
 	claudeModels := model.CodexClaudeModels()
 	require.Contains(t, claudeModels, "claude-opus-5-5")
 	require.Contains(t, claudeModels, "claude-fable-5-1")
+	require.Contains(t, claudeModels, "claude-fable-5-2")
 	require.Subset(t, MonthlyCardAllowedModels(), claudeModels)
 	for _, modelName := range claudeModels {
 		require.True(t, MonthlyCardClaudeSupportsModel(modelName), modelName)
@@ -54,7 +55,7 @@ func TestMonthlyCardChannelSupportsPublicClaudeModelsAtMarketplacePrice(t *testi
 	require.True(t, MonthlyCardClaudeSupportsModel(" CLAUDE-OPUS-5-5 "))
 	require.False(t, MonthlyCardClaudeSupportsModel("claude-opus-4-5"))
 	require.False(t, MonthlyCardClaudeSupportsModel("claude-sonnet-4-5"))
-	require.False(t, MonthlyCardClaudeSupportsModel("claude-fable-5-2"))
+	require.False(t, MonthlyCardClaudeSupportsModel("claude-fable-5-3"))
 	require.False(t, canUseSubscriptionFundingForModel(true, "claude-unpublished-model"))
 }
 
