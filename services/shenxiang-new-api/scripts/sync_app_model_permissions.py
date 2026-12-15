@@ -3932,11 +3932,9 @@ def sync_abilities() -> None:
         " AND FIND_IN_SET(a.`group`, c.`group`) > 0);"
     )
     banana3_id, banana3_state = banana3_channel_state()
-    banana3_special_id, banana3_special_state = banana3_special_channel_state()
-    banana3_special_route = (
-        f"c.id={banana3_special_id} AND {banana3_special_route_conditions('c')}"
-        if banana3_special_state == "published" else "FALSE"
-    )
+    banana3_special_routes = [row[0] for row in channel_rows if row[4] == BANANA3_SPECIAL_TAG]
+    banana3_special_id = int(banana3_special_routes[0]) if len(banana3_special_routes) == 1 else 0
+    banana3_special_route = f"c.id={banana3_special_id} AND {banana3_special_route_conditions('c')}"
     statements.append(
         "UPDATE abilities AS a JOIN channels AS c ON c.id=a.channel_id SET a.enabled=0 "
         f"WHERE (a.model={sql_quote(BANANA3_SPECIAL_MODEL)} OR c.tag={sql_quote(BANANA3_SPECIAL_TAG)}) "
@@ -4011,7 +4009,7 @@ def sync_abilities() -> None:
             ) else []
         elif tag == BANANA3_SPECIAL_TAG:
             sync_groups = ["default"] if (
-                banana3_special_state == "published" and int(channel_id) == banana3_special_id
+                int(channel_id) == banana3_special_id
             ) else []
         elif tag == BANANA3_CHANNEL_TAG:
             sync_groups = list(BANANA3_PUBLIC_GROUPS) if (
