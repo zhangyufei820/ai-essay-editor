@@ -214,6 +214,10 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
+	if dto.IsNanoBanana3SpecialModel(info.OriginModelName) {
+		// The transport uses the upstream ID; option checks use the public product.
+		request.Model = info.OriginModelName
+	}
 	if dto.IsQunaImageModel(info.OriginModelName) {
 		return relayQunaImage(c, info, request)
 	}

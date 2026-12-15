@@ -68,6 +68,10 @@ import { webBuildEntryFromHtml } from './web-build-entry';
 import { planImageUploadTargets } from './image-upload-budget';
 import {
   BANANA_3_MODEL,
+  BANANA_3_SPECIAL_MODEL,
+  BANANA_3_SPECIAL_PRICE,
+  BANANA_3_SPECIAL_RESOLUTIONS,
+  isBanana3Model,
   BANANA_3_REFERENCE_LIMIT,
   banana3ModelCardDetails,
   banana3CustomSize,
@@ -358,6 +362,29 @@ const IMAGE_MODELS = [
     priceLabel: '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231',
     billingLabel: '按张计费',
     hint: '支持文生图、参考图编辑、透明 PNG、自定义尺寸、14 种画幅及最多 14 张参考图。精准遮罩、原生放大、图层拆分和 SVG 待验证。',
+  },
+  {
+    value: BANANA_3_SPECIAL_MODEL,
+    label: 'banana 3特价',
+    badge: '4K',
+    vendor: 'Google',
+    sizes: ['1:1'],
+    aspectRatios: ['1:1'],
+    resolutions: BANANA_3_SPECIAL_RESOLUTIONS,
+    qualities: ['MINIMAL', 'MEDIUM', 'HIGH'],
+    formats: ['jpeg', 'png'],
+    defaultSize: '1:1',
+    defaultAspectRatio: '1:1',
+    defaultResolution: '1K',
+    defaultQuality: 'MEDIUM',
+    maxCount: 1,
+    maxReferenceImages: BANANA_3_REFERENCE_LIMIT,
+    countParam: 'none',
+    sizeParam: 'responseFormat',
+    edit: true,
+    priceLabel: `¥${BANANA_3_SPECIAL_PRICE}/张`,
+    billingLabel: '按张计费',
+    hint: '支持文生图、参考图编辑和 1K／2K／4K 输出，最高 4K。',
   },
   {
     value: FLUX_31_MODEL,
@@ -845,7 +872,7 @@ function isGrok46ImageModel(model) {
 
 function isGeminiImageModel(model) {
   return (
-    model === BANANA_3_MODEL ||
+    isBanana3Model(model) ||
     model === 'banana-2' ||
     model === 'gemini-3-pro-image-preview' ||
     model === 'gemini-3.1-flash-image' ||
@@ -888,7 +915,7 @@ function imageReferenceLimitFor(model) {
 
 function imageMaskSupported(model) {
   return (
-    ![BANANA_3_MODEL, FLUX_31_MODEL].includes(model) &&
+    !isBanana3Model(model) && model !== FLUX_31_MODEL &&
     !isSpecialImageModel(model)
   );
 }
@@ -4483,7 +4510,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const supportsNegativePrompt =
     !fixedMediaParameters &&
     (mode === 'image'
-      ? imageModel !== BANANA_3_MODEL &&
+      ? !isBanana3Model(imageModel) &&
         !isGrokImageModel(imageModel) &&
         !isGptImage25Model(imageModel)
       : !videoModel.startsWith('moon-video-2.5-') &&
@@ -4579,7 +4606,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       videoWorkflow,
     ],
   );
-  const banana3Selected = mode === 'image' && imageModel === BANANA_3_MODEL;
+  const banana3Selected = mode === 'image' && isBanana3Model(imageModel);
+  const banana3SpecialSelected =
+    mode === 'image' && imageModel === BANANA_3_SPECIAL_MODEL;
   const imageReferenceLimit = imageReferenceLimitFor(imageModel);
   const referenceFileLimit =
     mode === 'image'
@@ -4662,9 +4691,13 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
 
   const banana3EightKSelected = banana3Selected && resolution === '8K';
   const banana3Price =
-    banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
-      ? banana3TierPrice(resolution, customImageSize)
-      : '';
+    banana3SpecialSelected
+      ? BANANA_3_SPECIAL_RESOLUTIONS.includes(resolution)
+        ? BANANA_3_SPECIAL_PRICE
+        : ''
+      : banana3Selected && (!banana3EightKSelected || banana3EightKEnabled)
+        ? banana3TierPrice(resolution, customImageSize)
+        : '';
   const effectiveBanana3Format = background === 'transparent' ? 'png' : format;
   const banana3EightKSubmitError =
     banana3EightKSelected && !banana3EightKEnabled ? t('8K 尚未开放。') : '';
@@ -4675,7 +4708,8 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     mode === 'image' &&
     imageWorkflow === 'edit' &&
     !flux31Selected &&
-    !specialImageSelected;
+    !specialImageSelected &&
+    !banana3SpecialSelected;
   const imageRatioSelectOptions =
     canUseAutoEditAspectRatio && !imageRatioOptions.includes('auto')
       ? ['auto', ...imageRatioOptions]
@@ -4946,7 +4980,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
           activeImageModel.resolutions?.[0] ||
           'auto',
       );
-      if (activeImageModel.value === BANANA_3_MODEL) {
+      if (isBanana3Model(activeImageModel.value)) {
         setCustomImageSize('768x512');
         setBackground('auto');
       } else if (isFlexibleGptImageSizeModel(activeImageModel.value)) {
@@ -5294,14 +5328,18 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
         if (format && format !== 'url') payload.response_format = format;
         return payload;
       }
-      if (imageModel === BANANA_3_MODEL) {
+      if (isBanana3Model(imageModel)) {
         return {
           ...payload,
           ...banana3ImageConfig({
-            aspectRatio: aspectRatio === 'auto' ? '' : effectiveAspectRatio,
+            aspectRatio: banana3SpecialSelected
+              ? '1:1'
+              : aspectRatio === 'auto'
+                ? ''
+                : effectiveAspectRatio,
             resolution,
             customSize: customImageSize,
-            background,
+            background: banana3SpecialSelected ? 'auto' : background,
             format,
             quality,
             compression,
@@ -5498,6 +5536,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     imageWorkflow,
     inputFidelity,
     magi2Selected,
+    banana3SpecialSelected,
     mode,
     activeNegativePrompt,
     referenceImageAspectRatio,
@@ -7884,7 +7923,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                                 ? SPECIAL_IMAGE_OPTIONS
                                 : toResolutionSelectOptions(
                                     activeImageModel.resolutions,
-                                    banana3Selected
+                                    banana3Selected && !banana3SpecialSelected
                                       ? banana3EightKEnabled
                                       : undefined,
                                   )

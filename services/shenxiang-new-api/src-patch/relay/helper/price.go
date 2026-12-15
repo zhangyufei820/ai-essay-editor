@@ -133,7 +133,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		if err != nil {
 			return types.PriceData{}, err
 		}
-		price, err := dto.NanoBanana3PriceCNY(size)
+		price, err := dto.NanoBanana3PriceForModel(info.OriginModelName, size)
 		if err != nil {
 			return types.PriceData{}, err
 		}

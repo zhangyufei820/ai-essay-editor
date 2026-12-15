@@ -20,10 +20,20 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   NANO_BANANA_3_MODEL,
   NANO_BANANA_3_OUTPUT_CNY,
+  NANO_BANANA_3_SPECIAL_MODEL,
+  NANO_BANANA_3_SPECIAL_PRICE_CNY,
+  NANO_BANANA_3_SPECIAL_RESOLUTIONS,
 } from '../../constants/nanoBanana3Pricing.js';
 
 export const BANANA_3_MODEL = NANO_BANANA_3_MODEL;
 export const BANANA_3_REFERENCE_LIMIT = 14;
+export const BANANA_3_SPECIAL_MODEL = NANO_BANANA_3_SPECIAL_MODEL;
+export const BANANA_3_SPECIAL_RESOLUTIONS = NANO_BANANA_3_SPECIAL_RESOLUTIONS;
+export const BANANA_3_SPECIAL_PRICE = String(NANO_BANANA_3_SPECIAL_PRICE_CNY);
+
+export function isBanana3Model(model) {
+  return model === BANANA_3_MODEL || model === BANANA_3_SPECIAL_MODEL;
+}
 
 export function banana3ModelCardDetails(eightKEnabled) {
   const prices = Object.entries(NANO_BANANA_3_OUTPUT_CNY)

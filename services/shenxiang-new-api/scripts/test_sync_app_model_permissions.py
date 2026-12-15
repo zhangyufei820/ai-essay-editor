@@ -1387,6 +1387,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
         self.module.option_value = lambda key: "7.3" if key == "USDExchangeRate" else ""
         self.module.upsert_json_option = lambda key, values: captured_options.update({key: values})
         self.module.banana3_channel_state = lambda: (90, "published")
+        self.module.banana3_special_channel_state = lambda: (92, "published")
         self.module.flux31_channel_state = lambda: (91, "published")
         self.module.quna_image_channel_state = lambda: ({}, "published")
 
@@ -1396,6 +1397,10 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             self.assertNotIn(name, captured_options["ModelRatio"])
             self.assertNotIn(name, captured_options["CompletionRatio"])
 
+        special = self.module.BANANA3_SPECIAL_MODEL
+        self.assertAlmostEqual(captured_options["ModelPrice"][special], 0.12 / 7.3, places=12)
+        self.assertNotIn(special, captured_options["ModelRatio"])
+        self.assertNotIn(special, captured_options["CompletionRatio"])
         self.assertAlmostEqual(captured_options["ModelPrice"][self.module.BANANA3_MODEL], 0.018082191781, places=12)
         self.assertAlmostEqual(captured_options["ModelPrice"][self.module.FLUX31_MODEL], 0.022602739726, places=12)
         self.assertAlmostEqual(

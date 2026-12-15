@@ -114,6 +114,12 @@ func validateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, res
 	if err != nil || !nanoBanana3OutputFitsRequest(config, options) {
 		return nil, errors.New("Nano Banana 3 返回的图片尺寸与请求不符")
 	}
+	if dto.IsNanoBanana3SpecialModel(request.Model) {
+		target := map[string]int{"1K": 1024, "2K": 2048, "4K": 4096}[options.BillingSize]
+		if config.Width != target || config.Height != target {
+			return nil, errors.New("banana 3特价返回的图片尺寸与请求不符")
+		}
+	}
 	if format != "png" && format != "jpeg" {
 		return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
 	}
@@ -123,7 +129,7 @@ func validateNanoBanana3ImageData(c *gin.Context, request *dto.ImageRequest, res
 	if requested != nil && requested.MimeType != "" && requested.MimeType != "image/"+format && !convertToPNG {
 		return nil, errors.New("Nano Banana 3 返回的图片格式与请求不符")
 	}
-	if options.BillingSize == "8K" || transparent || convertToPNG {
+	if dto.IsNanoBanana3SpecialModel(request.Model) || options.BillingSize == "8K" || transparent || convertToPNG {
 		decoded, _, err := image.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(images[0].B64Json)))
 		if err != nil {
 			return nil, errors.New("Nano Banana 3 返回的图片不完整")

@@ -10,6 +10,11 @@ import (
 )
 
 const NanoBanana3Model = "gemini-nano-banana-3"
+const NanoBanana3SpecialModel = "gemini-nano-banana-3-special"
+const NanoBanana3SpecialTag = "xingren-banana3-special-image"
+const NanoBanana3SpecialBaseURL = "https://api.tokenfree.dev"
+const NanoBanana3SpecialPriceCNY = 0.12
+const NanoBanana3SpecialPriceVersion = "banana3-special-cny-v1"
 const NanoBanana3PriceVersion = "banana3-cny-20261209"
 const NanoBanana3EightKPriceVersion = "banana3-8k-cny-20261210"
 const NanoBanana3MaxImages = 14
@@ -34,7 +39,21 @@ type NanoBanana3ImageOptions struct {
 }
 
 func IsNanoBanana3Model(model string) bool {
-	return strings.EqualFold(strings.TrimSpace(model), NanoBanana3Model)
+	return strings.EqualFold(strings.TrimSpace(model), NanoBanana3Model) || IsNanoBanana3SpecialModel(model)
+}
+
+func IsNanoBanana3SpecialModel(model string) bool {
+	return strings.EqualFold(strings.TrimSpace(model), NanoBanana3SpecialModel)
+}
+
+func NanoBanana3PriceForModel(model, resolution string) (float64, error) {
+	if IsNanoBanana3SpecialModel(model) {
+		if resolution == "1K" || resolution == "2K" || resolution == "4K" {
+			return NanoBanana3SpecialPriceCNY, nil
+		}
+		return 0, fmt.Errorf("banana 3特价支持 1K、2K 和 4K")
+	}
+	return NanoBanana3PriceCNY(resolution)
 }
 
 func NanoBanana3PriceCNY(resolution string) (float64, error) {
@@ -149,6 +168,23 @@ func ParseNanoBanana3ImageOptions(request *ImageRequest) (NanoBanana3ImageOption
 	}
 	if err := normalizeNanoBanana3OutputOptions(&result.ImageConfig, request.OutputFormat); err != nil {
 		return result, err
+	}
+	if IsNanoBanana3SpecialModel(request.Model) {
+		if _, err := NanoBanana3PriceForModel(request.Model, result.BillingSize); err != nil {
+			return result, err
+		}
+		switch result.ImageConfig.ImageSize {
+		case "", "1K", "2K", "4K":
+		default:
+			return result, fmt.Errorf("banana 3特价支持 1K、2K 和 4K 预设")
+		}
+		if result.ImageConfig.AspectRatio != "" && result.ImageConfig.AspectRatio != "1:1" {
+			return result, fmt.Errorf("banana 3特价当前支持 1:1 画幅")
+		}
+		result.ImageConfig.AspectRatio = "1:1"
+		if result.ImageConfig.Background == "TRANSPARENT" {
+			return result, fmt.Errorf("banana 3特价暂不支持透明背景")
+		}
 	}
 	if generation.ThinkingConfig != nil {
 		config := generation.ThinkingConfig

@@ -49,3 +49,5 @@ Magi-2 output did not match its verified MP4 dimensions and duration
 gpt-image-2.5-special
 gpt-image-2.6-special
 支持 1K／2K／4K 超分
+gemini-nano-banana-3-special
+banana 3特价

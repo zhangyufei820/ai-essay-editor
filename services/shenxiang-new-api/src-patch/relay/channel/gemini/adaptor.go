@@ -584,6 +584,10 @@ func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
+	if dto.IsNanoBanana3SpecialModel(info.OriginModelName) {
+		return dto.NanoBanana3SpecialBaseURL + "/v1beta/models/" + dto.NanoBanana3Model + ":generateContent", nil
+	}
+
 	if usesManagedGeminiAsyncImagePrimary(info) {
 		return strings.TrimRight(info.ChannelBaseUrl, "/") + "/v1/images/generations/async", nil
 	}

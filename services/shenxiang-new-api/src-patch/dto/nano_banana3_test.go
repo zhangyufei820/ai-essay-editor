@@ -77,3 +77,24 @@ func TestNanoBanana3EightKOptionsAndRetailQuota(t *testing.T) {
 		})
 	}
 }
+
+func TestNanoBanana3SpecialFixedPriceAndCapabilities(t *testing.T) {
+	for _, size := range []string{"1K", "2K", "4K"} {
+		r := &ImageRequest{Model: NanoBanana3SpecialModel, ImageSize: size}
+		options, err := ParseNanoBanana3ImageOptions(r)
+		require.NoError(t, err)
+		require.Equal(t, "1:1", options.ImageConfig.AspectRatio)
+		price, err := NanoBanana3PriceForModel(r.Model, options.BillingSize)
+		require.NoError(t, err)
+		require.Equal(t, 0.12, price)
+	}
+	for _, r := range []ImageRequest{
+		{ImageSize: "8K"},
+		{ImageSize: "768x768"},
+		{ImageSize: "4K", AspectRatio: "16:9"},
+	} {
+		r.Model = NanoBanana3SpecialModel
+		_, err := ParseNanoBanana3ImageOptions(&r)
+		require.Error(t, err)
+	}
+}

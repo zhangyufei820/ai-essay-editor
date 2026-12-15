@@ -5,6 +5,9 @@ import { runInNewContext } from 'node:vm';
 import {
   NANO_BANANA_3_MODEL,
   NANO_BANANA_3_OUTPUT_CNY,
+  NANO_BANANA_3_SPECIAL_MODEL,
+  NANO_BANANA_3_SPECIAL_PRICE_CNY,
+  NANO_BANANA_3_SPECIAL_RESOLUTIONS,
 } from './nanoBanana3Pricing.js';
 import * as specialImagePricing from './specialImagePricing.js';
 import * as tuziMediaPricing from './tuziMediaPricing.js';
@@ -82,6 +85,8 @@ function loadMediaPricingHelpers() {
     {
       NANO_BANANA_3_MODEL,
       NANO_BANANA_3_OUTPUT_CNY,
+      NANO_BANANA_3_SPECIAL_MODEL,
+      NANO_BANANA_3_SPECIAL_PRICE_CNY,
       ...specialImagePricing,
       ...tuziMediaPricing,
     },
@@ -91,6 +96,7 @@ function loadMediaPricingHelpers() {
 test('Media prices are fixed CNY retail values across every group', () => {
   const { calculateModelPrice, getModelPriceItems } = loadMediaPricingHelpers();
   for (const [model, price, unit] of [
+    [NANO_BANANA_3_SPECIAL_MODEL, '¥0.12', '张'],
     ['gpt-image-2.5-special', '¥0.12', '张'],
     ['gpt-image-2.6-special', '¥0.12', '张'],
     [tuziMediaPricing.FLUX_31_MODEL, '¥0.165', '张'],
@@ -196,4 +202,11 @@ test('workshop model card keeps 8K marked unavailable before publication', () =>
   assert.deepEqual(details.resolutions, ['1K', '2K', '4K', 'custom']);
   assert.equal(details.priceLabel, '1K ¥0.132 / 2K ¥0.176 / 4K ¥0.231');
   assert.match(details.hint, /8K 暂未开放/);
+});
+
+
+test('Banana 3 special shares the backend price and lists only its three output sizes', () => {
+  const dto = read('../../../../dto/nano_banana3.go');
+  assert.equal(Number(dto.match(/const NanoBanana3SpecialPriceCNY = ([0-9.]+)/)?.[1]), NANO_BANANA_3_SPECIAL_PRICE_CNY);
+  assert.deepEqual(NANO_BANANA_3_SPECIAL_RESOLUTIONS, ['1K', '2K', '4K']);
 });

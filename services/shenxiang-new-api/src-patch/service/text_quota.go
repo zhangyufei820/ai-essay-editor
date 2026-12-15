@@ -557,6 +557,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if isNanoBanana3 && banana3Delivered && settleErr == nil {
 		injectNanoBanana3BillingAudit(banana3Output, other, settledBillingQuota)
+		if dto.IsNanoBanana3SpecialModel(relayInfo.OriginModelName) {
+			other["banana3_price_version"] = dto.NanoBanana3SpecialPriceVersion
+			other["image_width"] = banana3Output.width
+			other["image_height"] = banana3Output.height
+			other["image_format"] = banana3Output.format
+		}
 	}
 	if isFlux31 && flux31Delivered && settleErr == nil {
 		other["flux31_price_version"] = dto.Flux31PriceVersion

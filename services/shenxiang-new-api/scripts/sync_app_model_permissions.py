@@ -127,6 +127,11 @@ SEEDREAM55_BASE_URL = "https://api.tu-zi.com"
 SEEDREAM55_PUBLIC_GROUPS = ("default", "standard", "pro", "code", "internal")
 SEEDREAM55_MINIMUM_CNY = Decimal("0.1001")
 BANANA3_MODEL = "gemini-nano-banana-3"
+BANANA3_SPECIAL_MODEL = "gemini-nano-banana-3-special"
+BANANA3_SPECIAL_TAG = "xingren-banana3-special-image"
+BANANA3_SPECIAL_BASE_URL = "https://api.tokenfree.dev"
+BANANA3_SPECIAL_MAPPING = json.dumps({BANANA3_SPECIAL_MODEL: BANANA3_MODEL}, separators=(",", ":"))
+BANANA3_SPECIAL_PRICE = Decimal("0.12")
 BANANA3_CHANNEL_TAG = "xingren-banana3-image"
 BANANA3_CHANNEL_TYPE = 24
 BANANA3_BASE_URL = "https://api.tu-zi.com"
@@ -2180,6 +2185,8 @@ def model_lists() -> dict[str, list[str]]:
             continue
         if model == BANANA3_MODEL and ("image" not in tags or banana3_state != "published"):
             continue
+        if model == BANANA3_SPECIAL_MODEL and ("image" not in tags or banana3_special_channel_state()[1] != "published"):
+            continue
         if model == FLUX31_MODEL and ("image" not in tags or flux31_state != "published"):
             continue
         if "video" in tags:
@@ -2445,6 +2452,37 @@ def isolated_image_channel_state(tag: str, channel_type: int, base_url: str, pub
 def banana3_channel_state() -> tuple[int, str]:
     return isolated_image_channel_state(BANANA3_CHANNEL_TAG, BANANA3_CHANNEL_TYPE, BANANA3_BASE_URL,
                                         BANANA3_MODEL, BANANA3_PUBLIC_GROUPS)
+
+
+def banana3_special_route_conditions(alias: str, *, staged: bool = False) -> str:
+    expected_models = "" if staged else BANANA3_SPECIAL_MODEL
+    expected_group = "internal" if staged else "default"
+    return " AND ".join((
+        f"{alias}.status=1",
+        f"{alias}.type=24",
+        f"COALESCE({alias}.tag,'')=BINARY {sql_quote(BANANA3_SPECIAL_TAG)}",
+        f"COALESCE({alias}.base_url,'')=BINARY {sql_quote(BANANA3_SPECIAL_BASE_URL)}",
+        f"COALESCE({alias}.models,'')=BINARY {sql_quote(expected_models)}",
+        f"COALESCE({alias}.`group`,'')=BINARY {sql_quote(expected_group)}",
+        f"COALESCE({alias}.model_mapping,'')=BINARY {sql_quote(BANANA3_SPECIAL_MAPPING)}",
+        f"CHAR_LENGTH(COALESCE({alias}.`key`,''))>=20",
+        *(f"COALESCE({alias}.{field},'') IN ('','{{}}')" for field in (
+            "setting", "settings", "param_override", "header_override", "status_code_mapping"
+        )),
+    ))
+
+
+def banana3_special_channel_state() -> tuple[int, str]:
+    rows = mysql(
+        f"SELECT c.id, CASE WHEN {banana3_special_route_conditions('c', staged=True)} THEN 'staged' "
+        f"WHEN {banana3_special_route_conditions('c')} THEN 'published' ELSE 'invalid' END "
+        f"FROM channels c WHERE c.tag={sql_quote(BANANA3_SPECIAL_TAG)}"
+    )
+    if not rows:
+        return 0, "absent"
+    if len(rows) != 1:
+        return 0, "invalid"
+    return int(rows[0][0]), rows[0][1]
 
 
 def flux31_channel_state() -> tuple[int, str]:
@@ -3233,6 +3271,12 @@ def sync_public_image_pricing() -> None:
         model_ratios.pop(model, None)
         completion_ratios.pop(model, None)
 
+    if banana3_special_channel_state()[1] == "published":
+        model_prices[BANANA3_SPECIAL_MODEL] = decimal_to_float(BANANA3_SPECIAL_PRICE / exchange_rate)
+    else:
+        model_prices.pop(BANANA3_SPECIAL_MODEL, None)
+    model_ratios.pop(BANANA3_SPECIAL_MODEL, None)
+    completion_ratios.pop(BANANA3_SPECIAL_MODEL, None)
     if banana3_channel_state()[1] in {"staged", "published"}:
         model_prices[BANANA3_MODEL] = decimal_to_float(BANANA3_OUTPUT_CNY["1K"] / exchange_rate)
         model_ratios.pop(BANANA3_MODEL, None)
@@ -3677,6 +3721,7 @@ def sync_abilities() -> None:
             *CLAUDE_CHANNEL_GROUPS,
             SEEDREAM55_CHANNEL_TAG,
             BANANA3_CHANNEL_TAG,
+            BANANA3_SPECIAL_TAG,
             *(happywan_video_tag(model) for model in HAPPYWAN_VIDEO_MODELS),
             MAGI2_VIDEO_CHANNEL_TAG,
             *DISCOUNT_IMAGE2_CHANNEL_TAGS,
@@ -3887,6 +3932,16 @@ def sync_abilities() -> None:
         " AND FIND_IN_SET(a.`group`, c.`group`) > 0);"
     )
     banana3_id, banana3_state = banana3_channel_state()
+    banana3_special_id, banana3_special_state = banana3_special_channel_state()
+    banana3_special_route = (
+        f"c.id={banana3_special_id} AND {banana3_special_route_conditions('c')}"
+        if banana3_special_state == "published" else "FALSE"
+    )
+    statements.append(
+        "UPDATE abilities AS a JOIN channels AS c ON c.id=a.channel_id SET a.enabled=0 "
+        f"WHERE (a.model={sql_quote(BANANA3_SPECIAL_MODEL)} OR c.tag={sql_quote(BANANA3_SPECIAL_TAG)}) "
+        f"AND NOT ({banana3_special_route} AND a.model={sql_quote(BANANA3_SPECIAL_MODEL)} AND a.`group`='default');"
+    )
     flux31_id, flux31_state = flux31_channel_state()
     flux31_route = (
         f"c.id = {flux31_id} AND {flux31_public_route_conditions('c')}"
@@ -3953,6 +4008,10 @@ def sync_abilities() -> None:
             sync_groups = list(SEEDREAM55_PUBLIC_GROUPS) if (
                 channel_models == [SEEDREAM55_MODEL] and
                 channel_groups == list(SEEDREAM55_PUBLIC_GROUPS)
+            ) else []
+        elif tag == BANANA3_SPECIAL_TAG:
+            sync_groups = ["default"] if (
+                banana3_special_state == "published" and int(channel_id) == banana3_special_id
             ) else []
         elif tag == BANANA3_CHANNEL_TAG:
             sync_groups = list(BANANA3_PUBLIC_GROUPS) if (
@@ -4177,6 +4236,8 @@ def sync_abilities() -> None:
                 continue
             if (model == BANANA3_MODEL) != (tag == BANANA3_CHANNEL_TAG):
                 continue
+            if (model == BANANA3_SPECIAL_MODEL) != (tag == BANANA3_SPECIAL_TAG):
+                continue
             if model in UPSCALE_MODELS and upscale_model_by_tag.get(tag) != model:
                 continue
             if tag in upscale_model_by_tag and model != upscale_model_by_tag[tag]:
@@ -4262,6 +4323,8 @@ def sync_abilities() -> None:
                     )
                 elif tag == SEEDREAM55_CHANNEL_TAG:
                     current_channel_conditions.append("current_channel.models = " + sql_quote(SEEDREAM55_MODEL))
+                elif tag == BANANA3_SPECIAL_TAG:
+                    current_channel_conditions.append(banana3_special_route_conditions("current_channel"))
                 elif tag == BANANA3_CHANNEL_TAG:
                     current_channel_conditions.append(banana3_public_route_conditions("current_channel"))
                 elif tag in upscale_model_by_tag or tag in CLAUDE_CHANNEL_GROUPS or tag in DEFAULT_CODEX_CHANNEL_TAGS or tag in {KIMI_K3_CHANNEL_TAG, GPT6_ASTRA_CHANNEL_TAG, *GPT6_MANAGED_CHANNEL_TAGS} or tag in grok46_media_channel_tags:

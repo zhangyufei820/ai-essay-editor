@@ -29,6 +29,8 @@ import { TABLE_COMPACT_MODES_KEY } from '../constants';
 import { MOBILE_BREAKPOINT } from '../hooks/common/useIsMobile';
 import {
   NANO_BANANA_3_MODEL,
+  NANO_BANANA_3_SPECIAL_MODEL,
+  NANO_BANANA_3_SPECIAL_PRICE_CNY,
   NANO_BANANA_3_OUTPUT_CNY,
 } from '../constants/nanoBanana3Pricing';
 import {
@@ -60,6 +62,15 @@ const PRICING_DISPLAY_OVERRIDES = {
       },
     ]),
   ),
+  [NANO_BANANA_3_SPECIAL_MODEL]: {
+    display_name: 'banana 3特价',
+    description: '支持文生图和参考图编辑，提供 1K／2K／4K，最高 4K。',
+    fixed_group_ratio: 1,
+    fixed_price_label: `¥${NANO_BANANA_3_SPECIAL_PRICE_CNY}`,
+    price_unit_label: '张',
+    billing_label: '按张计费',
+    icon: 'Gemini.Color',
+  },
   [NANO_BANANA_3_MODEL]: {
     fixed_group_ratio: 1,
     price_components: [

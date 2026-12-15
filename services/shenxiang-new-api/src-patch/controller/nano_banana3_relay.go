@@ -33,6 +33,24 @@ func isNanoBanana3RelayChannel(channel *model.Channel) bool {
 	return raw == "" || (json.Unmarshal([]byte(raw), &mapping) == nil && len(mapping) == 0)
 }
 
+func isNanoBanana3SpecialRelayChannel(channel *model.Channel) bool {
+	if channel == nil || channel.Type != constant.ChannelTypeGemini ||
+		channel.GetTag() != dto.NanoBanana3SpecialTag || channel.GetBaseURL() != dto.NanoBanana3SpecialBaseURL ||
+		channel.GetSetting().PassThroughBodyEnabled || model_setting.GetGlobalSettings().PassThroughRequestEnabled ||
+		len(channel.GetParamOverride()) != 0 || len(channel.GetHeaderOverride()) != 0 ||
+		channel.GetSetting().SystemPrompt != "" || channel.ChannelInfo.IsMultiKey ||
+		(channel.GetStatusCodeMapping() != "" && channel.GetStatusCodeMapping() != "{}") {
+		return false
+	}
+	if !((channel.Group == "internal" && channel.Models == "") ||
+		(channel.Group == "default" && channel.Models == dto.NanoBanana3SpecialModel)) {
+		return false
+	}
+	var mapping map[string]string
+	return json.Unmarshal([]byte(channel.GetModelMapping()), &mapping) == nil &&
+		len(mapping) == 1 && mapping[dto.NanoBanana3SpecialModel] == dto.NanoBanana3Model
+}
+
 func prepareNanoBanana3Relay(c *gin.Context, info *relaycommon.RelayInfo) error {
 	switch request := info.Request.(type) {
 	case *dto.ImageRequest:
@@ -43,11 +61,17 @@ func prepareNanoBanana3Relay(c *gin.Context, info *relaycommon.RelayInfo) error 
 			return prepareNanoBanana3Image(request, info.UserId)
 		}
 	case *dto.GeminiChatRequest:
+		if dto.IsNanoBanana3SpecialModel(info.OriginModelName) {
+			break
+		}
 		if info.IsStream || !strings.HasSuffix(c.Request.URL.Path, ":generateContent") {
 			return errors.New("Nano Banana 3 暂仅支持非流式 generateContent")
 		}
 		return prepareNanoBanana3Native(c, request, info.UserId)
 	case *dto.GeneralOpenAIRequest:
+		if dto.IsNanoBanana3SpecialModel(info.OriginModelName) {
+			break
+		}
 		if info.IsStream || info.RelayMode != relayconstant.RelayModeChatCompletions {
 			return errors.New("Nano Banana 3 暂仅支持非流式 Chat Completions")
 		}

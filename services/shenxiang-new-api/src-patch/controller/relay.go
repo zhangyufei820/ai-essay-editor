@@ -517,7 +517,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = channelErr
 			break
 		}
-		if dto.IsNanoBanana3Model(relayInfo.OriginModelName) && !isNanoBanana3RelayChannel(channel) {
+		validBanana3Channel := true
+		if dto.IsNanoBanana3SpecialModel(relayInfo.OriginModelName) {
+			validBanana3Channel = isNanoBanana3SpecialRelayChannel(channel)
+		} else if dto.IsNanoBanana3Model(relayInfo.OriginModelName) {
+			validBanana3Channel = isNanoBanana3RelayChannel(channel)
+		}
+		if !validBanana3Channel {
 			newAPIError = types.NewErrorWithStatusCode(errors.New("Nano Banana 3 渠道暂不可用"), types.ErrorCodeInvalidRequest, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 			break
 		}

@@ -1760,6 +1760,11 @@ func GeminiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		}
 		if isNanoBanana3 {
 			request, _ := info.Request.(*dto.ImageRequest)
+			if dto.IsNanoBanana3SpecialModel(info.OriginModelName) {
+				if err := hydrateTokenfreeImage(c.Request.Context(), &chatResponse, downloadTokenfreeImage); err != nil {
+					return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+				}
+			}
 			images, err := validateNanoBanana3ImageData(c, request, chatResponse, true)
 			if err != nil {
 				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())

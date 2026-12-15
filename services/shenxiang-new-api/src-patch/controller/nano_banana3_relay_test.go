@@ -148,3 +148,16 @@ func TestNanoBanana3KeepsSelectedChannelContract(t *testing.T) {
 	require.Nil(t, relayErr)
 	require.True(t, isNanoBanana3RelayChannel(channel))
 }
+
+func TestNanoBanana3SpecialChannelIsIsolated(t *testing.T) {
+	base, tag := dto.NanoBanana3SpecialBaseURL, dto.NanoBanana3SpecialTag
+	mapping := `{"gemini-nano-banana-3-special":"gemini-nano-banana-3"}`
+	ch := &model.Channel{Type: constant.ChannelTypeGemini, BaseURL: &base, Tag: &tag, ModelMapping: &mapping, Group: "internal"}
+	require.True(t, isNanoBanana3SpecialRelayChannel(ch))
+	require.False(t, isNanoBanana3RelayChannel(ch))
+	base = "https://example.com"
+	require.False(t, isNanoBanana3SpecialRelayChannel(ch))
+	base = dto.NanoBanana3SpecialBaseURL
+	mapping = "{}"
+	require.False(t, isNanoBanana3SpecialRelayChannel(ch))
+}
