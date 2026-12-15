@@ -2,6 +2,7 @@ package helper
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -96,8 +97,12 @@ func ValidateQunaImageRequest(c *gin.Context, request *dto.ImageRequest, mode in
 	if strings.TrimSpace(request.Prompt) == "" {
 		return errors.New("请输入图片提示词")
 	}
-	if dto.QunaImageSize(request.Size).X == 0 {
-		return errors.New("size 仅支持 1024x1024、2048x1152 或 3840x2160")
+	size := dto.QunaImageSize(request.Size)
+	if size.X == 0 && request.Size != "auto" {
+		return errors.New("请使用 auto 或合法的宽×高，最大边 3840 像素，宽高为 16 的倍数，长短边比例不超过 3:1，总像素为 655360–8294400")
+	}
+	if size.X != 0 {
+		request.Size = fmt.Sprintf("%dx%d", size.X, size.Y)
 	}
 	return nil
 }

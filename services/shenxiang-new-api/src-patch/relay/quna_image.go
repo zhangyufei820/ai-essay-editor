@@ -91,13 +91,13 @@ func qunaImageRequestBody(c *gin.Context, request *dto.ImageRequest, model strin
 	return body.Bytes(), writer.FormDataContentType(), nil
 }
 
-func parseQunaImageResult(ctx context.Context, body []byte, expected image.Point, fetch func(context.Context, string) ([]byte, error)) (*dto.ImageResponse, error) {
+func parseQunaImageResult(ctx context.Context, body []byte, expected image.Point, fetch func(context.Context, string) ([]byte, error)) (*dto.ImageResponse, image.Point, error) {
 	var response struct {
 		dto.ImageResponse
 		Error *types.OpenAIError `json:"error"`
 	}
 	if err := common.Unmarshal(body, &response); err != nil || response.Error != nil || len(response.Data) != 1 {
-		return nil, errors.New("图片服务未返回一张有效图片")
+		return nil, image.Point{}, errors.New("图片服务未返回一张有效图片")
 	}
 	item := response.Data[0]
 	encoded := strings.TrimSpace(item.B64Json)
@@ -106,27 +106,35 @@ func parseQunaImageResult(ctx context.Context, body []byte, expected image.Point
 	switch {
 	case encoded != "":
 		if base64.StdEncoding.DecodedLen(len(encoded)) > qunaImageMaxBytes+2 {
-			return nil, errors.New("图片超出大小限制")
+			return nil, image.Point{}, errors.New("图片超出大小限制")
 		}
 		decoded, err = base64.StdEncoding.DecodeString(encoded)
 	case item.Url != "":
 		decoded, err = fetch(ctx, item.Url)
 		if err != nil {
-			return nil, errors.New("图片下载失败")
+			return nil, image.Point{}, errors.New("图片下载失败")
 		}
 	default:
-		return nil, errors.New("图片服务未返回一张有效图片")
+		return nil, image.Point{}, errors.New("图片服务未返回一张有效图片")
 	}
 	if err != nil || len(decoded) == 0 || len(decoded) > qunaImageMaxBytes {
-		return nil, errQunaImageInvalidOutput
+		return nil, image.Point{}, errQunaImageInvalidOutput
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(decoded))
-	if err != nil || format != "png" || config.Width != expected.X || config.Height != expected.Y {
-		return nil, errQunaImageInvalidOutput
+	actual := image.Pt(config.Width, config.Height)
+	if err != nil || format != "png" {
+		return nil, image.Point{}, errQunaImageInvalidOutput
+	}
+	if expected == (image.Point{}) {
+		if !dto.QunaImageOutputSizeAllowed(actual) {
+			return nil, image.Point{}, errQunaImageInvalidOutput
+		}
+	} else if actual != expected {
+		return nil, image.Point{}, errQunaImageInvalidOutput
 	}
 	decodedImage, _, err := image.Decode(bytes.NewReader(decoded))
-	if err != nil || decodedImage.Bounds().Size() != expected {
-		return nil, errQunaImageInvalidOutput
+	if err != nil || decodedImage.Bounds().Size() != actual {
+		return nil, image.Point{}, errQunaImageInvalidOutput
 	}
 	if encoded == "" {
 		encoded = base64.StdEncoding.EncodeToString(decoded)
@@ -134,7 +142,7 @@ func parseQunaImageResult(ctx context.Context, body []byte, expected image.Point
 	return &dto.ImageResponse{
 		Created: response.Created,
 		Data:    []dto.ImageData{{B64Json: encoded}},
-	}, nil
+	}, actual, nil
 }
 
 func validateQunaImageURL(u *url.URL) error {
@@ -265,7 +273,7 @@ func relayQunaImage(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Im
 		return fail("图片响应无法读取或超出限制", http.StatusBadGateway)
 	}
 	size := dto.QunaImageSize(request.Size)
-	result, err := parseQunaImageResult(ctx, data, size, fetchQunaImage)
+	result, size, err := parseQunaImageResult(ctx, data, size, fetchQunaImage)
 	if err != nil {
 		// A completed but unusable image can be retried. A dropped connection,
 		// unreadable response or failed URL download leaves delivery uncertain.

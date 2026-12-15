@@ -90,8 +90,6 @@ import { generationQuote } from './generation-quote.js';
 import {
   isSpecialImageModel,
   SPECIAL_IMAGE_MODELS,
-  SPECIAL_IMAGE_OPTIONS,
-  specialImagePresetFor,
   specialImageRequest,
 } from './special-image.js';
 import StudioFraming, { useStudioFrame } from './StudioFraming';
@@ -517,7 +515,12 @@ const IMAGE_MODELS = [
     billingLabel: '按张计费',
     hint: '官方定位为最强图像生成与编辑模型，适合重视编辑精度与细节控制的工作流；支持文生图与参考图编辑，支持 1K / 2K / 4K、合法自定义 WxH、参考图保真度、六档清晰度与 PNG / JPEG / WebP，人民币固定 ¥0.42768/张。',
   },
-  ...SPECIAL_IMAGE_MODELS,
+  ...SPECIAL_IMAGE_MODELS.map((model) => ({
+    ...model,
+    sizes: OPENAI_IMAGE_ASPECT_RATIOS,
+    aspectRatios: OPENAI_IMAGE_ASPECT_RATIOS,
+    resolutions: GPT_IMAGE_2_RESOLUTIONS,
+  })),
   {
     value: 'image 2电商商品图快速通道(1.5K)',
     label: 'image 2电商商品图快速通道(1.5K)',
@@ -899,7 +902,7 @@ function isGptImage25Model(model) {
 }
 
 function isFlexibleGptImageSizeModel(model) {
-  return isGptImage2Model(model) || isGptImage25Model(model);
+  return isGptImage2Model(model) || isGptImage25Model(model) || isSpecialImageModel(model);
 }
 
 function imageModelConfig(modelValue) {
@@ -4489,9 +4492,6 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const flux31Selected = mode === 'image' && imageModel === FLUX_31_MODEL;
   const specialImageSelected =
     mode === 'image' && isSpecialImageModel(imageModel);
-  const specialImagePreset = specialImageSelected
-    ? specialImagePresetFor(resolution)
-    : null;
   const happyWanSelected =
     mode === 'video' &&
     Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
@@ -4708,15 +4708,13 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     mode === 'image' &&
     imageWorkflow === 'edit' &&
     !flux31Selected &&
-    !specialImageSelected &&
     !banana3SpecialSelected;
   const imageRatioSelectOptions =
     canUseAutoEditAspectRatio && !imageRatioOptions.includes('auto')
       ? ['auto', ...imageRatioOptions]
       : imageRatioOptions;
   const imageRatioValue =
-    specialImagePreset?.ratio ||
-    (activeImageModel.aspectRatios?.length ? aspectRatio : size);
+    activeImageModel.aspectRatios?.length ? aspectRatio : size;
   const imagePixelLabel =
     mode === 'image'
       ? imagePixelSizeForModel(
@@ -4738,7 +4736,6 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       : imageRatioValue;
   const showImageRatioOptions =
     mode === 'image' &&
-    !specialImageSelected &&
     imageRatioSelectOptions.length > 0 &&
     !(
       (banana3Selected || isFlexibleGptImageSizeModel(imageModel)) &&
@@ -5306,7 +5303,12 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
         group: effectiveGroup,
         prompt,
       };
-      if (isSpecialImageModel(imageModel)) return payload;
+      if (isSpecialImageModel(imageModel)) {
+        return specialImageRequest(
+          payload,
+          gptImage2SizeFor(effectiveAspectRatio, resolution, customImageSize),
+        );
+      }
       if (imageModel === FLUX_31_MODEL) {
         return {
           ...payload,
@@ -5908,7 +5910,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       aspectRatio === 'auto' &&
       !banana3Selected &&
       !flux31Selected &&
-      !isSpecialImageModel(submittedModel)
+      resolution !== 'custom'
     ) {
       const imageReference = visibleReferenceFiles[0];
       let detectedRatio = '';
@@ -5938,7 +5940,14 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
           ? { ...requestPayload, model: lockedEditModel }
           : requestPayload;
       if (isSpecialImageModel(submittedModel)) {
-        return specialImageRequest(basePayload, resolution);
+        return specialImageRequest(
+          basePayload,
+          gptImage2SizeFor(
+            automaticEditAspectRatio || aspectRatio,
+            resolution,
+            customImageSize,
+          ),
+        );
       }
       if (!automaticEditAspectRatio) return basePayload;
 
@@ -7320,8 +7329,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
           : magi2Selected
             ? t('{{size}} · 1080P · {{duration}} 秒', { size, duration })
             : mode === 'image'
-              ? specialImagePreset?.size.replace('x', ' × ') ||
-                [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
+              ? [ratioLabel, sizeLabel, imagePixelLabel, qualityLabel]
                   .filter(Boolean)
                   .join(' · ')
               : `${ratioLabel} · ${qualityLabel}`;
@@ -7917,17 +7925,13 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                         activeImageModel.resolutions?.length ? (
                           <OptionChips
                             label={t('尺寸')}
-                            value={specialImagePreset?.value || resolution}
-                            options={
-                              specialImageSelected
-                                ? SPECIAL_IMAGE_OPTIONS
-                                : toResolutionSelectOptions(
-                                    activeImageModel.resolutions,
-                                    banana3Selected && !banana3SpecialSelected
-                                      ? banana3EightKEnabled
-                                      : undefined,
-                                  )
-                            }
+                            value={resolution}
+                            options={toResolutionSelectOptions(
+                              activeImageModel.resolutions,
+                              banana3Selected && !banana3SpecialSelected
+                                ? banana3EightKEnabled
+                                : undefined,
+                            )}
                             onChange={setResolution}
                             agentKey='media-resolution'
                             className='mp-param-control'

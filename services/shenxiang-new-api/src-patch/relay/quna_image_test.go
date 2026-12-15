@@ -36,25 +36,38 @@ func TestQunaImageValidatesCompleteOutputAndStripsProviderMetadata(t *testing.T)
 		data := qunaPNG(t, size)
 		b64 := base64.StdEncoding.EncodeToString(data)
 		source := `{"data":[{"url":"https://example.org/result","revised_prompt":"private"}]}`
-		result, err := parseQunaImageResult(t.Context(), []byte(source), size, func(_ context.Context, url string) ([]byte, error) {
+		result, actual, err := parseQunaImageResult(t.Context(), []byte(source), size, func(_ context.Context, url string) ([]byte, error) {
 			require.Equal(t, "https://example.org/result", url)
 			return data, nil
 		})
 		require.NoError(t, err)
+		require.Equal(t, size, actual)
 		require.Equal(t, []dto.ImageData{{B64Json: b64}}, result.Data)
 		body := []byte(`{"data":[{"b64_json":"` + b64 + `"}]}`)
-		result, err = parseQunaImageResult(t.Context(), body, size, nil)
+		result, actual, err = parseQunaImageResult(t.Context(), body, size, nil)
 		require.NoError(t, err)
+		require.Equal(t, size, actual)
 		require.Equal(t, b64, result.Data[0].B64Json)
 		truncated := base64.StdEncoding.EncodeToString(data[:len(data)/2])
-		_, err = parseQunaImageResult(t.Context(), []byte(`{"data":[{"b64_json":"`+truncated+`"}]}`), size, nil)
+		_, _, err = parseQunaImageResult(t.Context(), []byte(`{"data":[{"b64_json":"`+truncated+`"}]}`), size, nil)
 		require.ErrorIs(t, err, errQunaImageInvalidOutput)
 	}
 	for _, body := range []string{`{}`, `{"data":[]}`, `{"data":[{},{}]}`, `{"error":{"message":"private"}}`} {
-		_, err := parseQunaImageResult(t.Context(), []byte(body), image.Pt(1024, 1024), nil)
+		_, _, err := parseQunaImageResult(t.Context(), []byte(body), image.Pt(1024, 1024), nil)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, errQunaImageInvalidOutput)
 	}
+}
+
+func TestQunaImageAutoUsesDeliveredDimensions(t *testing.T) {
+	size := image.Pt(1674, 939)
+	b64 := base64.StdEncoding.EncodeToString(qunaPNG(t, size))
+	body := []byte(`{"data":[{"b64_json":"` + b64 + `"}]}`)
+	_, actual, err := parseQunaImageResult(t.Context(), body, image.Point{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, size, actual)
+	_, _, err = parseQunaImageResult(t.Context(), body, image.Pt(2160, 3840), nil)
+	require.ErrorIs(t, err, errQunaImageInvalidOutput)
 }
 
 type qunaImageTransport func(*http.Request) (*http.Response, error)

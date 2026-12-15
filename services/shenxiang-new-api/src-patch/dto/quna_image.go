@@ -54,14 +54,17 @@ func QunaImageMatchesSeries(model, upstream string) bool {
 }
 
 func QunaImageSize(size string) image.Point {
-	switch size {
-	case "1024x1024":
-		return image.Pt(1024, 1024)
-	case "2048x1152":
-		return image.Pt(2048, 1152)
-	case "3840x2160":
-		return image.Pt(3840, 2160)
-	default:
+	width, height, ok := parseDiscountImage2PixelSize(size)
+	if !ok || width%16 != 0 || height%16 != 0 ||
+		!QunaImageOutputSizeAllowed(image.Pt(width, height)) {
 		return image.Point{}
 	}
+	return image.Pt(width, height)
+}
+
+// Auto output can use native pixels that are not aligned to the explicit size grid.
+func QunaImageOutputSizeAllowed(size image.Point) bool {
+	w, h := size.X, size.Y
+	return w > 0 && h > 0 && w <= 3840 && h <= 3840 &&
+		w <= 3*h && h <= 3*w && w*h >= 655360 && w*h <= 8294400
 }
