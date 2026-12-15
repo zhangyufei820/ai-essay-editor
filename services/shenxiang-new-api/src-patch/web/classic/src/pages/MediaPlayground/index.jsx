@@ -8016,8 +8016,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                         )}
                       </div>
                     </div>
-                    {(!fixedMediaParameters || happyWanSelected) &&
-                    (showAdvancedParams || showImageCustomSize) ? (
+                    {((!fixedMediaParameters || happyWanSelected) &&
+                      showAdvancedParams) ||
+                    showImageCustomSize ? (
                       <div className='mp-advanced-params mp-advanced-params-drawer'>
                         {showAdvancedParams && mode === 'image' && (
                           <>
