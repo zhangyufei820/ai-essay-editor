@@ -246,6 +246,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	adaptor.Init(info)
 
 	var requestBody io.Reader
+	var banana3Request *dto.GeminiChatRequest
 
 	if !dto.IsNanoBanana3Model(info.OriginModelName) && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled) {
 		storage, err := common.GetBodyStorage(c)
@@ -259,6 +260,10 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed)
 		}
 		relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
+		if strings.EqualFold(info.OriginModelName, dto.NanoBanana3Model) &&
+			info.RelayMode == relayconstant.RelayModeImagesEdits {
+			banana3Request, _ = convertedRequest.(*dto.GeminiChatRequest)
+		}
 
 		switch convertedRequest.(type) {
 		case *bytes.Buffer:
@@ -313,9 +318,31 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				httpResp.StatusCode = http.StatusOK
 			} else {
 				newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
-				// reset status code 重置状态码
-				service.ResetStatusCode(newAPIError, statusCodeMappingStr)
-				return newAPIError
+				if retryBody := nanoBanana3EditCompatibilityBody(banana3Request, newAPIError); retryBody != nil {
+					body, size, closer, err := relaycommon.NewOutboundJSONBody(retryBody)
+					if err != nil {
+						return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+					}
+					defer closer.Close()
+					info.UpstreamRequestBodySize = size
+					retryResponse, err := adaptor.DoRequest(c, info, body)
+					if err != nil {
+						return types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+					}
+					httpResp, _ = retryResponse.(*http.Response)
+					if httpResp == nil {
+						return types.NewOpenAIError(fmt.Errorf("Nano Banana 3 图片服务未响应"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+					}
+					if httpResp.StatusCode == http.StatusOK {
+						newAPIError = nil
+					} else {
+						newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+					}
+				}
+				if newAPIError != nil {
+					service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+					return newAPIError
+				}
 			}
 		}
 	}
@@ -377,6 +404,30 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		return types.NewError(settlementErr, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 	return nil
+}
+
+// Only retry an explicit rejection of the optional output-format field.
+func nanoBanana3EditCompatibilityBody(request *dto.GeminiChatRequest, upstreamErr *types.NewAPIError) []byte {
+	if request == nil || upstreamErr == nil || upstreamErr.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(strings.ToLower(upstreamErr.Error()), "unsupported imageconfig field: imageoutputoptions") {
+		return nil
+	}
+	var config dto.NanoBanana3ImageConfig
+	if common.Unmarshal(request.GenerationConfig.ImageConfig, &config) != nil || config.ImageOutputOptions == nil {
+		return nil
+	}
+	config.ImageOutputOptions = nil
+	raw, err := common.Marshal(config)
+	if err != nil {
+		return nil
+	}
+	retry := *request
+	retry.GenerationConfig.ImageConfig = raw
+	body, err := common.Marshal(&retry)
+	if err != nil {
+		return nil
+	}
+	return body
 }
 
 func useGeminiAdaptorForNativeImageModel(info *relaycommon.RelayInfo) {

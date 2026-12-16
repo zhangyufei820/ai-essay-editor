@@ -52,6 +52,7 @@ GOVERNANCE_FILES = (
     "scripts/check-new-api-release-state.sh",
     "scripts/check-media-playground-image-params.mjs",
     "scripts/check-media-playground-runtime.mjs",
+    "scripts/cleanup_playground_media.sh",
     "scripts/deploy.sh",
     "scripts/codex_entry_guard.sh",
     "scripts/sync_app_model_permissions.sh",

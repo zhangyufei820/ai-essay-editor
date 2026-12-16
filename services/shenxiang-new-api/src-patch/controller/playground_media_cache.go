@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -85,7 +86,8 @@ func cachePlaygroundMediaResult(c *gin.Context, req playgroundMediaCacheRequest,
 		return cachePlaygroundDataMedia(c, req, rawURL)
 	}
 
-	remoteURL, err := validatePlaygroundMediaURL(req.URL)
+	// The download transport resolves and validates the IP on each dial.
+	remoteURL, err := parsePlaygroundMediaURL(req.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +101,7 @@ func cachePlaygroundMediaResult(c *gin.Context, req playgroundMediaCacheRequest,
 			if len(via) >= 5 {
 				return errors.New("too many media redirects")
 			}
-			if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
+			if req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
 				return errors.New("invalid redirect url scheme")
 			}
 			if isPrivateHost(req.URL.Hostname()) {
@@ -108,21 +110,85 @@ func cachePlaygroundMediaResult(c *gin.Context, req playgroundMediaCacheRequest,
 			return nil
 		},
 	}
-	httpReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, remoteURL.String(), nil)
-	if err != nil {
-		return nil, errors.New("failed to prepare media download")
-	}
-	httpReq.Header.Set("User-Agent", "NewAPI-Playground-Media-Cache/1.0")
+	defer client.CloseIdleConnections()
+	return downloadPlaygroundMediaResult(c.Request.Context(), client, remoteURL, func(resp *http.Response) (*playgroundMediaItem, error) {
+		return storePlaygroundMediaResponse(c, req, resp, validateSeedream)
+	})
+}
 
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, errors.New("failed to download generated media")
+func downloadPlaygroundMediaResult(ctx context.Context, client *http.Client, remoteURL *url.URL,
+	store func(*http.Response) (*playgroundMediaItem, error),
+) (*playgroundMediaItem, error) {
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteURL.String(), nil)
+		if err != nil {
+			return nil, errors.New("failed to prepare media download")
+		}
+		req.Header.Set("User-Agent", "NewAPI-Playground-Media-Cache/1.0")
+		resp, err := client.Do(req)
+		retry := false
+		if err != nil {
+			retry = retryablePlaygroundMediaTransport(err)
+			err = errors.New("failed to download generated media")
+		} else {
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				// A read interruption during a successful GET can also be retried.
+				body := &playgroundMediaDownloadBody{ReadCloser: resp.Body}
+				resp.Body = body
+				item, storeErr := store(resp)
+				_ = resp.Body.Close()
+				if storeErr == nil {
+					return item, nil
+				}
+				err = storeErr
+				retry = retryablePlaygroundMediaTransport(body.err)
+			} else {
+				_ = resp.Body.Close()
+				err = fmt.Errorf("media download failed with status %d", resp.StatusCode)
+				switch resp.StatusCode {
+				case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+					http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 524:
+					retry = true
+				}
+			}
+		}
+		if !retry || attempt == 1 || ctx.Err() != nil {
+			return nil, err
+		}
+		timer := time.NewTimer(350 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
 	}
-	defer resp.Body.Close()
+}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("media download failed with status %d", resp.StatusCode)
+type playgroundMediaDownloadBody struct {
+	io.ReadCloser
+	err error
+}
+
+func (r *playgroundMediaDownloadBody) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
 	}
+	return n, err
+}
+
+func retryablePlaygroundMediaTransport(err error) bool {
+	if err == nil {
+		return false
+	}
+	var timeout net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) ||
+		(errors.As(err, &timeout) && (timeout.Timeout() || timeout.Temporary()))
+}
+
+func storePlaygroundMediaResponse(c *gin.Context, req playgroundMediaCacheRequest, resp *http.Response, validateSeedream bool) (*playgroundMediaItem, error) {
 	if validateSeedream {
 		return writeValidatedSeedreamMedia(c, req, resp.Body)
 	}
@@ -130,7 +196,16 @@ func cachePlaygroundMediaResult(c *gin.Context, req playgroundMediaCacheRequest,
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
 	ext := playgroundMediaExtensions[contentType]
 	if ext == "" {
-		ext = extFromRemotePath(remoteURL.Path)
+		path := ""
+		if resp.Request != nil && resp.Request.URL != nil {
+			path = resp.Request.URL.Path
+		}
+		ext = extFromRemotePath(path)
+		if ext == "" {
+			if origin, err := url.Parse(req.URL); err == nil {
+				ext = extFromRemotePath(origin.Path)
+			}
+		}
 	}
 	if ext == "" {
 		return nil, errors.New("unsupported media content type")
@@ -381,14 +456,28 @@ func playgroundPublicMediaSignatureValid(userDir, filename string, expiresUnix i
 }
 
 func validatePlaygroundMediaURL(raw string) (*url.URL, error) {
+	parsed, err := parsePlaygroundMediaURL(raw)
+	if err != nil {
+		return nil, err
+	}
+	if hostResolvesPrivate(parsed.Hostname()) {
+		return nil, errors.New("private media urls cannot be cached")
+	}
+	return parsed, nil
+}
+
+func parsePlaygroundMediaURL(raw string) (*url.URL, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed == nil || parsed.Hostname() == "" {
 		return nil, errors.New("invalid media url")
 	}
+	if parsed.User != nil {
+		return nil, errors.New("media url cannot contain credentials")
+	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
 		return nil, errors.New("only http and https media urls can be cached")
 	}
-	if isPrivateHost(parsed.Hostname()) || hostResolvesPrivate(parsed.Hostname()) {
+	if isPrivateHost(parsed.Hostname()) {
 		return nil, errors.New("private media urls cannot be cached")
 	}
 	return parsed, nil
@@ -426,10 +515,6 @@ func safePlaygroundMediaDialContext(ctx context.Context, network, address string
 	if err != nil {
 		return nil, err
 	}
-	if isPrivateHost(host) {
-		return nil, errors.New("private media address cannot be reached")
-	}
-
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
@@ -441,8 +526,21 @@ func safePlaygroundMediaDialContext(ctx context.Context, network, address string
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: 30 * time.Second}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+	if len(ips) == 0 {
+		return nil, errors.New("media address is unavailable")
+	}
+	dialer := &net.Dialer{Timeout: 12 * time.Second}
+	for _, ip := range ips {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		err = dialErr
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, err
 }
 
 func extFromRemotePath(path string) string {
@@ -559,6 +657,27 @@ func removePlaygroundMediaWithMetadata(mediaPath string) {
 	_ = os.Remove(mediaPath + ".json")
 }
 
+func playgroundMediaFileExpiry(mediaPath string, fallback time.Time) time.Time {
+	data, err := os.ReadFile(mediaPath + ".json")
+	if err != nil {
+		return fallback
+	}
+	var item struct {
+		ExpiresAt string `json:"expiresAt"`
+	}
+	if json.Unmarshal(data, &item) == nil {
+		return playgroundMediaExpiry(item.ExpiresAt, fallback)
+	}
+	return fallback
+}
+
+func playgroundMediaExpiry(recorded string, fallback time.Time) time.Time {
+	if expiresAt, err := time.Parse(time.RFC3339, recorded); err == nil {
+		return expiresAt
+	}
+	return fallback
+}
+
 func listPlaygroundMedia(c *gin.Context) ([]playgroundMediaItem, error) {
 	root := playgroundMediaUserDir(c)
 	entries, err := os.ReadDir(root)
@@ -570,7 +689,8 @@ func listPlaygroundMedia(c *gin.Context) ([]playgroundMediaItem, error) {
 	}
 
 	items := make([]playgroundMediaItem, 0, len(entries))
-	cutoff := time.Now().Add(-playgroundMediaRetentionDuration())
+	now := time.Now()
+	retention := playgroundMediaRetentionDuration()
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -582,16 +702,17 @@ func listPlaygroundMedia(c *gin.Context) ([]playgroundMediaItem, error) {
 			_ = os.Remove(metaPath)
 			continue
 		}
-		if info.ModTime().Before(cutoff) {
-			removePlaygroundMediaWithMetadata(mediaPath)
-			continue
-		}
 		data, err := os.ReadFile(metaPath)
 		if err != nil {
 			continue
 		}
 		var item playgroundMediaItem
 		if err := json.Unmarshal(data, &item); err != nil {
+			continue
+		}
+		expiry := playgroundMediaExpiry(item.ExpiresAt, info.ModTime().Add(retention))
+		if !now.Before(expiry) {
+			removePlaygroundMediaWithMetadata(mediaPath)
 			continue
 		}
 		if playgroundMediaItemHidden(item) {
@@ -606,9 +727,7 @@ func listPlaygroundMedia(c *gin.Context) ([]playgroundMediaItem, error) {
 		item.DisplayURL = item.URL
 		item.Status = "ready"
 		item.CacheStatus = "ready"
-		if item.ExpiresAt == "" {
-			item.ExpiresAt = info.ModTime().Add(playgroundMediaRetentionDuration()).Format(time.RFC3339)
-		}
+		item.ExpiresAt = expiry.Format(time.RFC3339)
 		items = append(items, item)
 	}
 
@@ -652,7 +771,7 @@ func playgroundMediaCreatedAtBefore(a playgroundMediaItem, b playgroundMediaItem
 }
 
 func CleanupPlaygroundMediaCache(maxAge time.Duration) (int, error) {
-	if maxAge <= 0 {
+	if maxAge < playgroundMediaRetentionDuration() {
 		maxAge = playgroundMediaRetentionDuration()
 	}
 	root := playgroundMediaCacheRoot()
@@ -665,7 +784,8 @@ func CleanupPlaygroundMediaCache(maxAge time.Duration) (int, error) {
 	}
 
 	removed := 0
-	cutoff := time.Now().Add(-maxAge)
+	now := time.Now()
+	cutoff := now.Add(-maxAge)
 	for _, entry := range entries {
 		entryPath := filepath.Join(root, entry.Name())
 		if entry.IsDir() {
@@ -700,7 +820,7 @@ func CleanupPlaygroundMediaCache(maxAge time.Duration) (int, error) {
 				if err != nil {
 					continue
 				}
-				if info.ModTime().Before(cutoff) {
+				if !now.Before(playgroundCacheCleanupExpiry(nestedPath, info.ModTime().Add(maxAge))) {
 					if strings.HasSuffix(nested.Name(), ".json") {
 						_ = os.Remove(nestedPath)
 						removed++
@@ -717,7 +837,7 @@ func CleanupPlaygroundMediaCache(maxAge time.Duration) (int, error) {
 		if err != nil {
 			continue
 		}
-		if info.ModTime().Before(cutoff) {
+		if !now.Before(playgroundCacheCleanupExpiry(entryPath, info.ModTime().Add(maxAge))) {
 			if strings.HasSuffix(entry.Name(), ".json") {
 				if err := os.Remove(entryPath); err == nil {
 					removed++
@@ -731,4 +851,11 @@ func CleanupPlaygroundMediaCache(maxAge time.Duration) (int, error) {
 		}
 	}
 	return removed, nil
+}
+
+func playgroundCacheCleanupExpiry(path string, fallback time.Time) time.Time {
+	if strings.HasSuffix(path, ".json") {
+		path = strings.TrimSuffix(path, ".json")
+	}
+	return playgroundMediaFileExpiry(path, fallback)
 }

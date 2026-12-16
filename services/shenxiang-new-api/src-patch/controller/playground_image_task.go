@@ -1389,7 +1389,13 @@ func runPlaygroundImageTask(taskID string, userID int, username string, role int
 		return
 	}
 
-	item, err := cacheFirstPlaygroundImageTaskResult(relayCtx, task, &payload, capture.Response)
+	// The generation timeout is independent of the completed image transfer.
+	// Keep a separate download budget inside the existing overall task deadline.
+	deliveryCtx, cancelDelivery := context.WithDeadline(context.Background(), time.Unix(payload.DeadlineAt, 0))
+	defer cancelDelivery()
+	cacheCtx := relayCtx.Copy()
+	cacheCtx.Request = relayCtx.Request.WithContext(deliveryCtx)
+	item, err := cacheFirstPlaygroundImageTaskResult(cacheCtx, task, &payload, capture.Response)
 	if err != nil {
 		recordPlaygroundImageTaskAttempt(task, &payload, relayCtx, capture, recorder.Code, err.Error())
 		markPlaygroundImageTaskFailure(task, err.Error())
@@ -1965,11 +1971,9 @@ func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *pla
 		RevisedPrompt: first.RevisedPrompt,
 		Metadata:      metadata,
 	}
-	if req.URL == "" {
-		encoded := strings.TrimSpace(first.B64Json)
-		if encoded == "" {
-			return nil, errors.New("image task returned no image url")
-		}
+	encoded := strings.TrimSpace(first.B64Json)
+	if encoded != "" {
+		// Prefer the delivered bytes over an optional, short-lived result URL.
 		if dto.IsNanoBanana3Model(payload.Model) || payload.Model == dto.Flux31Model || dto.IsQunaImageModel(payload.Model) {
 			// Stream the validated image to its final cache file. Constructing a
 			// data URL for an 8K PNG would copy the entire base64 image again.
@@ -1978,9 +1982,13 @@ func cachePlaygroundImageTaskData(c *gin.Context, task *model.Task, payload *pla
 				ext = ".jpg"
 			}
 			limit := int64(common.GetEnvOrDefault("PLAYGROUND_MEDIA_MAX_MB", 256)) * 1024 * 1024
+			req.URL = ""
 			return writePlaygroundMedia(c, req, base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded)), ext, limit)
 		}
 		req.URL = "data:image/png;base64," + encoded
+	}
+	if req.URL == "" {
+		return nil, errors.New("image task returned no image url")
 	}
 	return cachePlaygroundMediaResult(c, req, payload.Model == dto.Seedream55Model)
 }

@@ -200,7 +200,9 @@ func TestCacheFirstPlaygroundImageTaskResultRetainsMismatchedImageSize(t *testin
 				"effective_size": "2048x1536",
 			},
 		},
-		&dto.ImageResponse{Data: []dto.ImageData{{B64Json: base64.StdEncoding.EncodeToString(imageBytes.Bytes())}}},
+		&dto.ImageResponse{Data: []dto.ImageData{{
+			Url: "https://example.invalid/expired-result.png", B64Json: base64.StdEncoding.EncodeToString(imageBytes.Bytes()),
+		}}},
 	)
 
 	require.NoError(t, err)

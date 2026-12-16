@@ -1256,7 +1256,7 @@ func playgroundVideoMediaURLPrefix() string {
 
 func playgroundVideoMediaRetentionDuration() time.Duration {
 	keepMinutes := common.GetEnvOrDefault("PLAYGROUND_MEDIA_KEEP_MINUTES", 72*60)
-	if keepMinutes < 1 {
+	if keepMinutes < 72*60 {
 		keepMinutes = 72 * 60
 	}
 	return time.Duration(keepMinutes) * time.Minute

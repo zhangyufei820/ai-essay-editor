@@ -539,7 +539,7 @@ func playgroundMediaURLPrefix() string {
 
 func playgroundMediaRetentionDuration() time.Duration {
 	keepMinutes := common.GetEnvOrDefault("PLAYGROUND_MEDIA_KEEP_MINUTES", 72*60)
-	if keepMinutes < 1 {
+	if keepMinutes < 72*60 {
 		keepMinutes = 72 * 60
 	}
 	return time.Duration(keepMinutes) * time.Minute
@@ -617,16 +617,7 @@ func PlaygroundServeMedia(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	// Prefer ExpiresAt from sidecar JSON over mtime-based fallback (L-5).
-	expiresAt := info.ModTime().Add(playgroundMediaRetentionDuration())
-	if metaBytes, err := os.ReadFile(fullPath + ".json"); err == nil {
-		var meta playgroundMediaItem
-		if json.Unmarshal(metaBytes, &meta) == nil && meta.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, meta.ExpiresAt); err == nil {
-				expiresAt = t
-			}
-		}
-	}
+	expiresAt := playgroundMediaFileExpiry(fullPath, info.ModTime().Add(playgroundMediaRetentionDuration()))
 	if time.Now().After(expiresAt) {
 		removePlaygroundMediaWithMetadata(fullPath)
 		c.AbortWithStatus(http.StatusGone)

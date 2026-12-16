@@ -338,5 +338,13 @@
   {
     "package": "./service",
     "run": "^TestQunaImage"
+  },
+  {
+    "package": "./relay",
+    "run": "^TestNanoBanana3EditCompatibilityOnlyDropsRejectedOutputOptions$"
+  },
+  {
+    "package": "./controller",
+    "run": "^Test(PlaygroundMedia(DownloadRetriesOnlyTheArtifactGET|ListingAndCleanupRespectRecordedExpiry)|CacheFirstPlaygroundImageTaskResultRetainsMismatchedImageSize)$"
   }
 ]
