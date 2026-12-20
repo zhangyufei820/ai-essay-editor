@@ -4333,7 +4333,8 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const [mode, setMode] = useState('image');
   const [creativeTask, setCreativeTask] = useState('image-generate');
   const isSeedream = creativeTask === 'seedream';
-  const usesStandardForm = !isSeedream && creativeTask !== 'upscale';
+  const isUpscale = creativeTask === 'upscale';
+  const usesStandardForm = !isSeedream && !isUpscale;
   const [seedreamDraftKey, setSeedreamDraftKey] = useState(0);
   const seedreamEditSourceRef = useRef(null);
   const reuseSequence = useRef(0);
@@ -4430,6 +4431,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const [showPreview, setShowPreview] = useState(null);
   const [upscaleSource, setUpscaleSource] = useState(null);
   const [upscaleResetKey, setUpscaleResetKey] = useState(0);
+  const [upscaleStage, setUpscaleStage] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [staleBuild, setStaleBuild] = useState(false);
   const [videoPolling, setVideoPolling] = useState(false);
@@ -6766,13 +6768,14 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const inspectorResultPreview = inspectorResult
     ? getPreviewURLs(inspectorResult)[0] || ''
     : '';
-  const inspectorResultPrompt = inspectorResult
-    ? firstPromptText(
-        inspectorResult.displayPrompt,
-        inspectorResult.revisedPrompt,
-        inspectorResult.prompt,
-      )
-    : '';
+  const inspectorResultPrompt =
+    inspectorResult && inspectorResult.workflow !== 'upscale'
+      ? firstPromptText(
+          inspectorResult.displayPrompt,
+          inspectorResult.revisedPrompt,
+          inspectorResult.prompt,
+        )
+      : '';
   const allVisibleResultsSelected =
     visibleResults.length > 0 &&
     visibleResults.every((item) => selectedResultIds.includes(item.id));
@@ -6827,15 +6830,14 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     });
   }
 
-  function inspectResult(item, trigger = null) {
+  function inspectResult(item, trigger = null, fromUpscale = false) {
     galleryTrigger.current = trigger;
     setInspectedResultId(item.id);
-    setShowPreview(false);
+    setShowPreview(fromUpscale);
   }
 
   function returnToGallery() {
     setInspectedResultId(null);
-    setShowPreview(false);
     window.requestAnimationFrame(() => {
       const target = galleryTrigger.current?.isConnected
         ? galleryTrigger.current
@@ -7340,7 +7342,11 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
         ? referenceFileOf(visibleReferenceFiles[0]) || visibleLastFrameFile
         : null;
   const previewVisible =
-    usesStandardForm && !inspectorResult && (showPreview ?? !results.length);
+    !isSeedream && !inspectorResult && (showPreview ?? !results.length);
+  function showUpscalePreview() {
+    setInspectedResultId(null);
+    setShowPreview(true);
+  }
   const studioFrame = useStudioFrame(frameSource);
   const frameRef = useRef(null);
   function openFramePreview() {
@@ -7556,7 +7562,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
           </div>
         </header>
         <section
-          className={`mp-workbench${usesStandardForm ? '' : ' is-specialty'}${isSeedream ? ' is-seedream' : ''}`}
+          className={`mp-workbench${usesStandardForm ? '' : ' is-specialty'}${isSeedream ? ' is-seedream' : ''}${isUpscale ? ' is-upscale' : ''}`}
           data-has-results={results.length > 0 ? 'true' : 'false'}
         >
           <main className='mp-canvas-panel' id='mp-editor'>
@@ -7638,28 +7644,23 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                   <ScanText size={17} aria-hidden />
                 </button>
               </div>
-            ) : creativeTask === 'upscale' ? (
-              <a
-                className='mp-upscale-help'
-                href='/pg/upscale/help'
-                target='_blank'
-                rel='noopener noreferrer'
-              >
-                {t('放大使用说明 ↗')}
-              </a>
             ) : null}
 
             <UpscalePanel
-              active={creativeTask === 'upscale'}
+              active={isUpscale}
               source={upscaleSource}
               resetKey={upscaleResetKey}
+              stage={upscaleStage}
+              results={results}
+              onShowPreview={showUpscalePreview}
+              onJumpToPreview={() => scrollWorkbenchTo('mp-context-panel')}
+              onInspect={(item, trigger) => inspectResult(item, trigger, true)}
               onResult={(result) => {
                 if (removedResults.current[result.id]) return;
                 setResults((current) => [
                   result,
                   ...current.filter((item) => item.id !== result.id),
                 ]);
-                inspectResult(result);
               }}
               onQueueTask={(task) =>
                 task.status === 'completed'
@@ -8296,8 +8297,8 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
             aria-label={t('作品与生成进度')}
             data-busy={activeQueueItem ? 'true' : 'false'}
           >
-            {usesStandardForm &&
-              (results.length > 0 || !previewVisible) &&
+            {(usesStandardForm || isUpscale) &&
+              (isUpscale || results.length > 0 || !previewVisible) &&
               !inspectorResult && (
                 <div
                   className='mp-stage-switch'
@@ -8317,12 +8318,24 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                     aria-pressed={previewVisible}
                     onClick={() => setShowPreview(true)}
                   >
-                    <ScanText size={16} aria-hidden />
-                    {t('画幅预览')}
+                    {isUpscale ? (
+                      <ImageUpscale size={16} aria-hidden />
+                    ) : (
+                      <ScanText size={16} aria-hidden />
+                    )}
+                    {isUpscale ? t('放大结果') : t('画幅预览')}
                   </button>
                 </div>
               )}
-            {activeQueueItem ? (
+            {isUpscale && (
+              <div ref={setUpscaleStage} hidden={!previewVisible} />
+            )}
+            {activeQueueItem &&
+            !(
+              isUpscale &&
+              previewVisible &&
+              String(activeQueueItem.id).startsWith('upscale-')
+            ) ? (
               <div className='mp-queue-card is-current' role='status'>
                 <div className='mp-queue-card-head'>
                   <SectionTitle meta={t('当前')}>
@@ -8394,7 +8407,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                 </div>
               </div>
             )}
-            {previewVisible && (
+            {usesStandardForm && previewVisible && (
               <StudioFraming
                 value={
                   creativeTask === 'reverse'
@@ -8412,6 +8425,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
             {inspectorResult && (
               <div
                 id='mp-result-detail'
+                data-workflow={inspectorResult.workflow}
                 key={inspectorResult.id}
                 className='mp-queue-card mp-result-inspector-card'
                 onKeyDown={(event) => {
@@ -8432,7 +8446,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                     onClick={returnToGallery}
                   >
                     <ArrowLeft size={16} aria-hidden />
-                    {t('返回作品')}
+                    {isUpscale && showPreview ? t('放大结果') : t('返回作品')}
                   </button>
                   <strong>
                     {inspectorResult.kind === 'image'
@@ -8473,6 +8487,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                           activeImageModel,
                           activeVideoModel,
                         )}
+                        {inspectorResult.workflow === 'upscale' &&
+                          inspectorResult.scaleFactor &&
+                          ` · ${t('{{scale}} 倍', { scale: inspectorResult.scaleFactor })}`}
                       </strong>
                     </div>
                     <div>

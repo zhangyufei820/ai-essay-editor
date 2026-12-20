@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { studioPrice } from './studioLocale';
 import { Button, Toast } from '@douyinfe/semi-ui';
@@ -155,6 +156,11 @@ export default function UpscalePanel({
   active,
   source,
   resetKey,
+  stage,
+  results,
+  onShowPreview,
+  onJumpToPreview,
+  onInspect,
   onResult,
   onQueueTask,
 }) {
@@ -203,8 +209,6 @@ export default function UpscalePanel({
     .map((t) => t.task_id)
     .filter(Boolean)
     .join('|');
-  const latestResult = tasks.find((t) => upscaleTaskToResult(t));
-  const result = upscaleTaskToResult(latestResult);
   const output =
     estimate?.output ||
     (input?.width
@@ -450,6 +454,7 @@ export default function UpscalePanel({
   async function chooseFile(file) {
     if (!file || submittingRef.current) return;
     const version = ++fileVersion.current;
+    onShowPreview();
     setReadingFile(true);
     try {
       const next = await readOriginalFile(file, t);
@@ -478,6 +483,7 @@ export default function UpscalePanel({
       )
         throw new Error();
       fileVersion.current += 1;
+      onShowPreview();
       setInput({ image: url.href, name: t('链接图片') });
       setMessage('');
     } catch {
@@ -489,6 +495,8 @@ export default function UpscalePanel({
     if (submittingRef.current || !estimate || estimating || !input?.image)
       return;
     submittingRef.current = true;
+    onShowPreview();
+    const submittedVersion = fileVersion.current;
     setSubmitting(true);
     setMessage(t('正在提交，请勿重复点击。'));
     const c = trackedController();
@@ -532,11 +540,22 @@ export default function UpscalePanel({
       };
       const knownAttempt = Boolean(attempt.taskId);
       attempt.taskId = task.task_id;
+      setInput((current) =>
+        current === input ? { ...current, taskId: task.task_id } : current,
+      );
       mergeTasks([task]);
+      if (
+        stage?.isConnected &&
+        !stage.hidden &&
+        submittedVersion === fileVersion.current &&
+        window.matchMedia('(max-width: 979px)').matches
+      ) {
+        onJumpToPreview();
+      }
       setMessage(
         upscaleTaskStatus(task) === 'UNKNOWN'
           ? t('该任务的提交结果待核对，原任务仍保留在列表中。')
-          : t('任务已提交，页面切换后仍可在放大任务中查看进度。'),
+          : '',
       );
       if (!knownAttempt && upscaleTaskStatus(task) !== 'FAILURE')
         Toast.success(t('放大任务已提交'));
@@ -564,22 +583,27 @@ export default function UpscalePanel({
   }
 
   return (
-    <section
-      className='mp-upscale-workbench'
-      hidden={!active}
-      aria-label={t('高清放大工作台')}
-    >
-      <div className='mp-upscale-heading'>
-        <div>
-          <span>{t('保留原作，呈现更多细节')}</span>
+    <>
+      <section
+        className='mp-upscale-workbench'
+        hidden={!active}
+        aria-label={t('高清放大工作台')}
+      >
+        <div className='mp-upscale-heading'>
           <h2>{t('高清放大')}</h2>
-          <p>{t('选择精准还原或创意增强，最高支持 16 倍放大。')}</p>
+          <button
+            type='button'
+            onClick={() => {
+              onShowPreview();
+              onJumpToPreview();
+            }}
+          >
+            {t('放大结果')} ↓
+          </button>
+          <a href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>
+            {t('使用说明 ↗')}
+          </a>
         </div>
-        <a href='/pg/upscale/help' target='_blank' rel='noopener noreferrer'>
-          {t('使用说明 ↗')}
-        </a>
-      </div>
-      <div className='mp-upscale-layout'>
         <div className='mp-upscale-controls'>
           <div className='mp-upscale-modes' aria-label={t('放大模式')}>
             {[
@@ -637,7 +661,7 @@ export default function UpscalePanel({
               onClick={() => fileRef.current?.click()}
               disabled={submitting || readingFile}
             >
-              <IconUpload />
+              {input?.image ? <img src={input.image} alt='' /> : <IconUpload />}
               <strong>
                 {readingFile
                   ? t('正在读取原图…')
@@ -645,31 +669,44 @@ export default function UpscalePanel({
                     ? t('更换原图')
                     : t('上传需要放大的图片')}
               </strong>
-              <span>{t('拖入、粘贴或选择图片 · 原图直传，不自动压缩')}</span>
-              <small>{t('静态 JPG、PNG、WebP，文件不超过 10MB')}</small>
+              {input ? (
+                <span>{input.name}</span>
+              ) : (
+                <>
+                  <span>
+                    {t('拖入、粘贴或选择图片 · 原图直传，不自动压缩')}
+                  </span>
+                  <small>{t('静态 JPG、PNG、WebP，文件不超过 10MB')}</small>
+                </>
+              )}
             </button>
-            <div className='mp-upscale-link'>
-              <label>
-                <span className='mp-upscale-sr-only'>{t('公开图片链接')}</span>
-                <input
-                  type='url'
-                  value={imageLink}
-                  placeholder={t('或粘贴公开的 HTTPS 图片链接')}
-                  disabled={submitting}
-                  onChange={(e) => setImageLink(e.target.value)}
-                />
-              </label>
-              <Button
-                size='small'
-                disabled={!imageLink.trim() || submitting}
-                onClick={useLink}
-              >
-                {t('使用链接')}
-              </Button>
-            </div>
-            <small>
-              {t('链接图片支持最大 75MB，地址中的图片请保持不变。')}
-            </small>
+            <details className='mp-upscale-url'>
+              <summary>{t('公开图片链接')}</summary>
+              <div className='mp-upscale-link'>
+                <label>
+                  <span className='mp-upscale-sr-only'>
+                    {t('公开图片链接')}
+                  </span>
+                  <input
+                    type='url'
+                    value={imageLink}
+                    placeholder={t('或粘贴公开的 HTTPS 图片链接')}
+                    disabled={submitting}
+                    onChange={(e) => setImageLink(e.target.value)}
+                  />
+                </label>
+                <Button
+                  size='small'
+                  disabled={!imageLink.trim() || submitting}
+                  onClick={useLink}
+                >
+                  {t('使用链接')}
+                </Button>
+              </div>
+              <small>
+                {t('链接图片支持最大 75MB，地址中的图片请保持不变。')}
+              </small>
+            </details>
           </div>
           <div className='mp-upscale-field'>
             <span>{t('放大倍数')}</span>
@@ -692,97 +729,105 @@ export default function UpscalePanel({
             </small>
           </div>
           {creative ? (
-            <>
-              <div className='mp-upscale-field-grid'>
-                <SelectField
-                  label={t('优化方向')}
-                  value={params.optimized_for}
-                  options={CREATIVE_CONTENT}
-                  onChange={(v) =>
-                    setParams((x) => ({ ...x, optimized_for: v }))
-                  }
-                />
-                <SelectField
-                  label={t('放大引擎')}
-                  value={params.engine}
-                  options={ENGINES}
-                  onChange={(v) => setParams((x) => ({ ...x, engine: v }))}
-                />
-              </div>
-              <RangeField
-                label={t('创意程度')}
-                value={params.creativity}
-                onChange={(v) => setParams((x) => ({ ...x, creativity: v }))}
-                hint={t('越高，补充的新细节越多。')}
-              />
-              <RangeField
-                label={t('明暗与层次')}
-                value={params.hdr}
-                onChange={(v) => setParams((x) => ({ ...x, hdr: v }))}
-              />
-              <RangeField
-                label={t('原图相似度')}
-                value={params.resemblance}
-                onChange={(v) => setParams((x) => ({ ...x, resemblance: v }))}
-              />
-              <RangeField
-                label={t('细节繁复度')}
-                value={params.fractality}
-                onChange={(v) => setParams((x) => ({ ...x, fractality: v }))}
-              />
-              <label className='mp-upscale-field'>
-                <span>{t('引导提示词（可选）')}</span>
-                <textarea
-                  maxLength={2000}
-                  rows={3}
-                  value={params.prompt}
-                  placeholder={t(
-                    '描述希望强化的纹理、材质或细节；也可复用原图的生成提示词。',
-                  )}
-                  onChange={(e) =>
-                    setParams((x) => ({ ...x, prompt: e.target.value }))
-                  }
-                />
-                <small>
-                  {t('{{length}} / 2000 字', { length: params.prompt.length })}
-                </small>
-              </label>
-            </>
-          ) : (
-            <>
+            <div className='mp-upscale-field-grid'>
               <SelectField
-                label={t('处理风格')}
-                value={params.flavor}
-                options={FLAVORS}
-                onChange={(v) => setParams((x) => ({ ...x, flavor: v }))}
-                hint={t(
-                  '真实照片与照片降噪仅支持 2 倍；更高倍数请选择插画与艺术图。',
-                )}
+                label={t('优化方向')}
+                value={params.optimized_for}
+                options={CREATIVE_CONTENT}
+                onChange={(v) => setParams((x) => ({ ...x, optimized_for: v }))}
               />
-              <RangeField
-                label={t('锐化强度')}
-                min={0}
-                max={100}
-                value={params.sharpen}
-                onChange={(v) => setParams((x) => ({ ...x, sharpen: v }))}
+              <SelectField
+                label={t('放大引擎')}
+                value={params.engine}
+                options={ENGINES}
+                onChange={(v) => setParams((x) => ({ ...x, engine: v }))}
               />
-              <RangeField
-                label={t('自然颗粒')}
-                min={0}
-                max={100}
-                value={params.smart_grain}
-                onChange={(v) => setParams((x) => ({ ...x, smart_grain: v }))}
-                hint={t('适量颗粒可减少过度平滑感。')}
-              />
-              <RangeField
-                label={t('超精细细节')}
-                min={0}
-                max={100}
-                value={params.ultra_detail}
-                onChange={(v) => setParams((x) => ({ ...x, ultra_detail: v }))}
-              />
-            </>
+            </div>
+          ) : (
+            <SelectField
+              label={t('处理风格')}
+              value={params.flavor}
+              options={FLAVORS}
+              onChange={(v) => setParams((x) => ({ ...x, flavor: v }))}
+              hint={t(
+                '真实照片与照片降噪仅支持 2 倍；更高倍数请选择插画与艺术图。',
+              )}
+            />
           )}
+          <details className='mp-upscale-advanced'>
+            <summary>{t('高级设置')}</summary>
+            {creative ? (
+              <>
+                <RangeField
+                  label={t('创意程度')}
+                  value={params.creativity}
+                  onChange={(v) => setParams((x) => ({ ...x, creativity: v }))}
+                  hint={t('越高，补充的新细节越多。')}
+                />
+                <RangeField
+                  label={t('明暗与层次')}
+                  value={params.hdr}
+                  onChange={(v) => setParams((x) => ({ ...x, hdr: v }))}
+                />
+                <RangeField
+                  label={t('原图相似度')}
+                  value={params.resemblance}
+                  onChange={(v) => setParams((x) => ({ ...x, resemblance: v }))}
+                />
+                <RangeField
+                  label={t('细节繁复度')}
+                  value={params.fractality}
+                  onChange={(v) => setParams((x) => ({ ...x, fractality: v }))}
+                />
+                <label className='mp-upscale-field'>
+                  <span>{t('引导提示词（可选）')}</span>
+                  <textarea
+                    maxLength={2000}
+                    rows={3}
+                    value={params.prompt}
+                    placeholder={t(
+                      '描述希望强化的纹理、材质或细节；也可复用原图的生成提示词。',
+                    )}
+                    onChange={(e) =>
+                      setParams((x) => ({ ...x, prompt: e.target.value }))
+                    }
+                  />
+                  <small>
+                    {t('{{length}} / 2000 字', {
+                      length: params.prompt.length,
+                    })}
+                  </small>
+                </label>
+              </>
+            ) : (
+              <>
+                <RangeField
+                  label={t('锐化强度')}
+                  min={0}
+                  max={100}
+                  value={params.sharpen}
+                  onChange={(v) => setParams((x) => ({ ...x, sharpen: v }))}
+                />
+                <RangeField
+                  label={t('自然颗粒')}
+                  min={0}
+                  max={100}
+                  value={params.smart_grain}
+                  onChange={(v) => setParams((x) => ({ ...x, smart_grain: v }))}
+                  hint={t('适量颗粒可减少过度平滑感。')}
+                />
+                <RangeField
+                  label={t('超精细细节')}
+                  min={0}
+                  max={100}
+                  value={params.ultra_detail}
+                  onChange={(v) =>
+                    setParams((x) => ({ ...x, ultra_detail: v }))
+                  }
+                />
+              </>
+            )}
+          </details>
           <label className='mp-upscale-checkbox'>
             <input
               type='checkbox'
@@ -851,6 +896,7 @@ export default function UpscalePanel({
             </p>
           ) : null}
           <Button
+            className='mp-upscale-submit'
             block
             type='primary'
             theme='solid'
@@ -871,102 +917,198 @@ export default function UpscalePanel({
               : `${t('开始{{mode}}', { mode: modelLabel(model) })}${estimate ? ` · ${displayPrice(estimate.amount_cny)}` : ''}`}
           </Button>
         </div>
-        <div className='mp-upscale-preview-area'>
-          <div className='mp-upscale-compare'>
-            <figure>
-              <figcaption>
-                {t('原图')}
-                <span>{input?.name || t('等待上传')}</span>
-              </figcaption>
-              {input?.image ? (
-                <img src={input.image} alt={t('待放大的原图')} />
-              ) : (
-                <div className='mp-upscale-empty'>
-                  <IconUpload />
-                  <strong>{t('从一张原图开始')}</strong>
-                  <p>{t('上传、粘贴图片，或从下方作品选择“高清放大”。')}</p>
-                </div>
-              )}
-            </figure>
-            <figure>
-              <figcaption>
-                {t('放大结果')}
-                <span>
-                  {result
-                    ? `${t('{{scale}} 倍', { scale: result.scaleFactor })} · ${result.actualSize || t('已完成')}`
-                    : t('完成后在这里预览')}
-                </span>
-              </figcaption>
-              {result ? (
-                <img src={result.displayUrl} alt={t('高清放大结果')} />
-              ) : (
-                <div className='mp-upscale-empty'>
-                  <IconImage />
-                  <strong>{t('让细节更清楚')}</strong>
-                  <p>{t('精准模式尽量保留原貌；创意模式会推断并补充细节。')}</p>
-                </div>
-              )}
-            </figure>
-          </div>
-          <div className='mp-upscale-task-list'>
-            <div className='mp-upscale-task-heading'>
-              <h3>{t('放大任务')}</h3>
-              <Button
-                size='small'
-                theme='borderless'
-                icon={<IconRefresh />}
-                onClick={refreshTasks}
-              >
-                {t('刷新任务')}
-              </Button>
+      </section>
+      {active &&
+        stage &&
+        createPortal(
+          <UpscalePreview
+            input={input}
+            tasks={tasks}
+            results={results}
+            onInspect={onInspect}
+            refreshTasks={refreshTasks}
+            modelLabel={modelLabel}
+            displayPrice={displayPrice}
+          />,
+          stage,
+        )}
+    </>
+  );
+}
+
+function UpscalePreview({
+  input,
+  tasks,
+  results,
+  onInspect,
+  refreshTasks,
+  modelLabel,
+  displayPrice,
+}) {
+  const { t, i18n } = useTranslation('studio');
+  // The history contains many unrelated originals, not comparison pairs.
+  const currentTask = tasks.find((task) => task.task_id === input?.taskId);
+  const artworkFor = (task) =>
+    task &&
+    upscaleTaskStatus(task) === 'SUCCESS' &&
+    results.find((item) => item.id === `upscale-${task.task_id}`);
+  const result = artworkFor(currentTask);
+  const time = new Intl.DateTimeFormat(i18n.language, {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return (
+    <div className='mp-upscale-preview-area'>
+      <div className='mp-upscale-compare'>
+        <figure>
+          <figcaption>
+            <div>
+              <strong>{t('原图')}</strong>
+              <span title={input?.name}>{input?.name || t('等待上传')}</span>
             </div>
-            {tasks.length ? (
-              tasks.slice(0, 8).map((task) => (
-                <div
-                  className={`mp-upscale-task is-${upscaleTaskStatus(task).toLowerCase()}`}
-                  key={task.task_id}
-                >
-                  <div>
-                    <strong>
-                      {modelLabel(task.model)} ·{' '}
-                      {t('{{scale}} 倍', { scale: task.scale_factor || 2 })}
-                    </strong>
-                    <span>
-                      {t(upscaleStatusLabel(task))}
-                      {task.amount_cny !== undefined
-                        ? ` · ${displayPrice(task.amount_cny)}`
-                        : ''}
-                    </span>
-                    {task.error ? <small>{task.error}</small> : null}
-                    {upscaleTaskStatus(task) === 'UNKNOWN' ? (
-                      <small>{t('提交结果待核对，请勿重复提交。')}</small>
-                    ) : null}
-                  </div>
-                  {upscaleTaskStatus(task) === 'SUCCESS' ? (
-                    <a
-                      href={
-                        task.download_url ||
-                        `/pg/upscale/tasks/${encodeURIComponent(task.task_id)}/download`
-                      }
-                      download
-                    >
-                      {t('下载原图')}
-                    </a>
-                  ) : (
-                    <span className='mp-upscale-task-dot' aria-hidden='true' />
-                  )}
-                </div>
-              ))
-            ) : (
-              <p className='mp-upscale-task-empty'>
-                {t(
-                  '这里会保留放大任务进度，刷新或重新打开页面后仍可继续查看。',
-                )}
-              </p>
+            {input?.width && (
+              <small>
+                {input.width} × {input.height}
+              </small>
             )}
-          </div>
-        </div>
+          </figcaption>
+          {input?.image ? (
+            <img src={input.image} alt={t('待放大的原图')} />
+          ) : (
+            <div className='mp-upscale-empty'>
+              <IconUpload />
+              <strong>{t('从一张原图开始')}</strong>
+            </div>
+          )}
+        </figure>
+        <figure>
+          <figcaption aria-live='polite'>
+            <div>
+              <strong>{t('放大结果')}</strong>
+              <span>
+                {result
+                  ? [
+                      t('{{scale}} 倍', { scale: result.scaleFactor }),
+                      result.actualSize,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : currentTask
+                    ? t(upscaleStatusLabel(currentTask))
+                    : t('完成后在这里预览')}
+              </span>
+            </div>
+            {result && (
+              <a
+                className='mp-detail-download'
+                href={result.downloadUrl}
+                download
+              >
+                {t('下载')}
+              </a>
+            )}
+          </figcaption>
+          {result ? (
+            <button
+              type='button'
+              className='mp-upscale-open'
+              onClick={(event) => onInspect(result, event.currentTarget)}
+              aria-label={t('图片详情')}
+            >
+              <img src={result.displayUrl} alt={t('高清放大结果')} />
+            </button>
+          ) : (
+            <div className='mp-upscale-empty'>
+              <IconImage />
+              <strong>
+                {currentTask
+                  ? t(upscaleStatusLabel(currentTask))
+                  : t('让细节更清楚')}
+              </strong>
+              {!currentTask && (
+                <p>{t('精准模式尽量保留原貌；创意模式会推断并补充细节。')}</p>
+              )}
+            </div>
+          )}
+        </figure>
       </div>
-    </section>
+      <div className='mp-upscale-task-list'>
+        <div className='mp-upscale-task-heading'>
+          <h3>{t('放大任务')}</h3>
+          <Button
+            size='small'
+            theme='borderless'
+            icon={<IconRefresh />}
+            onClick={refreshTasks}
+          >
+            {t('刷新任务')}
+          </Button>
+        </div>
+        {tasks.length ? (
+          tasks.slice(0, 8).map((task) => {
+            const status = upscaleTaskStatus(task);
+            const artwork = artworkFor(task);
+            return (
+              <div
+                className={`mp-upscale-task is-${status.toLowerCase()}`}
+                key={task.task_id}
+              >
+                <div>
+                  <strong>
+                    {modelLabel(task.model)} ·{' '}
+                    {t('{{scale}} 倍', { scale: task.scale_factor || 2 })}
+                    {artwork?.actualSize && (
+                      <span> · {artwork.actualSize}</span>
+                    )}
+                  </strong>
+                  <span>
+                    {t(upscaleStatusLabel(task))}
+                    {task.amount_cny !== undefined
+                      ? ` · ${displayPrice(task.amount_cny)}`
+                      : ''}
+                    {task.created_at > 0 &&
+                      ` · ${time.format(task.created_at * 1000)}`}
+                  </span>
+                  {task.error ? <small>{task.error}</small> : null}
+                  {status === 'UNKNOWN' ? (
+                    <small>{t('提交结果待核对，请勿重复提交。')}</small>
+                  ) : null}
+                </div>
+                {artwork && (
+                  <button
+                    type='button'
+                    onClick={(event) => onInspect(artwork, event.currentTarget)}
+                  >
+                    {t('图片详情')}
+                  </button>
+                )}
+                {status === 'SUCCESS' ? (
+                  <a
+                    href={
+                      task.download_url ||
+                      `/pg/upscale/tasks/${encodeURIComponent(task.task_id)}/download`
+                    }
+                    download
+                  >
+                    {t('下载')}
+                  </a>
+                ) : (
+                  <span className='mp-upscale-task-dot' aria-hidden='true' />
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <p className='mp-upscale-task-empty'>
+            {t('这里会保留放大任务进度，刷新或重新打开页面后仍可继续查看。')}
+          </p>
+        )}
+      </div>
+      <div className='mp-retention-note'>
+        {t('临时文件保留 72 小时，请及时下载。')}
+      </div>
+    </div>
   );
 }
