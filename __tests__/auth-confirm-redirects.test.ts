@@ -118,4 +118,35 @@ describe("email confirmation redirects", () => {
     expect(response.headers.get("location")).toBe("https://www.shenxiang.school/auth/error?error=confirmation_unavailable")
     expect(handleReferralSignup).not.toHaveBeenCalled()
   })
+  it("accepts a six-digit signup code in a fresh browser and settles only the verified account once", async () => {
+    const { POST } = await import("@/app/auth/confirm/route")
+    const user = {
+      id: "confirmed-invitee",
+      email: "student@example.com",
+      email_confirmed_at: "2026-12-07T10:00:00Z",
+      user_metadata: { referral_code: " INVITE " },
+    }
+    verifyOtpMock.mockResolvedValueOnce({
+      data: { user, session: { access_token: "not-in-the-response" } },
+      error: null,
+    }).mockResolvedValueOnce({ data: { user: null }, error: { code: "otp_expired" } })
+
+    const makeRequest = () => new NextRequest("https://www.shenxiang.school/auth/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://www.shenxiang.school" },
+      body: JSON.stringify({ email: " Student@Example.com ", code: "001234", referralCode: "UNTRUSTED" }),
+    })
+
+    const confirmed = await POST(makeRequest())
+    const repeated = await POST(makeRequest())
+
+    expect(verifyOtpMock).toHaveBeenCalledWith({ type: "signup", email: "student@example.com", token: "001234" })
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.headers.get("cache-control")).toBe("no-store")
+    expect(await confirmed.json()).toEqual({ user: { id: user.id, email: user.email } })
+    expect(repeated.status).toBe(400)
+    expect(handleReferralSignup).toHaveBeenCalledTimes(1)
+    expect(handleReferralSignup).toHaveBeenCalledWith(user.id, "INVITE")
+  })
+
 })

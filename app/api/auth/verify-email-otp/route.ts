@@ -10,6 +10,10 @@ import { logger } from "@/lib/logger"
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export async function POST(request: NextRequest) {
+  if (process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN === "1") {
+    return NextResponse.json({ error: "请刷新页面后使用新版邮箱登录" }, { status: 410 })
+  }
+
   const ip = getClientIP(request)
   const limitResult = checkIpRateLimit(ip, 10)
   if (!limitResult.allowed) {

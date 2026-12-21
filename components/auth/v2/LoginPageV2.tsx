@@ -17,9 +17,18 @@ export interface LoginPageV2Props {
   /** Authing Guard 挂载的容器 slot */
   children?: React.ReactNode
   className?: string
+  title?: string
+  description?: string
+  showAuthingGuard?: boolean
 }
 
-export function LoginPageV2({ children, className }: LoginPageV2Props) {
+export function LoginPageV2({
+  children,
+  className,
+  title = "欢迎回来",
+  description = "登录以继续使用沈翔智学",
+  showAuthingGuard = true,
+}: LoginPageV2Props) {
   return (
     <div
       data-slot="v2-login-page"
@@ -45,14 +54,14 @@ export function LoginPageV2({ children, className }: LoginPageV2Props) {
 
           <CardV2Content className="py-8">
             <h1 className="text-center font-[var(--font-display)] text-[24px] font-bold text-[var(--ink-800)] mb-2">
-              欢迎回来
+              {title}
             </h1>
             <p className="text-center text-[14px] text-[var(--ink-500)] mb-6">
-              登录以继续使用沈翔智学
+              {description}
             </p>
 
             {/* Authing Guard owns this node through its own ReactDOM renderer. */}
-            <div id="authing-guard-container" />
+            {showAuthingGuard && <div id="authing-guard-container" />}
             {children}
           </CardV2Content>
         </CardV2>

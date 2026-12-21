@@ -15,6 +15,7 @@ import {
 import type React from "react"
 
 import { isAuthError } from "@supabase/supabase-js"
+import { replaceLegacyAuthWithSupabaseIdentity } from "@/lib/client-auth"
 import { safeInternalRedirectPath } from "@/lib/security/redirect"
 import { createClient } from "@/lib/supabase/client"
 import { getPublicAppUrl } from "@/lib/public-app-url"
@@ -43,7 +44,8 @@ function getMailError(error: unknown, action: "signup" | "resend") {
 export default function SignUpPage() {
   const searchParams = useSearchParams()
   const referralCode = searchParams.get("ref")?.trim()
-  const redirect = safeInternalRedirectPath(searchParams.get("redirect"), "/chat?welcome=true")
+  const destination = safeInternalRedirectPath(searchParams.get("redirect"), "/chat?welcome=true")
+  const redirect = destination.startsWith("//") ? "/chat?welcome=true" : destination
   const emailRedirectTo = `${getPublicAppUrl()}/auth/callback?next=${encodeURIComponent(redirect)}`
 
   const [email, setEmail] = useState("")
@@ -52,11 +54,13 @@ export default function SignUpPage() {
   const [displayName, setDisplayName] = useState("")
   const [phone, setPhone] = useState("")
   const [error, setError] = useState<string | null>(null)
-  const [sending, setSending] = useState<"signup" | "resend" | null>(null)
+  const [sending, setSending] = useState<"signup" | "resend" | "confirm" | null>(null)
+  const [signupCode, setSignupCode] = useState("")
   const [emailSent, setEmailSent] = useState(false)
   const [resendAfter, setResendAfter] = useState<Record<string, number>>({})
   const [now, setNow] = useState(0)
   const isSending = useRef(false)
+  const emailInput = useRef<HTMLInputElement>(null)
   const normalizedEmail = email.trim().toLowerCase()
   const resendSeconds = Math.max(0, Math.ceil(((resendAfter[normalizedEmail] || 0) - now) / 1000))
   const isCoolingDown = resendSeconds > 0
@@ -77,6 +81,7 @@ export default function SignUpPage() {
     setEmail(normalizedEmail)
     setPassword("")
     setRepeatPassword("")
+    setSignupCode("")
     setEmailSent(true)
   }
 
@@ -170,6 +175,42 @@ export default function SignUpPage() {
     }
   }
 
+  const handleConfirmCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (isSending.current || !/^\d{6}$/.test(signupCode)) return
+
+    isSending.current = true
+    setSending("confirm")
+    setError(null)
+    try {
+      const response = await fetch("/auth/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedEmail, code: signupCode }),
+        redirect: "error",
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || !payload.user?.id) {
+        setError(payload.message || payload.error || "邮箱确认暂时不可用，请稍后重试。")
+        return
+      }
+
+      replaceLegacyAuthWithSupabaseIdentity(payload.user)
+      window.location.replace(redirect)
+    } catch {
+      setError("邮箱确认暂时不可用，请稍后重试。")
+    } finally {
+      isSending.current = false
+      setSending(null)
+    }
+  }
+
+  function handleAlreadyHaveCode() {
+    if (!emailInput.current?.reportValidity()) return
+    setError(null)
+    showConfirmation()
+  }
+
   const resendButton = (
     <Button type="button" variant="outline" className="w-full" disabled={Boolean(sending) || isCoolingDown} onClick={handleResend}>
       {sending === "resend" ? "发送中…" : isCoolingDown ? `${resendSeconds} 秒后可重发` : "重发确认邮件"}
@@ -193,11 +234,31 @@ export default function SignUpPage() {
             <Alert>
               <IconInvite className="h-4 w-4" />
               <AlertDescription className="space-y-2">
-                <p>打开邮箱，点击最新邮件中的确认链接，按页面提示完成注册。收不到时请检查垃圾邮件，链接过期后可以重发。</p>
+                <p>输入邮件中的 6 位注册验证码，或点击邮件中的确认链接。收不到时请检查垃圾邮件，也可以重发。</p>
               </AlertDescription>
             </Alert>
 
-            {error && <p role="alert" className="text-sm text-[var(--seal-500)]">{error}</p>}
+            <form method="post" className="space-y-3" onSubmit={handleConfirmCode}>
+              <div className="space-y-2">
+                <Label htmlFor="signup-email-code">6 位注册验证码</Label>
+                <Input
+                  id="signup-email-code"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  value={signupCode}
+                  onChange={(event) => setSignupCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  disabled={Boolean(sending)}
+                />
+              </div>
+              {error && <p role="alert" className="text-sm text-[var(--seal-500)]">{error}</p>}
+              <Button type="submit" className="w-full" disabled={Boolean(sending) || signupCode.length !== 6}>
+                {sending === "confirm" ? "正在确认…" : "用验证码确认注册"}
+              </Button>
+            </form>
             {resendButton}
             <Button asChild className="w-full" size="lg">
               <Link href="/auth/email-login">前往邮箱登录</Link>
@@ -226,7 +287,7 @@ export default function SignUpPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleSignUp}>
+            <form method="post" onSubmit={handleSignUp}>
               <div className="flex flex-col gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="display-name">昵称</Label>
@@ -242,6 +303,7 @@ export default function SignUpPage() {
                   <Label htmlFor="email">邮箱</Label>
                   <Input
                     id="email"
+                    ref={emailInput}
                     type="email"
                     autoComplete="email"
                     placeholder="your@email.com"
@@ -300,6 +362,9 @@ export default function SignUpPage() {
                 </Button>
                 <p className="text-sm text-[var(--ink-600)]">已提交注册，未收到确认邮件？</p>
                 {resendButton}
+                <Button type="button" variant="ghost" disabled={Boolean(sending)} onClick={handleAlreadyHaveCode}>
+                  我已有注册验证码
+                </Button>
 
                 <p className="text-xs text-[var(--ink-500)] text-center">注册即表示您同意我们的服务条款和隐私政策</p>
               </div>

@@ -279,6 +279,16 @@ export function hasStoredVerifiedAuthToken() {
   )
 }
 
+export function replaceLegacyAuthWithSupabaseIdentity(user: { id: string; email?: string | null }) {
+  if (typeof window === "undefined") return
+  // Supabase's verified session has already been set. Remove only Authing's cached login state.
+  for (const key of AUTH_TOKEN_STORAGE_KEYS) {
+    window.localStorage.removeItem(key)
+  }
+  window.localStorage.removeItem(AUTHING_SDK_USER_KEY)
+  window.localStorage.setItem("currentUser", JSON.stringify({ id: user.id, email: user.email }))
+}
+
 export function clearStoredAuthTokens() {
   if (typeof window === "undefined") return
   for (const key of AUTH_TOKEN_STORAGE_KEYS) {

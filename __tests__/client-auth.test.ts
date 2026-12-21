@@ -9,6 +9,9 @@ describe("client auth headers", () => {
       removeItem: jest.fn((key: string) => {
         delete values[key]
       }),
+      setItem: jest.fn((key: string, value: string) => {
+        values[key] = value
+      }),
       get length() {
         return Object.keys(values).length
       },
@@ -27,6 +30,31 @@ describe("client auth headers", () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl
     Object.defineProperty(global, "window", { value: originalWindow, configurable: true })
     Reflect.deleteProperty(global, "localStorage")
+  })
+
+  it("replaces old login state while preserving the Supabase session and unrelated user data", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co"
+    const storage = installStorage({
+      idToken: "old.id.token",
+      accessToken: "old.access.token",
+      authingToken: "old.authing.token",
+      _authing_token: "old.sdk.token",
+      _authing_user: JSON.stringify({ id: "507f1f77bcf86cd799439011" }),
+      currentUser: JSON.stringify({ id: "507f1f77bcf86cd799439011" }),
+      "sb-example-auth-token": JSON.stringify({ access_token: "supabase.access.token" }),
+      "user-draft": "draft",
+    })
+    const { getStoredClientIdentity, getVerifiedAuthHeaders, replaceLegacyAuthWithSupabaseIdentity } = await import("@/lib/client-auth")
+    const user = { id: "09a3770b-2f28-44a1-a57a-bf6ea74d50f4", email: "qa@example.com" }
+
+    replaceLegacyAuthWithSupabaseIdentity(user)
+
+    for (const key of ["idToken", "accessToken", "authingToken", "_authing_token", "_authing_user"]) {
+      expect(storage.getItem(key)).toBeNull()
+    }
+    expect(storage.getItem("user-draft")).toBe("draft")
+    expect(getStoredClientIdentity().userId).toBe(user.id)
+    await expect(getVerifiedAuthHeaders()).resolves.toEqual({ Authorization: "Bearer supabase.access.token" })
   })
 
   it("prefers nested Authing idToken from currentUser over accessToken", async () => {

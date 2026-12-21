@@ -84,6 +84,10 @@ async function sendSupabaseLoginLink(email: string, referralCode: string): Promi
 }
 
 export async function POST(request: NextRequest) {
+  if (process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN === "1") {
+    return NextResponse.json({ error: "请刷新页面后使用新版邮箱登录" }, { status: 410 })
+  }
+
   // IP 限流：10次/分钟
   const ip = getClientIP(request)
   const limitResult = checkIpRateLimit(ip, 10)

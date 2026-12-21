@@ -7,7 +7,7 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
 describe("Authing login mount boundary", () => {
   it("keeps the third-party Guard mount empty and outside React-owned status UI", () => {
     const shell = read("components/auth/v2/LoginPageV2.tsx")
-    const login = read("app/login/page.tsx")
+    const login = read("app/login/legacy-authing-login.tsx")
 
     expect(shell).toContain('<div id="authing-guard-container" />')
     expect(shell).not.toContain('<div id="authing-guard-container">')

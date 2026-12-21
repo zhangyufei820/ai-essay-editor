@@ -120,3 +120,22 @@ test("opening an email link in a fresh browser waits for explicit confirmation",
     await context.close()
   }
 })
+
+test("a returning signup user can enter the email code without submitting another registration", async ({ page }) => {
+  const requests: unknown[] = []
+  await page.route("**/auth/confirm", async (route) => {
+    requests.push(route.request().postDataJSON())
+    await route.fulfill({ json: { user: { id: "new-test-user", email: "student@example.com" } } })
+  })
+  await page.goto("/auth/sign-up?redirect=%2Fterms")
+  await page.getByLabel("邮箱", { exact: true }).fill("Student@Example.com")
+  await expect(async () => {
+    await page.getByRole("button", { name: "我已有注册验证码" }).click()
+    await expect(page.getByLabel("6 位注册验证码")).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 10_000 })
+  await page.getByLabel("6 位注册验证码").fill("001234")
+  await page.getByRole("button", { name: "用验证码确认注册" }).click()
+
+  await expect(page).toHaveURL(/\/terms$/)
+  expect(requests).toEqual([{ email: "student@example.com", code: "001234" }])
+})
