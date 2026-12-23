@@ -166,7 +166,7 @@ func TestPublicClaudeTokenModelsSupportsTerminalGroup(t *testing.T) {
 func TestPublicClaudeTokenModelsScopesNewModelsToStableGroup(t *testing.T) {
 	stableModels, ok := PublicClaudeTokenModels(ClaudeKiroStablePricingGroupName)
 	require.True(t, ok)
-	newModels := []string{"claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5"}
+	newModels := []string{"claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5"}
 	for _, modelName := range newModels {
 		require.Contains(t, stableModels, modelName)
 	}

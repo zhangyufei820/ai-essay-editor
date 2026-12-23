@@ -488,12 +488,13 @@ class ClaudeCnyPrice(NamedTuple):
     cache_create_1h_cny: Decimal
 
 
-# Effective kiro-stable retail prices in CNY per million tokens, at 130% of AIHub list.
-# The 1h write rate is estimated at twice the input rate.
+# Final kiro-stable prices in CNY per million tokens, including the group multiplier.
+# Opus 5.6 uses the quoted base rates directly, without the older models' 30% markup.
 CLAUDE_STABLE_PRICES = {
     "claude-opus-4-8": ClaudeCnyPrice(Decimal("6.5"), Decimal("32.5"), Decimal("0.65"), Decimal("8.125"), Decimal("13")),
     "claude-opus-5": ClaudeCnyPrice(Decimal("6.5"), Decimal("32.5"), Decimal("0.65"), Decimal("8.125"), Decimal("13")),
     "claude-opus-5-5": ClaudeCnyPrice(Decimal("5.2"), Decimal("26"), Decimal("0.26"), Decimal("6.5"), Decimal("10.4")),
+    "claude-opus-5-6": ClaudeCnyPrice(Decimal("4"), Decimal("20"), Decimal("0.2"), Decimal("5"), Decimal("8")),
     "claude-sonnet-5": ClaudeCnyPrice(Decimal("2.6"), Decimal("13"), Decimal("0.26"), Decimal("3.25"), Decimal("5.2")),
     "claude-sonnet-5-5": ClaudeCnyPrice(Decimal("2.6"), Decimal("13"), Decimal("0.13"), Decimal("3.25"), Decimal("5.2")),
     "claude-fable-5": ClaudeCnyPrice(Decimal("13"), Decimal("65"), Decimal("1.3"), Decimal("16.25"), Decimal("26")),
@@ -514,6 +515,7 @@ CLAUDE_ALLOWED_MODELS = [
     "claude-opus-4-8",
     "claude-opus-5",
     "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-6",
     "claude-sonnet-5",

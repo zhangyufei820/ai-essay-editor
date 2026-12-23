@@ -11,7 +11,7 @@ class ConfigureClaudeCompletionTest(unittest.TestCase):
         sync = completion.sync
         tag = sync.AIHUB_CLAUDE_TAG
         models = sync.AIHUB_CLAUDE_MODELS
-        self.assertEqual(len(models), 8)
+        self.assertEqual(len(models), 9)
         self.assertEqual(set(models), set(sync.CLAUDE_STABLE_PRICES))
         self.assertTrue(set(models).issubset(sync.CLAUDE_ALLOWED_MODELS))
         self.assertIn(tag, sync.CLAUDE_CHANNEL_TAGS_BY_GROUP["kiro-stable"])

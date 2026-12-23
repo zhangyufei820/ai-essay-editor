@@ -1846,12 +1846,13 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             with self.subTest(category=category):
                 self.assertAlmostEqual(float(rate) * 7.3 * .22, expected)
 
-    def test_claude_stable_repricing_applies_markup_to_all_eight_models(self) -> None:
+    def test_claude_stable_repricing_preserves_retail_rates(self) -> None:
         # List input and cache-read rates in CNY per million tokens.
         list_prices = {
             "claude-opus-4-8": (5, .5),
             "claude-opus-5": (5, .5),
             "claude-opus-5-5": (4, .2),
+            "claude-opus-5-6": (4, .2),
             "claude-sonnet-5": (2, .2),
             "claude-sonnet-5-5": (2, .1),
             "claude-fable-5": (10, 1),
@@ -1877,8 +1878,9 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 coefficients = self.module.re.findall(r"(\w+) \* ([0-9.]+)", expr)
                 self.assertEqual([name for name, _ in coefficients], ["p", "c", "cr", "cc", "cc1h"])
                 expected = (input_rate, 5 * input_rate, cache_read, 1.25 * input_rate, 2 * input_rate)
+                markup = 1 if model == "claude-opus-5-6" else 1.30
                 for (_, rate), listed in zip(coefficients, expected, strict=True):
-                    self.assertAlmostEqual(float(rate) * 7.3 * .22, listed * 1.30)
+                    self.assertAlmostEqual(float(rate) * 7.3 * .22, listed * markup)
 
     def test_ensure_claude_opus5_preserves_dedicated_route(self) -> None:
         with (
