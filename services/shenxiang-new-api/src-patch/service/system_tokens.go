@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -454,20 +455,30 @@ func AppendActiveZwacaGeminiModels(tx *gorm.DB, models []string, group string) (
 	if tx == nil {
 		return models, nil
 	}
+	// Keep bootstrap permissions when the fallback is offline, without granting
+	// other Gemini IDs to an unregistered AIHub channel.
+	aihub := tx.Session(&gorm.Session{NewDB: true}).
+		Where("channels.base_url = ? AND channels.models = abilities.model AND channels.tag = abilities.tag", "https://aihub.top").
+		Where("COALESCE(channels.model_mapping, '') IN ?", []string{"", "{}"}).
+		Where(clause.Eq{Column: clause.Column{Table: "channels", Name: "group"}, Value: "default,standard,pro,code,internal,discount,plus,special"}).
+		Where("abilities.model IN ?", []string{"gemini-4-hydrogen", "gemini-4-neon"})
 	var enabled []struct{ Model, Tag string }
 	err := tx.Model(&model.Ability{}).
 		Select("abilities.model, channels.tag").
 		Joins("JOIN channels ON channels.id = abilities.channel_id").
 		Where(clause.IN{Column: clause.Column{Table: "abilities", Name: "group"}, Values: tokenGroupValues(group)}).
-		Where("abilities.enabled = ? AND channels.status = ? AND channels.type = ? AND channels.tag LIKE ?",
-			true, common.ChannelStatusEnabled, constant.ChannelTypeOpenAI, "xingren-zwaca-%").
+		Where("abilities.enabled = ? AND channels.status = ? AND channels.type = ?",
+			true, common.ChannelStatusEnabled, constant.ChannelTypeOpenAI).
+		Where(tx.Session(&gorm.Session{NewDB: true}).Where("channels.tag LIKE ?", "xingren-zwaca-%").Or(aihub)).
 		Distinct().Order("abilities.model").Scan(&enabled).Error
 	if err != nil {
 		return nil, err
 	}
 	models = append([]string(nil), models...)
 	for _, route := range enabled {
-		if route.Tag == "xingren-zwaca-"+route.Model && IsZwacaGeminiModel(route.Model) {
+		if IsZwacaGeminiModel(route.Model) &&
+			(route.Tag == "xingren-zwaca-"+route.Model || route.Tag == "xingren-aihub-"+route.Model) &&
+			!slices.Contains(models, route.Model) {
 			models = append(models, route.Model)
 		}
 	}
