@@ -10,7 +10,15 @@ test('exports the token’s GPT and published Claude models in native Codex form
   assert.equal(opus.display_name, 'Claude Opus 5.6');
   assert.equal(opus.visibility, 'list');
   assert.deepEqual(opus.input_modalities, ['text']);
-  assert.deepEqual(opus.supported_reasoning_levels, []);
+  assert.deepEqual(opus.supported_reasoning_levels, [
+    { effort: 'low', description: 'low' },
+    { effort: 'medium', description: 'medium' },
+    { effort: 'high', description: 'high' },
+    { effort: 'xhigh', description: 'xhigh' },
+    { effort: 'max', description: 'max' },
+  ]);
+  assert.equal(opus.default_reasoning_level, 'medium');
+  assert.equal(opus.supports_reasoning_summaries, true);
   const claude = catalog.models.find(({ slug }) => slug === 'claude-sonnet-5-5');
   assert.deepEqual(claude.input_modalities, ['text']);
   assert.equal(claude.apply_patch_tool_type, undefined);
@@ -108,7 +116,7 @@ test('enables image attachments for Opus 5.5 and existing GPT vision models', ()
 
 test('offers five effort choices and defaults to medium on supported Claude models', () => {
   const ids = [
-    'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5',
+    'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-6',
     'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5',
   ];
   const catalog = buildCodexCatalog(ids.map((id) => ({ id })));

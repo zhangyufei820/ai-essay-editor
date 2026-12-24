@@ -22,7 +22,7 @@ import (
 func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 	withSelfUseModeEnabled(t)
 	db := setupModelListControllerTestDB(t)
-	models := []string{"gpt-6.1-sol", "gpt-6.3-astra", "claude-opus-5-5", "gemini-4-neon", "gemini-4-argon"}
+	models := []string{"gpt-6.1-sol", "gpt-6.3-astra", "claude-opus-5-5", "claude-opus-5-6", "gemini-4-neon", "gemini-4-argon"}
 	require.NoError(t, db.Create(&model.Channel{
 		Id: 101, Name: "codex-catalog", Type: constant.ChannelTypeOpenAI,
 		Status: common.ChannelStatusEnabled, Group: "default", Models: strings.Join(models, ","),
@@ -39,7 +39,7 @@ func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
 		common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{
-			"gpt-6.1-sol": true, "gpt-6.3-astra": true, "claude-opus-5-5": true, "gemini-4-neon": true,
+			"gpt-6.1-sol": true, "gpt-6.3-astra": true, "claude-opus-5-5": true, "claude-opus-5-6": true, "gemini-4-neon": true,
 		})
 		ListVisibleModels(ctx, constant.ChannelTypeOpenAI)
 		require.Equal(t, http.StatusOK, recorder.Code)
@@ -60,18 +60,30 @@ func TestListVisibleModelsNegotiatesCodexCatalog(t *testing.T) {
 	require.Equal(t, "private, no-store", headers.Get("Cache-Control"))
 
 	var catalog []struct {
-		Slug       string   `json:"slug"`
-		Modalities []string `json:"input_modalities"`
+		Slug            string   `json:"slug"`
+		Modalities      []string `json:"input_modalities"`
+		ReasoningLevels []struct {
+			Effort string `json:"effort"`
+		} `json:"supported_reasoning_levels"`
+		DefaultReasoningLevel    string `json:"default_reasoning_level"`
+		SupportsReasoningSummary bool   `json:"supports_reasoning_summaries"`
 	}
 	require.NoError(t, json.Unmarshal(native["models"], &catalog))
-	require.Len(t, catalog, 4)
+	require.Len(t, catalog, 5)
 	require.Equal(t, "gpt-6.1-sol", catalog[0].Slug)
 	require.Equal(t, "claude-opus-5-5", catalog[1].Slug)
 	require.Equal(t, []string{"text", "image"}, catalog[1].Modalities)
-	require.Equal(t, "gemini-4-neon", catalog[2].Slug)
+	require.Equal(t, "claude-opus-5-6", catalog[2].Slug)
 	require.Equal(t, []string{"text"}, catalog[2].Modalities)
-	require.Equal(t, "gpt-6.3-astra", catalog[3].Slug)
-	require.Equal(t, []string{"text", "image"}, catalog[3].Modalities)
+	require.Equal(t, []struct {
+		Effort string `json:"effort"`
+	}{{"low"}, {"medium"}, {"high"}, {"xhigh"}, {"max"}}, catalog[2].ReasoningLevels)
+	require.Equal(t, "medium", catalog[2].DefaultReasoningLevel)
+	require.True(t, catalog[2].SupportsReasoningSummary)
+	require.Equal(t, "gemini-4-neon", catalog[3].Slug)
+	require.Equal(t, []string{"text"}, catalog[3].Modalities)
+	require.Equal(t, "gpt-6.3-astra", catalog[4].Slug)
+	require.Equal(t, []string{"text", "image"}, catalog[4].Modalities)
 }
 
 func TestCodexCatalogAdvertisesReasoningForGPT63Astra(t *testing.T) {
