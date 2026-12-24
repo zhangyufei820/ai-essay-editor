@@ -1,6 +1,7 @@
 // A custom provider needs a Codex-native catalog. Derive its entries from the
 // authenticated model list so account permissions also govern the picker.
 const CLAUDE_MODEL = /^claude-(opus|sonnet|haiku|fable)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/;
+export const CODEX_CATALOG_URL = 'https://api.aiphui.top/v1/models';
 const CLAUDE_VISION_MODELS = new Set(['claude-opus-5-5']);
 const GEMINI_MODELS = new Map([
   ['gemini-4-neon', 'Gemini 4 Neon'],
@@ -114,7 +115,7 @@ export function buildCodexConfig(catalog, { platform = 'unix' } = {}) {
     '[model_providers.aiphui]',
     'name = "AIPHUI"',
     'base_url = "https://api.aiphui.top/v1"',
-    'model_catalog_url = "https://api.aiphui.top/v1/models"',
+    'model_catalog_url = ' + JSON.stringify(CODEX_CATALOG_URL),
     'wire_api = "responses"',
     '',
     '[model_providers.aiphui.auth]',

@@ -3,9 +3,14 @@ import test from 'node:test';
 import { buildCodexCatalog, buildCodexConfig } from './codexCatalog.js';
 
 test('exports the token’s GPT and published Claude models in native Codex format', () => {
-  const ids = ['claude-opus-5', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-sonnet-5-fast', 'gpt-6.2-sol', 'gpt-image-2', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6.2-sol'];
+  const ids = ['claude-opus-5', 'claude-opus-5-6', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-sonnet-5-fast', 'gpt-6.2-sol', 'gpt-image-2', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6.2-sol'];
   const catalog = buildCodexCatalog(ids.map((id) => ({ id })));
-  assert.deepEqual(catalog.models.map(({ slug }) => slug), ['gpt-6.1-sol', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-opus-5', 'claude-sonnet-5-5', 'gpt-6.2-sol']);
+  assert.deepEqual(catalog.models.map(({ slug }) => slug), ['gpt-6.1-sol', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-opus-5', 'claude-opus-5-6', 'claude-sonnet-5-5', 'gpt-6.2-sol']);
+  const opus = catalog.models.find(({ slug }) => slug === 'claude-opus-5-6');
+  assert.equal(opus.display_name, 'Claude Opus 5.6');
+  assert.equal(opus.visibility, 'list');
+  assert.deepEqual(opus.input_modalities, ['text']);
+  assert.deepEqual(opus.supported_reasoning_levels, []);
   const claude = catalog.models.find(({ slug }) => slug === 'claude-sonnet-5-5');
   assert.deepEqual(claude.input_modalities, ['text']);
   assert.equal(claude.apply_patch_tool_type, undefined);

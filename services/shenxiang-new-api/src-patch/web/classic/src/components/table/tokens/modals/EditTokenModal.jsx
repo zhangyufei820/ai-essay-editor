@@ -71,6 +71,7 @@ const EditTokenModal = (props) => {
     (tokenName === '星人 Codex 自动令牌' ||
       tokenName === '星人 Codex 文本令牌' ||
       tokenName === '月卡专用 Key' ||
+      /^星人Codex \d{10}$/.test(tokenName) ||
       /^星人Codex 账户\d+(?: |$)/.test(tokenName));
 
   const getInitValues = () => ({
