@@ -29,6 +29,7 @@ const CLAUDE_EFFORTS = {
   'claude-opus-4-8': ADAPTIVE_EFFORTS,
   'claude-opus-5': ADAPTIVE_EFFORTS,
   'claude-opus-5-5': ADAPTIVE_EFFORTS,
+  'claude-opus-5-6': ADAPTIVE_EFFORTS,
   'claude-sonnet-4-6': ADAPTIVE_EFFORTS,
   'claude-sonnet-5': ADAPTIVE_EFFORTS,
   'claude-sonnet-5-5': ADAPTIVE_EFFORTS,

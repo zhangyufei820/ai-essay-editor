@@ -16,7 +16,7 @@ func TestCodexClaudeAdaptiveReasoningEffort(t *testing.T) {
 	} {
 		t.Run(input, func(t *testing.T) {
 			req := &dto.ClaudeRequest{
-				Model:       "claude-opus-4-7",
+				Model:       "claude-opus-5-6",
 				Thinking:    &dto.Thinking{Type: "enabled", BudgetTokens: common.GetPointer(2048)},
 				Temperature: common.GetPointer(0.5),
 				TopP:        common.GetPointer(0.5),
