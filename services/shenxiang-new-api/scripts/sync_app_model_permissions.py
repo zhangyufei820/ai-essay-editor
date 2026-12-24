@@ -23,10 +23,9 @@ from codex_claude_routes import (
 )
 
 from zwaca_gemini import (
-    BASE_URL as ZWACA_URL,
     COSTS as ZWACA_GEMINI_MODELS,
-    MODEL_BY_CHANNEL as ZWACA_MODEL_BY_CHANNEL,
     PUBLIC_GROUPS as ZWACA_GROUPS,
+    TEXT_ROUTES as GEMINI_TEXT_ROUTES,
 )
 
 
@@ -3690,15 +3689,16 @@ def sync_abilities() -> None:
     grok_channel_model_by_tag = dict(GROK_CHANNEL_MODEL_BY_TAG)
     grok_channel_tags = set(GROK_CHANNEL_TAGS)
     grok_channel_tags_sql = ", ".join(sql_quote(tag) for tag in GROK_CHANNEL_TAGS)
-    zwaca_tags_sql = ", ".join(sql_quote(tag) for tag in ZWACA_MODEL_BY_CHANNEL)
-    zwaca_models_sql = ", ".join(sql_quote(model) for model in ZWACA_GEMINI_MODELS)
-    zwaca_public_groups = sql_quote(",".join(ZWACA_GROUPS))
-    zwaca_route_predicate = " OR ".join(
-        "(model = " + sql_quote(model) + " AND channel_id IN (SELECT id FROM channels "
-        "WHERE status=1 AND type=1 AND tag=" + sql_quote(tag)
-        + " AND base_url=" + sql_quote(ZWACA_URL) + " AND models=" + sql_quote(model)
-        + " AND `group`=" + zwaca_public_groups + "))"
-        for tag, model in ZWACA_MODEL_BY_CHANNEL.items()
+    gemini_text_tags_sql = ", ".join(sql_quote(tag) for tag in GEMINI_TEXT_ROUTES)
+    gemini_text_models_sql = ", ".join(sql_quote(model) for model in ZWACA_GEMINI_MODELS)
+    gemini_public_groups = sql_quote(",".join(ZWACA_GROUPS))
+    gemini_route_predicate = " OR ".join(
+        f"(BINARY model={sql_quote(model)} AND BINARY COALESCE(tag,'')={sql_quote(tag)} "
+        "AND channel_id IN (SELECT id FROM channels WHERE status=1 AND type=1 "
+        f"AND BINARY tag={sql_quote(tag)} AND BINARY base_url={sql_quote(base_url)} "
+        f"AND BINARY models={sql_quote(model)} AND BINARY `group`={gemini_public_groups} "
+        "AND TRIM(COALESCE(model_mapping,'')) IN ('','{}')))"
+        for tag, (model, base_url) in GEMINI_TEXT_ROUTES.items()
     )
     grok_text_models = set(GROK_TEXT_MODELS)
     grok_text_models_sql = ", ".join(sql_quote(model) for model in GROK_TEXT_MODELS)
@@ -3717,7 +3717,7 @@ def sync_abilities() -> None:
             *GROK_CHANNEL_TAGS,
             *GROK46_MEDIA_CHANNEL_MODEL_BY_TAG,
             KIMI_K3_CHANNEL_TAG,
-            *ZWACA_MODEL_BY_CHANNEL,
+            *GEMINI_TEXT_ROUTES,
             GPT6_ASTRA_CHANNEL_TAG,
             *GPT6_MANAGED_CHANNEL_TAGS,
             *CLAUDE_CHANNEL_GROUPS,
@@ -3788,7 +3788,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + discount_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql + ", " + zwaca_tags_sql
+        + astra_channel_tags_sql + ", " + gemini_text_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(DISCOUNT_TEXT_GROUP)
@@ -3816,7 +3816,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + special_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql + ", " + zwaca_tags_sql
+        + astra_channel_tags_sql + ", " + gemini_text_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(SPECIAL_TEXT_GROUP)
@@ -3832,7 +3832,7 @@ def sync_abilities() -> None:
         "UPDATE channels SET status = 2 WHERE COALESCE(tag, '') NOT IN ("
         + plus_channel_tags_sql
         + ", "
-        + astra_channel_tags_sql + ", " + zwaca_tags_sql
+        + astra_channel_tags_sql + ", " + gemini_text_tags_sql
         + ")"
         + " AND FIND_IN_SET("
         + sql_quote(PLUS_TEXT_GROUP)
@@ -4002,7 +4002,8 @@ def sync_abilities() -> None:
     for channel_id, raw_models, _priority, _weight, tag, raw_groups in channel_rows:
         channel_groups = [item.strip() for item in raw_groups.split(",") if item.strip()]
         channel_models = [item.strip() for item in raw_models.split(",") if item.strip()]
-        if tag.strip().lower() in quna_image.CHANNEL_TAGS or tag in ZWACA_MODEL_BY_CHANNEL:
+        # Managed text routes are published explicitly. Never reactivate a disabled primary.
+        if tag.strip().lower() in quna_image.CHANNEL_TAGS or tag in GEMINI_TEXT_ROUTES:
             continue
         if tag == SEEDREAM55_CHANNEL_TAG:
             sync_groups = list(SEEDREAM55_PUBLIC_GROUPS) if (
@@ -4401,7 +4402,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + gemini_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + discount_channel_tags_sql
@@ -4443,7 +4444,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + gemini_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + special_channel_tags_sql
@@ -4485,7 +4486,7 @@ def sync_abilities() -> None:
             + sql_quote(GPT61_SOL_MODEL)
             + " AND channel_id IN ("
             + sol61_enabled_channel_sql
-            + ")) OR " + recent_gpt_enabled_predicate + " OR " + zwaca_route_predicate + ");",
+            + ")) OR " + recent_gpt_enabled_predicate + " OR " + gemini_route_predicate + ");",
             "UPDATE abilities SET enabled = 0 WHERE channel_id IN "
             + "(SELECT id FROM channels WHERE tag IN ("
             + plus_channel_tags_sql
@@ -4703,10 +4704,10 @@ def sync_abilities() -> None:
             f"AND COALESCE(a.tag, '') = {sql_quote(tag)});"
         )
     statements.append(
-        "UPDATE abilities SET enabled=0 WHERE (model IN (" + zwaca_models_sql
-        + ") OR channel_id IN (SELECT id FROM channels WHERE tag IN (" + zwaca_tags_sql + ")))"
+        "UPDATE abilities SET enabled=0 WHERE (model IN (" + gemini_text_models_sql
+        + ") OR channel_id IN (SELECT id FROM channels WHERE tag IN (" + gemini_text_tags_sql + ")))"
         " AND NOT ((`group` IN (" + ", ".join(sql_quote(group) for group in ZWACA_GROUPS)
-        + ")) AND (" + zwaca_route_predicate + "));"
+        + ")) AND (" + gemini_route_predicate + "));"
     )
     statements.extend(quna_image.drift_statements())
     statements.append("COMMIT;")

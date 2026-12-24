@@ -1,4 +1,4 @@
-"""The ZWACA Gemini model IDs and their Yuan-denominated source prices."""
+"""Managed Gemini text routes. Retail prices remain based on ZWACA costs."""
 
 from decimal import Decimal
 
@@ -16,6 +16,17 @@ COSTS = {
 }
 CHANNEL_BY_MODEL = {model: f"xingren-zwaca-{model}" for model in COSTS}
 MODEL_BY_CHANNEL = {tag: model for model, tag in CHANNEL_BY_MODEL.items()}
+
+# Only identical, already priced public IDs can acquire an AIHub primary.
+AIHUB_URL = "https://aihub.top"
+AIHUB_PRIORITY = 60
+AIHUB_CHANNEL_BY_MODEL = {
+    model: f"xingren-aihub-{model}" for model in ("gemini-4-hydrogen", "gemini-4-neon")
+}
+TEXT_ROUTES = {
+    **{tag: (model, BASE_URL) for model, tag in CHANNEL_BY_MODEL.items()},
+    **{tag: (model, AIHUB_URL) for model, tag in AIHUB_CHANNEL_BY_MODEL.items()},
+}
 
 
 def retail_prices(model: str) -> tuple[Decimal, ...]:
