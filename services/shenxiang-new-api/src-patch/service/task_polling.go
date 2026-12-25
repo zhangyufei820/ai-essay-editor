@@ -694,15 +694,32 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	} else if taskResult, err = adaptor.ParseTaskResult(responseBody); err != nil {
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
 	}
+	settledUnits := 0
 	if isSeedance26 && taskResult.Status == model.TaskStatusSuccess {
 		taskResult.TotalTokens = seedance26UsageTokens(responseBody)
+		if taskResult.TotalTokens == 0 {
+			settledUnits = seedance26SettledUnits(fetchCtx, task, ch, key)
+			taskResult.TotalTokens = settledUnits
+		}
 		snapshot := task.PrivateData.BillingContext
 		if taskResult.TotalTokens == 0 || snapshot == nil || snapshot.ModelRatio <= 0 {
 			return fmt.Errorf("Seedance 2.6 result has no verifiable video token usage or pricing snapshot")
 		}
 	}
 
-	task.Data = mergePlaygroundVideoTaskData(redactVideoResponseBody(responseBody), playgroundMarker)
+	sanitized := redactVideoResponseBody(responseBody)
+	if settledUnits > 0 {
+		var payload map[string]any
+		if common.Unmarshal(sanitized, &payload) != nil || payload == nil {
+			return errors.New("invalid Seedance 2.6 video result")
+		}
+		payload["billing_usage"] = map[string]any{"video_tokens": settledUnits, "source": "settled_task"}
+		sanitized, err = common.Marshal(payload)
+		if err != nil {
+			return err
+		}
+	}
+	task.Data = mergePlaygroundVideoTaskData(sanitized, playgroundMarker)
 
 	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
 

@@ -37,8 +37,8 @@ def description(model, rates):
         f"{name}｜异步视频，4–30 秒｜人民币/百万视频 tokens，{prices}。"
         "POST /v1/videos 提交，GET /v1/videos/{id} 查询。content 支持文字及首帧、首尾帧、"
         f"全模态参考，参考素材上限 {references}。ratio 可用 adaptive 或常见画幅，首尾帧、编辑和延长使用 adaptive。"
-        "duration=-1 自动定时长，编辑必须用 -1；omni_reference_task_type 选择 auto、edit 或 extend。"
-        "generate_audio 控制同步音轨，默认无声；watermark 控制水印，output_format 可选 mp4 或 mov。"
+        "duration=-1 自动定时长，编辑必须用 -1；omni_reference_task_type 选择 auto、reference、edit 或 extend。"
+        "输出为带音轨的 MP4。generate_audio 请省略或设为 true，watermark 控制水印，暂不支持静音、MOV 和返回尾帧图片。"
         "成功任务按可核对的视频用量结算。"
     )
 
@@ -85,7 +85,9 @@ def check_receipt(channel_id, model, task_id):
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.data.usage.completion_tokens')),"
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.data.usage.total_tokens')),"
         "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.metadata.usage.completion_tokens')),"
-        "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.metadata.usage.total_tokens')),'0'),"
+        "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.metadata.usage.total_tokens')),"
+        "IF(JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.billing_usage.source'))='settled_task',"
+        "JSON_UNQUOTE(JSON_EXTRACT(t.data,'$.billing_usage.video_tokens')),NULL),'0'),"
         "IF(JSON_EXTRACT(t.private_data,'$.billing_adjustment') IS NULL,'true',"
         "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.private_data,'$.billing_adjustment.logged')),'false')) "
         "FROM tasks t JOIN channels c ON c.id=t.channel_id JOIN tokens ON tokens.id="

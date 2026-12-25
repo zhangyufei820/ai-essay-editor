@@ -1,6 +1,6 @@
 # Seedance 2.6 视频 API
 
-发布后可在模型广场搜索 **Seedance 2.6** 或 **Seedance 2.6 Flash**，复制对应模型 ID，使用视频令牌调用。兔子已在目录登记两个型号，公开系列指南当前只提供 2.0 和 2.5 示例。实际出片、用量字段和高级模式以兔子渠道验收结果为准。
+在模型广场搜索 **Seedance 2.6** 或 **Seedance 2.6 Flash**，复制对应模型 ID，使用视频令牌提交任务。当前通道生成带音轨的 MP4，不支持静音、MOV 或额外导出尾帧图片。可用尾帧作为输入，控制视频结尾。
 
 | 模型 | model | 分辨率 | 最多参考图片 / 视频 / 音频 |
 |---|---|---|---:|
@@ -11,7 +11,7 @@
 
 ## 提交任务
 
-`POST /v1/videos`，请求类型 `application/json`。文生视频示例使用 720p、4 秒和无声输出。
+`POST /v1/videos`，请求类型 `application/json`。文生视频示例使用 720p、4 秒和原生音轨。
 
 ```json
 {
@@ -20,9 +20,8 @@
   "duration": 4,
   "ratio": "16:9",
   "resolution": "720p",
-  "generate_audio": false,
-  "watermark": false,
-  "output_format": "mp4"
+  "generate_audio": true,
+  "watermark": false
 }
 ```
 
@@ -33,10 +32,10 @@
 | `resolution` | 输出分辨率，默认 `720p`。 |
 | `ratio` | 输出画幅，默认 `adaptive`。也可选 `16:9`、`4:3`、`1:1`、`3:4`、`9:16`、`21:9`。 |
 | `duration` | 输出秒数，取 4–30 的整数或 `-1`。默认 `-1`，由模型根据素材和提示自动确定时长。 |
-| `generate_audio` | 布尔值。设为 `true` 时请求同步音轨，默认 `false` 时请求无声视频。 |
+| `generate_audio` | 可省略或填 `true`。填 `false` 会在提交前被拒绝。如需无声视频，请下载后移除音轨。 |
 | `watermark` | 布尔值，控制输出是否添加生成水印。 |
-| `output_format` | `mp4` 适合日常播放，`mov` 面向后期编辑，具体格式保留情况以上游结果为准。 |
-| `omni_reference_task_type` | 全模态参考模式下可传 `auto`、`edit` 或 `extend`。编辑、延长需要参考视频；用提示词说明要替换的内容或向哪个方向延长。 |
+| `output_format` | 建议省略。为兼容已有客户端，也可填 `mp4`。 |
+| `omni_reference_task_type` | 全模态参考可选自动识别 `auto`、参考生成 `reference`、编辑 `edit` 或延长 `extend`。编辑、延长需要参考视频和文字提示，请说明要替换的内容或延长方向。 |
 
 素材放入各自的 URL 对象。例如图片参考项可写为 `{"type":"image_url","image_url":{"url":"https://example.com/reference.png"},"role":"reference_image"}`。
 
@@ -55,7 +54,7 @@
 
 ## 人民币计费
 
-按兔子目录 `default / Tier 3 ×1` 档位的 110% 定价。下面单位为 **元/百万视频 tokens**。带输入视频时按实际素材类型选档，`generate_audio` 只控制输出音轨。
+按兔子目录 `default / Tier 3 ×1` 档位的 110% 定价。下面单位为 **元/百万视频 tokens**。带输入视频时按实际素材类型选档。只有图片或音频参考时使用无输入视频档。
 
 | 模型 | 输出分辨率 | 兔子无 / 有输入视频 | New API 无 / 有输入视频 |
 |---|---|---:|---:|
@@ -66,4 +65,4 @@
 | 2.6 Flash | 720p | 22.40 / 13.60 | 24.64 / 14.96 |
 | 2.6 Flash | 1080p | 20.00 / 12.00 | 22.00 / 13.20 |
 
-预估用量约为 `(输入视频时长 + 输出视频时长) × 输出宽 × 输出高 × 24 ÷ 1024`。自动时长和未测量的输入视频时长按上限暂扣，成功后以可核对的任务用量按原档位结算。输入视频每百万 tokens 的价格较低，但视频素材时长会增加用量。[兔子模型价格目录](https://api.tu-zi.com/api/pricing) · [火山方舟用量公式](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh)
+预估用量约为 `(输入视频时长 + 输出视频时长) × 输出宽 × 输出高 × 24 ÷ 1024`。自动时长和未测量的输入视频时长按上限暂扣，成功后以可核对的任务用量按原档位结算。可从响应的 `usage` 查看用量。若视频接口省略该字段，本站按任务 ID 核对已结算的账单，并在 `billing_usage.video_tokens` 返回计费用量。输入视频每百万 tokens 的价格较低，但视频素材时长会增加用量。[兔子模型价格目录](https://api.tu-zi.com/api/pricing) · [火山方舟用量公式](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh)

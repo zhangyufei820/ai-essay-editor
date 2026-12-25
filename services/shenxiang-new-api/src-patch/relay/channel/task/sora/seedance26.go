@@ -114,9 +114,11 @@ func validateSeedance26Request(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	}
 	if raw, supplied := body["omni_reference_task_type"]; supplied {
 		mode := trimmedString(raw)
-		if !hasOmni || (mode != "auto" && mode != "edit" && mode != "extend") ||
-			(mode != "auto" && (!hasVideo || ratio != "adaptive")) || (mode == "edit" && duration != -1) {
-			return localVideoValidationError("编辑或延长需要参考视频及 adaptive；编辑还需 duration=-1。")
+		if !hasOmni || (mode != "auto" && mode != "reference" && mode != "edit" && mode != "extend") {
+			return localVideoValidationError("全模态参考请提供素材，并选择 auto、reference、edit 或 extend。")
+		}
+		if ((mode == "edit" || mode == "extend") && (!hasVideo || ratio != "adaptive" || prompt == "")) || (mode == "edit" && duration != -1) {
+			return localVideoValidationError("编辑或延长需要文字提示、参考视频及 adaptive，编辑还需 duration=-1。")
 		}
 		body["omni_reference_task_type"] = mode
 	}
@@ -127,17 +129,17 @@ func validateSeedance26Request(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			}
 		}
 	}
+	// The unified video endpoint rejects output_format even for its default MP4.
 	if format, supplied := body["output_format"]; supplied {
-		switch trimmedString(format) {
-		case "mp4", "mov":
-			body["output_format"] = trimmedString(format)
-		default:
-			return localVideoValidationError("output_format 仅支持 mp4 或 mov。")
+		if trimmedString(format) != "mp4" {
+			return localVideoValidationError("Seedance 2.6 当前仅支持 MP4，请省略 output_format 或使用 mp4。")
 		}
+		delete(body, "output_format")
 	}
-	if _, supplied := body["generate_audio"]; !supplied {
-		body["generate_audio"] = false
+	if body["generate_audio"] == false {
+		return localVideoValidationError("Seedance 2.6 当前不支持关闭音轨，请省略 generate_audio 或使用 true。")
 	}
+	body["generate_audio"] = true
 	body["model"], body["resolution"], body["ratio"], body["duration"] = info.OriginModelName, resolution, ratio, duration
 	info.Action = constant.TaskActionGenerate
 	c.Set(seedance26RequestKey, body)
