@@ -114,6 +114,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
                 side_effect=[(42, "staged"), (43, "published")],
             ),
             mock.patch.object(self.module, "magi2_video_channel_state", return_value=(44, "absent")),
+            mock.patch.object(self.module, "seedance26_channel_state", return_value=(0, "absent")),
             mock.patch.object(self.module, "ensure_admin_staged_token_models", side_effect=extend),
         ):
             result = self.module.ensure_admin_staged_media_access()
@@ -130,6 +131,7 @@ class SyncAppModelPermissionsTest(unittest.TestCase):
             mock.patch.object(self.module, "quna_image_channel_state", return_value=({}, "published")),
             mock.patch.object(self.module, "happywan_video_channel_state", return_value=(0, "published")),
             mock.patch.object(self.module, "magi2_video_channel_state", return_value=(44, "staged")),
+            mock.patch.object(self.module, "seedance26_channel_state", return_value=(0, "absent")),
             mock.patch.object(
                 self.module,
                 "ensure_admin_staged_token_models",

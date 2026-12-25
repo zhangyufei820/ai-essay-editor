@@ -296,6 +296,9 @@ func usdExchangeRateForBilling() float64 {
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
+	if dto.IsSeedance26Model(info.OriginModelName) {
+		return seedance26TaskPrice(c, info)
+	}
 	if dto.IsMagi2Model(info.OriginModelName) {
 		return magi2TaskPrice(c, info)
 	}
@@ -368,6 +371,10 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 }
 
 func HasModelBillingConfig(modelName string) bool {
+	if dto.IsSeedance26Model(modelName) {
+		// Video task settlement uses the same embedded CNY table as the marketplace.
+		return dto.Seedance26TokenRate(modelName, "720p", false) > 0
+	}
 	for _, candidate := range modelBillingConfigCandidates(modelName) {
 		if _, ok := ratio_setting.GetModelPrice(candidate, false); ok {
 			return true

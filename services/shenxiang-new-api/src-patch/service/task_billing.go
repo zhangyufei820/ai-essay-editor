@@ -69,6 +69,15 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["model_ratio"] = info.PriceData.ModelRatio
 	}
 	other["group_ratio"] = info.PriceData.GroupRatioInfo.GroupRatio
+	if dto.IsSeedance26Model(info.OriginModelName) {
+		if request, err := relaycommon.GetTaskRequest(c); err == nil {
+			other["video_resolution"] = request.Metadata["resolution"]
+			other["video_aspect_ratio"] = request.Metadata["ratio"]
+			other["video_has_input_video"] = request.Metadata["has_video_input"]
+			other["video_seconds"] = request.Duration
+			other["billing_source"] = info.BillingSource
+		}
+	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
 		if request, err := relaycommon.GetTaskRequest(c); err == nil {
 			other["happywan_price_version"] = dto.HappyWanPriceVersion

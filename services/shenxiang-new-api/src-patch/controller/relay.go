@@ -386,6 +386,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
 	}
+	if dto.IsSeedance26Model(relayInfo.OriginModelName) {
+		newAPIError = types.NewErrorWithStatusCode(errors.New("Seedance 2.6 请使用 POST /v1/videos"),
+			types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		return
+	}
 
 	if dto.IsNanoBanana3Model(relayInfo.OriginModelName) {
 		if err := prepareNanoBanana3Relay(c, relayInfo); err != nil {
@@ -1309,7 +1314,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	}
 	if shouldReuseInitialSelectedChannel(c, info, retryParam) {
 		if dto.IsQunaImageModel(info.OriginModelName) || dto.IsNanoBanana3Model(info.OriginModelName) || info.OriginModelName == dto.Flux31Model ||
-			dto.IsMagi2Model(info.OriginModelName) || dto.IsHappyWanModel(info.OriginModelName) {
+			dto.IsMagi2Model(info.OriginModelName) || dto.IsHappyWanModel(info.OriginModelName) ||
+			dto.IsSeedance26Model(info.OriginModelName) {
 			// The lightweight channel below lacks the settings used by the route guard.
 			channel, err := model.GetChannelById(c.GetInt("channel_id"), false)
 			if err != nil || channel.Status != common.ChannelStatusEnabled {
@@ -1878,6 +1884,10 @@ func RelayTask(c *gin.Context) {
 			taskErr = service.TaskErrorWrapperLocal(errors.New("该视频模型暂未开放或不支持此接口"), "model_not_available", http.StatusBadRequest)
 			break
 		}
+		if dto.IsSeedance26Model(relayInfo.OriginModelName) && !isSeedance26VideoRoute(c, relayInfo, channel) {
+			taskErr = service.TaskErrorWrapperLocal(errors.New("该视频模型暂未开放或不支持此接口"), "model_not_available", http.StatusBadRequest)
+			break
+		}
 
 		result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
 		if taskErr == nil {
@@ -1892,6 +1902,7 @@ func RelayTask(c *gin.Context) {
 		}
 
 		if dto.IsMagi2Model(relayInfo.OriginModelName) || dto.IsHappyWanModel(relayInfo.OriginModelName) ||
+			dto.IsSeedance26Model(relayInfo.OriginModelName) ||
 			!shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}

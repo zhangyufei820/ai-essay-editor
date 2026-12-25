@@ -46,8 +46,26 @@ import {
   SPECIAL_IMAGE_HINT,
   SPECIAL_IMAGE_PRICE,
 } from '../constants/specialImagePricing';
+import seedance26Prices from '../constants/seedance26_prices.json';
 
 const PRICING_DISPLAY_OVERRIDES = {
+  ...Object.fromEntries(
+    Object.entries(seedance26Prices).map(([model, tiers]) => [
+      model,
+      {
+        display_name: model.includes('-flash-') ? 'Seedance 2.6 Flash' : 'Seedance 2.6',
+        guide_url: '/guides/seedance-26.md',
+        fixed_group_ratio: 1,
+        price_unit_label: '',
+        billing_label: '按视频用量计费 · ¥/百万 tokens',
+        price_components: Object.entries(tiers).map(([resolution, [withoutVideo, withVideo]]) => ({
+          key: resolution,
+          label: resolution.toUpperCase(),
+          value: `无视频 ¥${withoutVideo.toFixed(2)} / 有视频 ¥${withVideo.toFixed(2)}`,
+        })),
+      },
+    ]),
+  ),
   ...Object.fromEntries(
     SPECIAL_IMAGE_CATALOG.map(({ value, label }) => [
       value,

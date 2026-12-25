@@ -568,6 +568,28 @@ MAGI2_VIDEO_MODEL = "magi-2"
 MAGI2_VIDEO_CHANNEL_TAG = "xingren-tuzi-magi-2-video"
 MAGI2_VIDEO_GROUPS = HAPPYWAN_VIDEO_GROUPS
 MAGI2_VIDEO_BASE_URL = HAPPYWAN_VIDEO_BASE_URL
+SEEDANCE26_VIDEO_MODELS = ("doubao-seedance-2-6-261215", "doubao-seedance-2-6-flash-261215")
+SEEDANCE26_VIDEO_TAG = "xingren-tuzi-seedance26-video"
+
+
+def seedance26_channel_state() -> tuple[int, str]:
+    rows = mysql(
+        "SELECT id,type,status,COALESCE(base_url,''),COALESCE(models,''),"
+        "COALESCE(`group`,''),COALESCE(model_mapping,'') "
+        f"FROM channels WHERE tag={sql_quote(SEEDANCE26_VIDEO_TAG)}"
+    )
+    if not rows:
+        return 0, "absent"
+    if len(rows) != 1:
+        return 0, "invalid"
+    channel_id, channel_type, status, origin, models, groups, mapping = rows[0]
+    if (channel_type, status, origin, mapping) != ("55", "1", MAGI2_VIDEO_BASE_URL, "{}"):
+        return int(channel_id), "invalid"
+    if models == "" and groups == "internal":
+        return int(channel_id), "staged"
+    if models == ",".join(SEEDANCE26_VIDEO_MODELS) and groups == ",".join(MAGI2_VIDEO_GROUPS):
+        return int(channel_id), "published"
+    return int(channel_id), "invalid"
 
 
 def happywan_video_tag(model: str) -> str:
@@ -1193,6 +1215,8 @@ def ensure_admin_staged_media_access() -> dict[str, int]:
             staged_models["video"].append(model)
     if magi2_video_channel_state()[1] == "staged":
         staged_models["video"].append(MAGI2_VIDEO_MODEL)
+    if seedance26_channel_state()[1] == "staged":
+        staged_models["video"].extend(SEEDANCE26_VIDEO_MODELS)
 
     cache_deletions = {}
     for profile, models in staged_models.items():
@@ -2176,6 +2200,10 @@ def model_lists() -> dict[str, list[str]]:
                 "WHERE a.enabled=1 AND a.`group`='default' AND " + quna_image.ability_sql("a", "c")
             )
         }
+    seedance26_published = (
+        any(model in SEEDANCE26_VIDEO_MODELS for _id, model, _tags in rows)
+        and seedance26_channel_state()[1] == "published"
+    )
     for _id, model, raw_tags in rows:
         tags = {item.strip().lower() for item in raw_tags.split(",") if item.strip()}
         if "internal-hidden" in tags:
@@ -2191,6 +2219,8 @@ def model_lists() -> dict[str, list[str]]:
         if model == FLUX31_MODEL and ("image" not in tags or flux31_state != "published"):
             continue
         if "video" in tags:
+            if model in SEEDANCE26_VIDEO_MODELS and not seedance26_published:
+                continue
             if model in HAPPYWAN_VIDEO_MODELS and happywan_video_channel_state(model)[1] != "published":
                 continue
             if model == MAGI2_VIDEO_MODEL and magi2_video_channel_state()[1] != "published":
@@ -3963,6 +3993,16 @@ def sync_abilities() -> None:
         f"AND NOT ({banana3_route} AND a.model = {sql_quote(BANANA3_MODEL)} "
         f"AND FIND_IN_SET(a.`group`, {sql_quote(','.join(BANANA3_PUBLIC_GROUPS))}) > 0);"
     )
+    seedance26_models = ", ".join(sql_quote(model) for model in SEEDANCE26_VIDEO_MODELS)
+    seedance26_groups = sql_quote(",".join(MAGI2_VIDEO_GROUPS))
+    statements.append(
+        "UPDATE abilities AS a JOIN channels AS c ON c.id=a.channel_id SET a.enabled=0 "
+        f"WHERE (a.model IN ({seedance26_models}) OR c.tag={sql_quote(SEEDANCE26_VIDEO_TAG)}) "
+        f"AND NOT (c.status=1 AND c.type=55 AND c.tag={sql_quote(SEEDANCE26_VIDEO_TAG)} "
+        f"AND c.base_url={sql_quote(MAGI2_VIDEO_BASE_URL)} AND c.model_mapping='{{}}' "
+        f"AND c.models={sql_quote(','.join(SEEDANCE26_VIDEO_MODELS))} AND c.`group`={seedance26_groups} "
+        f"AND a.model IN ({seedance26_models}) AND FIND_IN_SET(a.`group`,{seedance26_groups})>0);"
+    )
     for claude_group, allowed_tags in CLAUDE_CHANNEL_TAGS_BY_GROUP.items():
         allowed_tags_sql = ", ".join(sql_quote(tag) for tag in allowed_tags)
         statements.extend(
@@ -4227,6 +4267,9 @@ def sync_abilities() -> None:
                 and group not in ISOLATED_CLAUDE_GROUPS
             ]
         for model in channel_models:
+            if model in SEEDANCE26_VIDEO_MODELS or tag == SEEDANCE26_VIDEO_TAG:
+                # Publication owns these ability rows and their operator state.
+                continue
             if model.lower() in quna_image.MANAGED_NAMES:
                 continue
             if model == FLUX31_MODEL and tag != FLUX31_CHANNEL_TAG:

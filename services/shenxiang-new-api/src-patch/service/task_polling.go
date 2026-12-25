@@ -664,6 +664,10 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("fetchTask failed for task %s: %w", taskId, err)
 	}
 	defer resp.Body.Close()
+	isSeedance26 := dto.IsSeedance26Model(task.Properties.OriginModelName)
+	if isSeedance26 && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Seedance 2.6 task lookup returned HTTP %d", resp.StatusCode)
+	}
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
@@ -678,7 +682,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	taskResult := &relaycommon.TaskInfo{}
 	// try parse as New API response format
 	var responseItems dto.TaskResponse[model.Task]
-	if err = common.Unmarshal(responseBody, &responseItems); err == nil && responseItems.IsSuccess() {
+	if err = common.Unmarshal(responseBody, &responseItems); !isSeedance26 && err == nil && responseItems.IsSuccess() {
 		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: %+v", responseItems)
 		t := responseItems.Data
 		taskResult.TaskID = t.TaskID
@@ -689,6 +693,13 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		task.Data = t.Data
 	} else if taskResult, err = adaptor.ParseTaskResult(responseBody); err != nil {
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
+	}
+	if isSeedance26 && taskResult.Status == model.TaskStatusSuccess {
+		taskResult.TotalTokens = seedance26UsageTokens(responseBody)
+		snapshot := task.PrivateData.BillingContext
+		if taskResult.TotalTokens == 0 || snapshot == nil || snapshot.ModelRatio <= 0 {
+			return fmt.Errorf("Seedance 2.6 result has no verifiable video token usage or pricing snapshot")
+		}
 	}
 
 	task.Data = mergePlaygroundVideoTaskData(redactVideoResponseBody(responseBody), playgroundMarker)
@@ -767,6 +778,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 				}
 				item, err := cachePlaygroundVideoTaskResult(ctx, task, videoMarker, resultURLForCache, ch)
 				if err != nil {
+					if isSeedance26 {
+						return fmt.Errorf("Seedance 2.6 result is not ready for download: %w", err)
+					}
 					logger.LogError(ctx, fmt.Sprintf("cache video task %s failed: %s", task.TaskID, err.Error()))
 					videoMarker.Error = err.Error()
 					if dto.IsMagi2Model(task.Properties.OriginModelName) {
@@ -937,7 +951,7 @@ func isPrivateVideoResponseKey(key string) bool {
 	switch key {
 	case "id", "task_id", "model", "code", "status_code", "error", "message", "detail", "reason", "fail_reason",
 		"request_id", "base_url", "api_key", "raw_response", "bytesbase64encoded", "url", "video_url", "result_url",
-		"output_url", "download_url", "signed_url", "uri", "link", "href":
+		"output_url", "download_url", "signed_url", "last_frame_url", "uri", "link", "href":
 		return true
 	default:
 		return false
@@ -1043,6 +1057,29 @@ func cachePlaygroundVideoTaskResult(ctx context.Context, task *model.Task, marke
 		return nil, nil
 	}
 	rawURL = strings.TrimSpace(rawURL)
+	if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+		if ch == nil || ch.GetBaseURL() != dto.Seedance26BaseURL || ch.GetTag() != dto.Seedance26ChannelTag {
+			return nil, errors.New("Seedance 2.6 channel identity changed")
+		}
+		upstreamID := strings.TrimSpace(task.GetUpstreamTaskID())
+		if upstreamID == "" || upstreamID == task.TaskID {
+			return nil, errors.New("Seedance 2.6 upstream task ID is missing")
+		}
+		contentURL := dto.Seedance26BaseURL + "/v1/videos/" + url.PathEscape(upstreamID) + "/content"
+		key := ch.Key
+		if task.PrivateData.Key != "" {
+			key = task.PrivateData.Key
+		}
+		// The upstream credential is sent only to the configured content endpoint.
+		if rawURL == "" || strings.HasPrefix(rawURL, "/") || strings.HasPrefix(rawURL, dto.Seedance26BaseURL+"/v1/videos/") {
+			return cachePlaygroundVideoRemoteMedia(ctx, task, marker, contentURL, key, "")
+		}
+		item, err := cachePlaygroundVideoRemoteMedia(ctx, task, marker, rawURL, "", "")
+		if err == nil {
+			return item, nil
+		}
+		return cachePlaygroundVideoRemoteMedia(ctx, task, marker, contentURL, key, "")
+	}
 	if rawURL == "" {
 		return nil, errors.New("video task returned no media url")
 	}
@@ -1095,6 +1132,10 @@ func cachePlaygroundVideoRemoteMediaWithValidation(ctx context.Context, task *mo
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("too many media redirects")
+			}
+			if dto.IsSeedance26Model(task.Properties.OriginModelName) &&
+				(req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host) {
+				req.Header.Del("Authorization")
 			}
 			_, err := validatePlaygroundVideoMediaURL(req.URL.String())
 			return err
@@ -1182,6 +1223,18 @@ func writePlaygroundVideoMedia(task *model.Task, marker *playgroundVideoMediaMar
 	if written > maxBytes {
 		_ = os.Remove(cleanPath)
 		return nil, errors.New("generated video exceeds cache size limit")
+	}
+	if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+		header := make([]byte, 12)
+		in, err := os.Open(cleanPath)
+		if err == nil {
+			_, err = io.ReadFull(in, header)
+			_ = in.Close()
+		}
+		if err != nil || string(header[4:8]) != "ftyp" {
+			_ = os.Remove(cleanPath)
+			return nil, errors.New("Seedance 2.6 result is not an MP4 or MOV file")
+		}
 	}
 	metadata := normalizePlaygroundVideoMetadata(marker.Metadata)
 	if metadata == nil {
@@ -1437,6 +1490,15 @@ func truncateBase64(s string) string {
 //  2. taskResult.TotalTokens > 0 → 按 token 重算
 //  3. 都不满足 → 保持预扣额度不变
 func prepareCompletedTaskBilling(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+		if snapshot := task.PrivateData.BillingContext; snapshot != nil && taskResult.TotalTokens > 0 {
+			quota, clamp := common.QuotaFromFloatChecked(float64(taskResult.TotalTokens) * snapshot.ModelRatio)
+			if clamp == nil && quota > 0 {
+				PrepareTaskBillingAdjustment(task, quota, fmt.Sprintf("Seedance 2.6 视频用量结算：%d tokens", taskResult.TotalTokens))
+			}
+		}
+		return
+	}
 	// 0. 按次计费的任务不做差额结算
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 按次计费，跳过差额结算", task.TaskID))
@@ -1455,4 +1517,30 @@ func prepareCompletedTaskBilling(ctx context.Context, adaptor TaskPollingAdaptor
 		return
 	}
 	// 3. 无调整，保持预扣额度
+}
+
+func seedance26UsageTokens(response []byte) int {
+	type usage struct {
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	}
+	type usageContainer struct {
+		Usage usage `json:"usage"`
+	}
+	var result struct {
+		usageContainer
+		Data     usageContainer `json:"data"`
+		Metadata usageContainer `json:"metadata"`
+	}
+	if common.Unmarshal(response, &result) != nil {
+		return 0
+	}
+	for _, candidate := range []usage{result.Usage, result.Data.Usage, result.Metadata.Usage} {
+		for _, tokens := range []int{candidate.CompletionTokens, candidate.TotalTokens} {
+			if tokens > 0 && tokens <= maxTaskTotalTokens {
+				return tokens
+			}
+		}
+	}
+	return 0
 }

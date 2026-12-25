@@ -85,6 +85,7 @@ type responseTask struct {
 	ResultUrl          string `json:"result_url,omitempty"`
 	OutputUrl          string `json:"output_url,omitempty"`
 	Output             any    `json:"output,omitempty"`
+	Usage              any    `json:"usage,omitempty"`
 	Metadata           any    `json:"metadata,omitempty"`
 	Data               any    `json:"data,omitempty"`
 	CreatedAt          int64  `json:"created_at"`
@@ -257,6 +258,9 @@ func validateRemixRequest(c *gin.Context) *dto.TaskError {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
+	if dto.IsSeedance26Model(info.OriginModelName) {
+		return validateSeedance26Request(c, info)
+	}
 	if dto.IsMagi2Model(info.OriginModelName) {
 		return validateMagi2VideoRequest(c, info)
 	}
@@ -537,7 +541,7 @@ func firstFormValue(form *multipart.Form, key string) string {
 
 // EstimateBilling 根据用户请求的 seconds 和 size 计算 OtherRatios。
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
-	if info == nil || dto.IsMagi2Model(info.OriginModelName) {
+	if info == nil || dto.IsMagi2Model(info.OriginModelName) || dto.IsSeedance26Model(info.OriginModelName) {
 		return nil
 	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
@@ -580,6 +584,9 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
+	if dto.IsSeedance26Model(info.OriginModelName) {
+		return dto.Seedance26BaseURL + "/v1/videos", nil
+	}
 	if info.Action == constant.TaskActionRemix {
 		return fmt.Sprintf("%s/v1/videos/%s/remix", a.baseURL, info.OriginTaskID), nil
 	}
@@ -609,6 +616,9 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 }
 
 func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	if dto.IsSeedance26Model(info.OriginModelName) {
+		return buildSeedance26Request(c, info)
+	}
 	if dto.IsHappyWanModel(info.OriginModelName) {
 		return buildHappyWanRequestBody(c, info)
 	}
@@ -1991,6 +2001,10 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		taskErr = service.TaskErrorWrapper(fmt.Errorf("task_id is empty"), "invalid_response", http.StatusInternalServerError)
 		return
 	}
+	if dto.IsSeedance26Model(info.OriginModelName) && !seedance26TaskID.MatchString(upstreamID) {
+		taskErr = service.TaskErrorWrapper(fmt.Errorf("invalid Seedance 2.6 task ID"), "invalid_response", http.StatusBadGateway)
+		return
+	}
 
 	// 使用公开 task_xxxx ID 返回给客户端
 	hasDirectVideoURL := videoResultURLFromTask(dResp) != ""
@@ -2008,6 +2022,7 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	dResp.Data = nil
 	dResp.Metadata = nil
 	dResp.Output = nil
+	dResp.Usage = nil
 	dResp.Url = ""
 	dResp.VideoUrl = ""
 	dResp.ResultUrl = ""
@@ -2191,7 +2206,7 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 	case "completed", "succeeded", "success", "done":
 		taskResult.Status = model.TaskStatusSuccess
 		taskResult.Url = videoResultURLFromTask(resTask)
-	case "failed", "cancelled":
+	case "failed", "cancelled", "canceled", "expired":
 		taskResult.Status = model.TaskStatusFailure
 		taskResult.Reason = "视频生成失败，请稍后重试。"
 	default:
@@ -2232,6 +2247,10 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	}
 	if task.Status == model.TaskStatusSuccess {
 		proxyURL := taskcommon.BuildProxyURL(task.TaskID)
+		if dto.IsSeedance26Model(task.Properties.OriginModelName) &&
+			strings.HasPrefix(task.GetResultURL(), "/pg/media/files/") {
+			proxyURL = task.GetResultURL()
+		}
 		for _, key := range []string{"url", "video_url", "result_url"} {
 			if data, err = sjson.SetBytes(data, key, proxyURL); err != nil {
 				return nil, errors.Wrap(err, "set public video url failed")

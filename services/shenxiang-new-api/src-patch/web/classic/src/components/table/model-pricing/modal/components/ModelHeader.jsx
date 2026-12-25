@@ -21,6 +21,7 @@ import React from 'react';
 import { Typography, Toast, Avatar } from '@douyinfe/semi-ui';
 import {
   getLobeHubIcon,
+  getPricingDisplayOverride,
   getPricingModelDisplayName,
 } from '../../../../../helpers';
 
@@ -34,6 +35,7 @@ const CARD_STYLES = {
 
 const ModelHeader = ({ modelData, vendorsMap = {}, t }) => {
   const displayName = getPricingModelDisplayName(modelData);
+  const guideUrl = getPricingDisplayOverride(modelData)?.guide_url;
 
   // 获取模型图标（优先模型图标，其次供应商图标）
   const getModelIcon = () => {
@@ -86,7 +88,7 @@ const ModelHeader = ({ modelData, vendorsMap = {}, t }) => {
         <Paragraph
           className='!mb-0 !text-lg !font-medium'
           copyable={{
-            content: displayName || '',
+            content: (guideUrl ? modelData?.model_name : displayName) || '',
             onCopy: () => Toast.success({ content: t('已复制模型名称') }),
           }}
         >
@@ -94,6 +96,11 @@ const ModelHeader = ({ modelData, vendorsMap = {}, t }) => {
             {displayName || t('未知模型')}
           </span>
         </Paragraph>
+        {guideUrl && (
+          <Typography.Text link={{ href: guideUrl, target: '_blank', rel: 'noreferrer' }}>
+            {t('接入说明')}
+          </Typography.Text>
+        )}
       </div>
     </div>
   );
