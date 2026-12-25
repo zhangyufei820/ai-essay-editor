@@ -2232,6 +2232,48 @@ func responseTaskNestedString(value any, key string) string {
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	data := task.Data
+	if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+		// Expose only the public task state and billing counters. Cached media
+		// metadata may still contain a signed source URL on older tasks.
+		var fields struct {
+			Usage struct {
+				Completion int `json:"completion_tokens"`
+				Total      int `json:"total_tokens"`
+			} `json:"usage"`
+			Billing struct {
+				Tokens int `json:"video_tokens"`
+			} `json:"billing_usage"`
+		}
+		_ = common.Unmarshal(data, &fields)
+		status := task.Status.ToVideoStatus()
+		if task.Status == model.TaskStatusNotStart {
+			status = dto.VideoStatusQueued
+		}
+		result := map[string]any{
+			"object": "video", "id": task.TaskID, "task_id": task.TaskID, "model": task.Properties.OriginModelName,
+			"created_at": task.SubmitTime, "status": status,
+		}
+		if pct, err := strconv.Atoi(strings.TrimSuffix(task.Progress, "%")); err == nil && pct >= 0 && pct <= 100 {
+			result["progress"] = pct
+		}
+		if task.Status == model.TaskStatusSuccess {
+			path := task.GetResultURL()
+			if !strings.HasPrefix(path, fmt.Sprintf("/pg/media/files/u-%d/", task.UserId)) {
+				return nil, fmt.Errorf("video result unavailable")
+			}
+			result["url"], result["video_url"], result["result_url"] = path, path, path
+			result["completed_at"] = task.FinishTime
+			if fields.Billing.Tokens > 0 {
+				result["billing_usage"] = map[string]any{"source": "settled_task", "video_tokens": fields.Billing.Tokens}
+			} else if fields.Usage.Completion > 0 || fields.Usage.Total > 0 {
+				result["usage"] = fields.Usage
+			}
+		}
+		if task.Status == model.TaskStatusFailure {
+			result["error"] = map[string]string{"code": "generation_failed", "message": "视频生成失败，请检查任务记录。"}
+		}
+		return common.Marshal(result)
+	}
 	var err error
 	if data, err = sjson.SetBytes(data, "id", task.TaskID); err != nil {
 		return nil, errors.Wrap(err, "set id failed")
@@ -2247,10 +2289,6 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	}
 	if task.Status == model.TaskStatusSuccess {
 		proxyURL := taskcommon.BuildProxyURL(task.TaskID)
-		if dto.IsSeedance26Model(task.Properties.OriginModelName) &&
-			strings.HasPrefix(task.GetResultURL(), "/pg/media/files/") {
-			proxyURL = task.GetResultURL()
-		}
 		for _, key := range []string{"url", "video_url", "result_url"} {
 			if data, err = sjson.SetBytes(data, key, proxyURL); err != nil {
 				return nil, errors.Wrap(err, "set public video url failed")

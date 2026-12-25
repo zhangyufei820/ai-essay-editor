@@ -22,6 +22,7 @@ import { Typography, Toast, Avatar } from '@douyinfe/semi-ui';
 import {
   getLobeHubIcon,
   getPricingDisplayOverride,
+  getPricingModelCopyName,
   getPricingModelDisplayName,
 } from '../../../../../helpers';
 
@@ -88,7 +89,7 @@ const ModelHeader = ({ modelData, vendorsMap = {}, t }) => {
         <Paragraph
           className='!mb-0 !text-lg !font-medium'
           copyable={{
-            content: (guideUrl ? modelData?.model_name : displayName) || '',
+            content: getPricingModelCopyName(modelData),
             onCopy: () => Toast.success({ content: t('已复制模型名称') }),
           }}
         >

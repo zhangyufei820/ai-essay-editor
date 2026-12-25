@@ -26,6 +26,7 @@ import {
   calculateModelPrice,
   getSpecializedPricingLabel,
   getPricingModelDescription,
+  getPricingModelCopyName,
   getPricingModelDisplayName,
   getPricingModelVisibleTags,
   getModelPriceItems,
@@ -136,7 +137,7 @@ export const getPricingTableColumns = ({
     render: (text, record, index) => {
       return renderModelTag(getPricingModelDisplayName(record), {
         onClick: () => {
-          copyText(getPricingModelDisplayName(record));
+          copyText(getPricingModelCopyName(record));
         },
       });
     },

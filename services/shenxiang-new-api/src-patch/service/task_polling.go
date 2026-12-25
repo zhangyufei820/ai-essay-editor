@@ -1242,6 +1242,8 @@ func writePlaygroundVideoMedia(task *model.Task, marker *playgroundVideoMediaMar
 		return nil, errors.New("generated video exceeds cache size limit")
 	}
 	if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+		// Never persist a signed source URL in user-facing media metadata.
+		originalURL = ""
 		header := make([]byte, 12)
 		in, err := os.Open(cleanPath)
 		if err == nil {

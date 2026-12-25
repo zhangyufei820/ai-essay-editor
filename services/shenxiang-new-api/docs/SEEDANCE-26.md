@@ -1,6 +1,8 @@
 # Seedance 2.6 视频 API
 
-在模型广场搜索 **Seedance 2.6** 或 **Seedance 2.6 Flash**，复制对应模型 ID，使用视频令牌提交任务。当前通道生成带音轨的 MP4，不支持静音、MOV 或额外导出尾帧图片。可用尾帧作为输入，控制视频结尾。
+在模型广场搜索 **Seedance 2.6** 或 **Seedance 2.6 Flash**，复制对应模型 ID，使用视频令牌提交任务。标准版最高可选 4K，Flash 可从成本较低的 480p 开始测试。
+
+当前通道生成带音轨的 MP4，不支持静音、MOV 或额外导出尾帧图片。可用尾帧作为输入，控制视频结尾。
 
 | 模型 | model | 分辨率 | 最多参考图片 / 视频 / 音频 |
 |---|---|---|---:|
@@ -46,23 +48,25 @@
 | 视频编辑 | 至少一段 `reference_video` | `omni_reference_task_type=edit`，`ratio=adaptive`，`duration=-1`。待编辑视频 4–30 秒。 |
 | 视频延长 | 至少一段 `reference_video` | `omni_reference_task_type=extend`，`ratio=adaptive`。 |
 
-请用可直接读取的公开 HTTPS 媒体链接。签名链接的有效期应覆盖整个任务。官方对真人肖像另有审核流程。官方的 `return_last_frame`、`seed`、`callback_url`、`execution_expires_after`、`service_tier`、`priority`、`safety_identifier` 和搜索工具属于独立参数，本地接入使用上述参数表。2.6 系列没有 Draft 草稿模式。[兔子视频接入指南](https://api.tu-zi.com/docs/api/video-seedance) · [火山方舟接口教程](https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=zh)
+例如，编辑时写「把参考视频中蓝色的球改成红色，保留背景和运镜」，延长时写「向后延长，让球慢慢停下」。使用 `auto` 时，如果希望模型自行识别编辑或延长意图，建议同时传 `ratio=adaptive` 和 `duration=-1`。
+
+请用可直接读取的公开 HTTPS 媒体链接。签名链接的有效期应覆盖整个任务。官方对真人肖像另有审核流程。本站仅接受上表所列参数，未开放导出尾帧、指定随机种子、回调地址、任务优先级及搜索工具。2.6 系列没有 Draft 草稿模式。[火山方舟接口教程](https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=zh)
 
 ## 查询和下载
 
-保存本站返回的任务 ID，使用 `GET /v1/videos/{id}` 查询。任务成功后使用响应里的 `video_url` 下载。若返回相对路径，拼接本站域名并使用提交任务的同一账号或令牌。提交超时后先检查已有任务，生成请求可能已被受理。
+保存本站返回的任务 ID，使用 `GET /v1/videos/{id}` 查询。`queued` 表示排队，`in_progress` 表示生成或结算中，`completed` 表示可以用响应里的 `video_url` 下载，`failed` 表示任务失败。若返回相对路径，拼接本站域名并使用提交任务的同一账号或令牌。提交超时后先检查已有任务，生成请求可能已被受理。
 
 ## 人民币计费
 
-按兔子目录 `default / Tier 3 ×1` 档位的 110% 定价。下面单位为 **元/百万视频 tokens**。带输入视频时按实际素材类型选档。只有图片或音频参考时使用无输入视频档。
+下面单位为 **元/百万视频 tokens**。当 `content` 包含参考视频时，使用有输入视频档。只有图片或音频参考时使用无输入视频档。
 
-| 模型 | 输出分辨率 | 兔子无 / 有输入视频 | New API 无 / 有输入视频 |
+| 模型 | 输出分辨率 | 无输入视频 | 有输入视频 |
 |---|---|---:|---:|
-| 2.6 | 720p | 56.00 / 33.60 | 61.60 / 36.96 |
-| 2.6 | 1080p | 61.60 / 36.80 | 67.76 / 40.48 |
-| 2.6 | 4K | 24.80 / 15.20 | 27.28 / 16.72 |
-| 2.6 Flash | 480p | 24.80 / 15.20 | 27.28 / 16.72 |
-| 2.6 Flash | 720p | 22.40 / 13.60 | 24.64 / 14.96 |
-| 2.6 Flash | 1080p | 20.00 / 12.00 | 22.00 / 13.20 |
+| 2.6 | 720p | 61.60 | 36.96 |
+| 2.6 | 1080p | 67.76 | 40.48 |
+| 2.6 | 4K | 27.28 | 16.72 |
+| 2.6 Flash | 480p | 27.28 | 16.72 |
+| 2.6 Flash | 720p | 24.64 | 14.96 |
+| 2.6 Flash | 1080p | 22.00 | 13.20 |
 
-预估用量约为 `(输入视频时长 + 输出视频时长) × 输出宽 × 输出高 × 24 ÷ 1024`。自动时长和未测量的输入视频时长按上限暂扣，成功后以可核对的任务用量按原档位结算。可从响应的 `usage` 查看用量。若视频接口省略该字段，本站按任务 ID 核对已结算的账单，并在 `billing_usage.video_tokens` 返回计费用量。输入视频每百万 tokens 的价格较低，但视频素材时长会增加用量。[兔子模型价格目录](https://api.tu-zi.com/api/pricing) · [火山方舟用量公式](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh)
+预估用量约为 `(输入视频时长 + 输出视频时长) × 输出宽 × 输出高 × 24 ÷ 1024`。自动时长和未测量的输入视频时长按上限暂扣，成功后以可核对的任务用量按原档位结算。可从响应的 `usage` 查看用量。若视频接口省略该字段，本站按任务 ID 核对已结算的账单，并在 `billing_usage.video_tokens` 返回计费用量。输入视频每百万 tokens 的价格较低，但视频素材时长会增加用量。[火山方舟用量公式](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh)

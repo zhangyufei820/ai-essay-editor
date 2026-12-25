@@ -56,12 +56,13 @@ const PRICING_DISPLAY_OVERRIDES = {
         display_name: model.includes('-flash-') ? 'Seedance 2.6 Flash' : 'Seedance 2.6',
         guide_url: '/guides/seedance-26.md',
         fixed_group_ratio: 1,
-        price_unit_label: '',
-        billing_label: '按视频用量计费 · ¥/百万 tokens',
+        price_unit_label: '百万视频 tokens',
+        billing_label: '按视频用量计费',
+        copy_model_id: true,
         price_components: Object.entries(tiers).map(([resolution, [withoutVideo, withVideo]]) => ({
           key: resolution,
           label: resolution.toUpperCase(),
-          value: `无视频 ¥${withoutVideo.toFixed(2)} / 有视频 ¥${withVideo.toFixed(2)}`,
+          value: `无输入视频 ¥${withoutVideo.toFixed(2)} / 有输入视频 ¥${withVideo.toFixed(2)}`,
         })),
       },
     ]),
@@ -314,6 +315,12 @@ export function getPricingModelDisplayName(model) {
   return getPricingDisplayOverride(model)?.display_name || model?.display_name || model?.model_name || '';
 }
 
+export function getPricingModelCopyName(model) {
+  return getPricingDisplayOverride(model)?.copy_model_id
+    ? model.model_name
+    : getPricingModelDisplayName(model);
+}
+
 export function getPricingModelDescription(model) {
   return getPricingDisplayOverride(model)?.description || model?.description || '';
 }
@@ -337,7 +344,9 @@ export function getPricingModelVisibleTags(model) {
 
 export function getSpecializedPricingLabel(model) {
   const override = getPricingDisplayOverride(model);
-  return override?.price_unit_label === '' ? override.billing_label : '';
+  return override?.price_unit_label === '' || override?.price_unit_label === '百万视频 tokens'
+    ? override.billing_label
+    : '';
 }
 
 export function getPricingBillingLabel(model, t = (key) => key) {

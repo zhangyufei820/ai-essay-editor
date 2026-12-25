@@ -41,6 +41,7 @@ import {
   formatPriceInfo,
   formatDynamicPriceSummary,
   getPricingModelDescription,
+  getPricingModelCopyName,
   getPricingModelDisplayName,
   getPricingModelVisibleTags,
   getLobeHubIcon,
@@ -295,7 +296,7 @@ const PricingCardView = ({
                       icon={<Copy size={12} />}
                       onClick={(e) => {
                         e.stopPropagation();
-                        copyText(displayName);
+                        copyText(getPricingModelCopyName(model));
                       }}
                     />
 

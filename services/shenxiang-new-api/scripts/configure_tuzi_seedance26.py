@@ -29,17 +29,17 @@ def price_table():
 def description(model, rates):
     name = "Seedance 2.6 Flash" if model == MODELS[1] else "Seedance 2.6"
     prices = "；".join(
-        f"{resolution.upper()} 无视频 ¥{without:.2f} / 有视频 ¥{with_video:.2f}"
+        f"{resolution.upper()} 无输入视频 ¥{without:.2f} / 有输入视频 ¥{with_video:.2f}"
         for resolution, (without, with_video) in rates.items()
     )
     references = "10 图、5 视频、5 音频" if model == MODELS[1] else "30 图、10 视频、10 音频"
     return (
-        f"{name}｜异步视频，4–30 秒｜人民币/百万视频 tokens，{prices}。"
-        "POST /v1/videos 提交，GET /v1/videos/{id} 查询。content 支持文字及首帧、首尾帧、"
-        f"全模态参考，参考素材上限 {references}。ratio 可用 adaptive 或常见画幅，首尾帧、编辑和延长使用 adaptive。"
+        f"{name} 可生成 4–30 秒的带音轨 MP4。支持文生视频、首帧或首尾帧图生视频、参考素材生成、视频编辑和延长。"
+        "POST /v1/videos 提交，GET /v1/videos/{id} 查询。content 可包含文字和参考素材，"
+        f"最多 {references}。ratio 可用 adaptive 或常见画幅，首帧、首尾帧、编辑和延长使用 adaptive。"
         "duration=-1 自动定时长，编辑必须用 -1；omni_reference_task_type 选择 auto、reference、edit 或 extend。"
-        "输出为带音轨的 MP4。generate_audio 请省略或设为 true，watermark 控制水印，暂不支持静音、MOV 和返回尾帧图片。"
-        "成功任务按可核对的视频用量结算。"
+        "generate_audio 请省略或设为 true，watermark 控制水印，暂不支持静音、MOV 和返回尾帧图片。"
+        f"成功任务按视频用量结算，每百万视频 tokens 的价格为 {prices}。"
     )
 
 
@@ -116,7 +116,8 @@ def publish(task_ids):
     statements = ["START TRANSACTION;"]
     if state == "staged":
         statements.append(
-            f"UPDATE channels SET models={q(','.join(MODELS))},`group`={q(','.join(GROUPS))} "
+            f"UPDATE channels SET models={q(','.join(MODELS))},`group`={q(','.join(GROUPS))},"
+            "remark='Seedance 2.6 / Flash 视频生成' "
             f"WHERE id={channel_id} AND tag={q(TAG)} AND status=1 AND models='' AND `group`='internal';"
         )
     route = (
