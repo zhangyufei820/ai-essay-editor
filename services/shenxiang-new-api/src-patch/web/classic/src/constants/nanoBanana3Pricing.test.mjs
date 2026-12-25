@@ -87,6 +87,7 @@ function loadMediaPricingHelpers() {
       NANO_BANANA_3_OUTPUT_CNY,
       NANO_BANANA_3_SPECIAL_MODEL,
       NANO_BANANA_3_SPECIAL_PRICE_CNY,
+      seedance26Prices: JSON.parse(read('../../../../dto/seedance26_prices.json')),
       ...specialImagePricing,
       ...tuziMediaPricing,
     },
