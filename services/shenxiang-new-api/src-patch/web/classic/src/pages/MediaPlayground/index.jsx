@@ -1275,7 +1275,7 @@ function googleImageEditSizeFor(aspectRatio, imageSize, modelValue) {
 const VIDEO_MODELS = [
   {
     value: 'moon-video-2.5-720p',
-    label: 'Moon Video 2.5 720P',
+    label: 'Seedance 2.5 720P',
     badge: '720P · 全模态',
     sizes: ['1280x720', '720x1280'],
     durations: Array.from({ length: 27 }, (_, index) => index + 4),
@@ -1297,7 +1297,7 @@ const VIDEO_MODELS = [
   },
   {
     value: 'moon-video-2.5-480p',
-    label: 'Moon Video 2.5 480P',
+    label: 'Seedance 2.5 480P',
     badge: '30图 · 真人',
     sizes: ['854x480', '480x854'],
     durations: Array.from({ length: 27 }, (_, index) => index + 4),
