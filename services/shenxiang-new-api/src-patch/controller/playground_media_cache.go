@@ -36,6 +36,7 @@ var playgroundMediaExtensions = map[string]string{
 	"audio/mp4":       ".m4a",
 	"audio/mpeg":      ".mp3",
 	"audio/wav":       ".wav",
+	"audio/wave":      ".wav", // net/http.DetectContentType for RIFF/WAVE
 	"audio/x-wav":     ".wav",
 	"image/gif":       ".gif",
 	"image/jpeg":      ".jpg",

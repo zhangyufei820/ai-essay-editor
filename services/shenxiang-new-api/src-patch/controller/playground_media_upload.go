@@ -178,6 +178,10 @@ func PlaygroundUploadMedia(c *gin.Context) {
 	}
 
 	contentType, ext, err := detectPlaygroundUploadedMedia(file)
+	if dto.IsSeedance26Model(modelName) && (err != nil || !strings.HasPrefix(contentType, kind+"/")) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "无法识别素材或文件内容与类型不符，请使用 JPG、PNG、MP4、MP3 或 WAV 文件。"})
+		return
+	}
 	if err != nil || normalizePlaygroundMediaKind(kind, ext) != kind {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "unsupported or mismatched media content type"})
 		return

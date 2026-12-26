@@ -849,6 +849,7 @@ const VIDEO_AUDIO_TYPES = [
   'audio/mpeg',
   'audio/mp3',
   'audio/wav',
+  'audio/wave',
   'audio/x-wav',
   'audio/mp4',
   'audio/aac',
