@@ -169,6 +169,8 @@ overlay_patch() {
   if [ -f "${WORKTREE_DIR_ABS}/dto/seedance26_prices.json" ]; then
     cp "${WORKTREE_DIR_ABS}/dto/seedance26_prices.json" \
       "${WORKTREE_DIR_ABS}/web/classic/src/constants/seedance26_prices.json"
+    cp "${WORKTREE_DIR_ABS}/dto/seedance26_dimensions.json" \
+      "${WORKTREE_DIR_ABS}/web/classic/src/constants/seedance26_dimensions.json"
     mkdir -p "${WORKTREE_DIR_ABS}/web/classic/public/guides"
     cp "${SERVICE_DIR}/docs/SEEDANCE-26.md" \
       "${WORKTREE_DIR_ABS}/web/classic/public/guides/seedance-26.md"

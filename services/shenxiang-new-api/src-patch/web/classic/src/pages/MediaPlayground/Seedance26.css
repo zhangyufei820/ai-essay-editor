@@ -1,0 +1,99 @@
+.mp-page .mp-seedance26 {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mp-text-secondary);
+  margin: 10px 0 16px;
+  overflow-wrap: anywhere;
+}
+.mp-page .mp-seedance26 .sd26-step {
+  display: flex;
+  align-items: start;
+  gap: 12px;
+}
+.mp-page .mp-seedance26 .sd26-step button,
+.mp-page .mp-seedance26 a {
+  color: var(--mp-accent-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font: inherit;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.mp-page .mp-seedance26 details {
+  margin-top: 10px;
+  border: 1px solid var(--mp-border-subtle);
+  border-radius: var(--mp-radius-md);
+  background: var(--mp-bg-elevated);
+}
+.mp-page .mp-seedance26 summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  color: var(--mp-text-primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+.mp-page .mp-seedance26 summary svg {
+  flex-shrink: 0;
+}
+.mp-page .mp-seedance26 summary svg:last-child {
+  margin-left: auto;
+}
+.mp-page .mp-seedance26 details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.mp-page .mp-seedance26 .sd26-body {
+  padding: 0 14px 14px;
+}
+.mp-page .mp-seedance26 p {
+  margin: 4px 0 8px;
+}
+.mp-page .mp-seedance26 ol {
+  list-style: decimal;
+  padding-left: 20px;
+}
+.mp-page .mp-seedance26 li {
+  margin-bottom: 6px;
+}
+.mp-page .mp-seedance26 table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.mp-page .mp-seedance26 caption {
+  text-align: left;
+  color: var(--mp-text-primary);
+}
+.mp-page .mp-seedance26 :is(th, td) {
+  text-align: right;
+  border-bottom: 1px solid var(--mp-border-subtle);
+  padding: 5px 0;
+}
+.mp-page .mp-seedance26 tr :first-child {
+  text-align: left;
+}
+.mp-page .mp-seedance26.sd26-cost {
+  margin: 0;
+  border-top: 1px solid var(--mp-border-subtle);
+  padding-top: 12px;
+}
+.mp-page .sd26-cost label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 16px 8px 0;
+  cursor: pointer;
+}
+.mp-page .sd26-cost input {
+  accent-color: var(--mp-accent-primary);
+}
+.mp-page .sd26-cost strong {
+  color: var(--mp-text-primary);
+}

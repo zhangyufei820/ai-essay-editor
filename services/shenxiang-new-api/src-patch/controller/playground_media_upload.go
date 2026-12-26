@@ -74,6 +74,9 @@ func playgroundMediaPolicyFor(modelName string, workflow string) playgroundMedia
 
 	normalized := strings.ToLower(modelName)
 	switch {
+	case dto.IsSeedance26Model(normalized):
+		policy.MaxImages, _ = dto.Seedance26ReferenceLimits(normalized)
+		policy.ProviderLimitNote = "参考图片单张最多 20 MB，视频和音频单个最多 20 MB，工坊素材合计最多 60 MB。"
 	case dto.IsQunaImageModel(normalized):
 		policy.MaxImages = 1
 		policy.MaxImageBytes = dto.QunaImageReferenceMax

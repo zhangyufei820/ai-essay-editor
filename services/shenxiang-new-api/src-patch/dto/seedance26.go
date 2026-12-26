@@ -38,20 +38,28 @@ func Seedance26TokenRate(model, resolution string, hasVideo bool) float64 {
 	return rates[0]
 }
 
+//go:embed seedance26_dimensions.json
+var seedance26DimensionData []byte
+
+var seedance26Dimensions = func() map[string]map[string][2]int {
+	var sizes map[string]map[string][2]int
+	if err := json.Unmarshal(seedance26DimensionData, &sizes); err != nil {
+		panic(err)
+	}
+	return sizes
+}()
+
+func Seedance26ReferenceLimits(name string) (images, perAVType int) {
+	if name == Seedance26FlashModel {
+		return 10, 5
+	}
+	return 30, 10
+}
+
 // Seedance26EstimateTokens reserves at most 30 seconds for adaptive output
 // and 30 seconds for video references whose total duration is not known here.
 func Seedance26EstimateTokens(resolution, ratio string, seconds int, hasVideo bool) int {
-	var dimensions map[string][2]int
-	switch resolution {
-	case "480p":
-		dimensions = map[string][2]int{"16:9": {854, 480}, "1:1": {640, 640}, "21:9": {992, 432}, "4:3": {752, 560}, "9:16": {480, 854}, "3:4": {560, 752}}
-	case "720p":
-		dimensions = map[string][2]int{"16:9": {1280, 720}, "1:1": {960, 960}, "21:9": {1470, 630}, "4:3": {1112, 834}, "9:16": {720, 1280}, "3:4": {834, 1112}}
-	case "1080p":
-		dimensions = map[string][2]int{"16:9": {1920, 1080}, "1:1": {1440, 1440}, "21:9": {2206, 946}, "4:3": {1664, 1248}, "9:16": {1080, 1920}, "3:4": {1248, 1664}}
-	case "4k":
-		dimensions = map[string][2]int{"16:9": {3840, 2160}, "1:1": {2880, 2880}, "21:9": {4398, 1886}, "4:3": {3326, 2494}, "9:16": {2160, 3840}, "3:4": {2494, 3326}}
-	}
+	dimensions := seedance26Dimensions[strings.ToLower(resolution)]
 	size := dimensions[ratio]
 	pixels := size[0] * size[1]
 	if ratio == "adaptive" {

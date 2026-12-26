@@ -86,6 +86,16 @@ import {
   MAGI_2_MODEL,
   MAGI_2_CNY_PER_SECOND,
 } from '../../constants/tuziMediaPricing.js';
+import {
+  SeedanceCost,
+  SeedanceGuide,
+  seedanceModels,
+  seedanceModes,
+  seedanceQuote,
+  seedanceRequest,
+  seedanceSettings,
+  checkSeedanceDurations,
+} from './Seedance26';
 import { generationQuote } from './generation-quote.js';
 import {
   isSpecialImageModel,
@@ -1326,6 +1336,7 @@ const VIDEO_MODELS = [
       .join(' / '),
     hint: '支持文生视频、参考图和首尾帧，2–45 秒。',
   })),
+  ...seedanceModels,
   {
     value: MAGI_2_MODEL,
     label: 'MAGI-2',
@@ -2805,7 +2816,13 @@ function videoReferencePolicy(model, options = {}) {
       limitLabel ||
       t('{{VIDEO_REFERENCE_LIMIT}} 图片', { VIDEO_REFERENCE_LIMIT }),
     accept: accept || VIDEO_REFERENCE_ACCEPT,
-    hint: allowedTypes.includes('audio')
+    hint: model?.seedance26
+      ? options.firstFrameOnly
+        ? t('上传一张首帧图，尾帧可选。')
+        : t('最多 {{limitLabel}}。视频和音频分别合计不超过 30 秒。', {
+            limitLabel,
+          })
+      : allowedTypes.includes('audio')
       ? t(
           '已选素材，支持 {{limitLabel}}{{reservedHint}}；音频必须搭配图片或视频。',
           { limitLabel, reservedHint },
@@ -4498,8 +4515,14 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     mode === 'video' &&
     Object.hasOwn(HAPPYWAN_OUTPUT_CNY_PER_SECOND, videoModel);
   const magi2Selected = mode === 'video' && videoModel === MAGI_2_MODEL;
+  const seedanceSelected = mode === 'video' && activeVideoModel.seedance26;
+  const seedanceConfig = seedanceSettings(videoWorkflow, size, duration);
   const fixedMediaParameters =
-    flux31Selected || specialImageSelected || happyWanSelected || magi2Selected;
+    seedanceSelected ||
+    flux31Selected ||
+    specialImageSelected ||
+    happyWanSelected ||
+    magi2Selected;
   const currentModelId = mode === 'image' ? imageModel : videoModel;
   const modelAllowed =
     models?.includes(currentModelId) === true &&
@@ -4590,19 +4613,21 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     }
   }, [availableModels, mode, modelAllowed, usesStandardForm]);
 
-  const reservedVideoImageSlots = reservedLastFrameImageSlots(
-    videoModel,
-    videoWorkflow,
-  );
+  const reservedVideoImageSlots = seedanceSelected
+    ? 0
+    : reservedLastFrameImageSlots(videoModel, videoWorkflow);
   const videoRefPolicy = useMemo(
     () =>
       videoReferencePolicy(activeVideoModel, {
         reservedImageSlots: reservedVideoImageSlots,
-        firstFrameOnly: happyWanSelected && videoWorkflow === 'first-last',
+        firstFrameOnly:
+          (happyWanSelected || seedanceSelected) &&
+          videoWorkflow === 'first-last',
       }),
     [
       activeVideoModel,
       reservedVideoImageSlots,
+      seedanceSelected,
       language,
       happyWanSelected,
       videoWorkflow,
@@ -5435,6 +5460,16 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       return payload;
     }
 
+    if (seedanceSelected) {
+      return {
+        model: videoModel,
+        prompt,
+        resolution,
+        watermark,
+        workflow: videoWorkflow,
+        ...seedanceSettings(videoWorkflow, size, duration),
+      };
+    }
     if (happyWanSelected) {
       return {
         model: videoModel,
@@ -5540,6 +5575,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     imageWorkflow,
     inputFidelity,
     magi2Selected,
+    seedanceSelected,
     banana3SpecialSelected,
     mode,
     activeNegativePrompt,
@@ -5560,6 +5596,13 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
 
   async function cacheMedia(result) {
     if (!result.url) return result;
+    if (
+      result.kind === 'video' &&
+      videoModelConfig(result.model)?.seedance26 &&
+      result.url.startsWith('/pg/media/files/u-' + userId + '/')
+    ) {
+      return { ...result, cachedUrl: result.url, cacheStatus: 'ready' };
+    }
     try {
       const res = await sessionAPI.post(
         '/pg/media/cache',
@@ -5740,6 +5783,75 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     setMode('image');
     handlePromptChange(nextPrompt);
     Toast.success(t('已套用反推提示词'));
+  }
+
+  async function buildSeedancePayload(options) {
+    const items = visibleReferenceFiles.map((item) => ({
+      file: referenceFileOf(item),
+      alias: item.alias,
+      mediaType: referenceMediaTypeOf(item),
+      role:
+        videoWorkflow === 'first-last'
+          ? 'first_frame'
+          : 'reference_' + referenceMediaTypeOf(item),
+    }));
+    if (visibleLastFrameFile)
+      items.push({
+        file: visibleLastFrameFile,
+        mediaType: 'image',
+        role: 'last_frame',
+      });
+    if (!items.length) return seedanceRequest(options, []);
+    await checkSeedanceDurations(items, videoWorkflow);
+    const workflow = 'video_' + videoWorkflow;
+    const policy = await loadMediaUploadPolicy(videoModel, workflow);
+    const remaining =
+      Math.min(policy.max_total_bytes, policy.global_total_bytes) -
+      items.reduce(
+        (bytes, item) =>
+          bytes + (item.mediaType === 'image' ? 0 : item.file.size),
+        0,
+      );
+    const images = items.filter((item) => item.mediaType === 'image');
+    if (remaining < 0 || (!remaining && images.length))
+      throw new Error(t('素材总量超限，请减少参考素材。'));
+    const prepared = await prepareImagesForUpload(
+      images.map((i) => i.file),
+      { ...policy, max_total_bytes: remaining },
+    );
+    images.forEach((item, i) => {
+      item.file = prepared.files[i];
+    });
+    if (prepared.compressed.length)
+      Toast.info(
+        t('已按上传限制压缩 {{amount}} 张参考图。', {
+          amount: prepared.compressed.length,
+        }),
+      );
+    // Limit simultaneous uploads while retaining the order shown in the composer.
+    for (let offset = 0; offset < items.length; offset += 3) {
+      await Promise.all(
+        items.slice(offset, offset + 3).map(async (item, i) => {
+          const media = await uploadMediaFile(sessionAPI, item.file, {
+            kind: item.mediaType,
+            model: videoModel,
+            workflow,
+            role: item.role,
+            metadata: {
+              reference_index: offset + i + 1,
+              reference_role: item.role,
+              media_type: item.mediaType,
+            },
+          });
+          item.url = toAbsoluteMediaURL(
+            media.upstream_url || media.public_url || '',
+          );
+          if (!item.url.startsWith('https://'))
+            throw new Error(t('未取得可用的素材链接，请重新上传。'));
+        }),
+      );
+    }
+    return seedanceRequest(options, items);
   }
 
   async function applyVideoReferences(payload) {
@@ -6516,7 +6628,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
 
   async function submitVideo() {
     let payload;
-    if (videoModel === 'grok-video-1.5-1080p') {
+    if (seedanceSelected) {
+      payload = await buildSeedancePayload(requestPayload);
+    } else if (videoModel === 'grok-video-1.5-1080p') {
       const reference = visibleReferenceFiles.find(
         (item) => referenceMediaTypeOf(item) === 'image',
       );
@@ -6553,7 +6667,11 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       payload = await applyVideoReferences({ ...requestPayload });
     }
     const submittedPrompt =
-      payload instanceof FormData ? payload.get('prompt') : payload.prompt;
+      payload instanceof FormData
+        ? payload.get('prompt')
+        : seedanceSelected
+          ? prompt
+          : payload.prompt;
     const promptLimit =
       activeVideoModel.promptMaxLength || MEDIA_PROMPT_MAX_LENGTH;
     if (promptCharacterCount(submittedPrompt) > promptLimit) {
@@ -6563,7 +6681,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       skipErrorHandler: true,
     });
     if (res.data?.error?.message) throw new Error(res.data.error.message);
-    const directUrl = extractVideoURL(res.data);
+    const directUrl = seedanceSelected ? null : extractVideoURL(res.data);
     if (directUrl) {
       const result = createVideoResult(
         res.data,
@@ -6604,7 +6722,15 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       createdAt: Date.now(),
       message: t('视频任务已提交：{{taskId}}', { taskId }),
     });
-    Toast.info(t('视频任务已进入后台轮询，可以继续修改提示词或参数。'));
+    Toast.info(
+      seedanceSelected
+        ? {
+            id: 'mp-seedance26-status',
+            content: t('视频已提交，可在作品区查看进度。'),
+            duration: 2,
+          }
+        : t('视频任务已进入后台轮询，可以继续修改提示词或参数。'),
+    );
     window.setTimeout(async () => {
       let keepTaskMessage = false;
       try {
@@ -6628,7 +6754,12 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
         removeLiveQueueTask(taskId);
         setResults((prev) => [cached, ...prev]);
         inspectResult(cached);
-        Toast.success(t('视频已生成，请立即下载保存。'));
+        const message = t('视频已生成，请立即下载保存。');
+        Toast.success(
+          seedanceSelected
+            ? { id: 'mp-seedance26-status', content: message, duration: 2 }
+            : message,
+        );
       } catch (error) {
         upsertLiveQueueTask({
           id: taskId,
@@ -6673,7 +6804,16 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       );
     }
     if (banana3EightKSubmitError) return Toast.error(banana3EightKSubmitError);
-    if (!prompt.trim()) return Toast.error(t('请先写一句你想生成什么。'));
+    if (
+      !prompt.trim() &&
+      !(
+        seedanceSelected &&
+        ['image', 'first-last', 'auto'].includes(videoWorkflow)
+      )
+    )
+      return Toast.error(t('请先写一句你想生成什么。'));
+    if (seedanceSelected && !seedanceCost)
+      return Toast.error(t('请重新选择画幅和清晰度。'));
     if (promptOverLimit) return Toast.error(promptLengthError(promptLimit));
     if (customSizeError) return Toast.error(customSizeError);
     if (banana3Selected && !banana3Price)
@@ -6696,15 +6836,29 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       return Toast.error(t('图像修改需要先上传参考图。'));
     if (mode === 'video' && videoWorkflow !== 'text') {
       const counts = videoReferenceCounts(visibleReferenceFiles);
+      if (
+        seedanceSelected &&
+        ['edit', 'extend'].includes(videoWorkflow) &&
+        !counts.video
+      )
+        return Toast.error(t('编辑或延长需要先上传一段参考视频。'));
       if (videoWorkflow === 'first-last') {
-        if (happyWanSelected) {
+        if (seedanceSelected) {
+          if (!counts.image) return Toast.error(t('请先上传首帧图片。'));
+        } else if (happyWanSelected) {
           if (!counts.image && !visibleLastFrameFile)
             return Toast.error(t('请上传首帧或尾帧图片。'));
         } else if (!counts.image || !visibleLastFrameFile) {
           return Toast.error(t('首尾帧视频需要同时上传首帧和尾帧。'));
         }
       } else if (visibleReferenceFiles.length === 0) {
-        return Toast.error(t('图生视频需要先上传首帧或参考素材。'));
+        return Toast.error(
+          t(
+            seedanceSelected
+              ? '请先上传图片、视频或音频参考素材。'
+              : '图生视频需要先上传首帧或参考素材。',
+          ),
+        );
       }
       if (videoModel === 'seedance-sd2-fast-720p' && counts.image === 0) {
         return Toast.error(
@@ -7179,8 +7333,12 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     [availableModels, banana3EightKEnabled, language],
   );
   const workflowSelectValue = mode === 'video' ? videoWorkflow : imageWorkflow;
-  const workflowSelectOptions =
-    mode === 'video'
+  const workflowSelectOptions = seedanceSelected
+    ? Object.entries(seedanceModes).map(([value, { name }]) => ({
+        value,
+        label: t(name),
+      }))
+    : mode === 'video'
       ? [
           { value: 'text', label: t('文生视频') },
           { value: 'image', label: t('图生视频') },
@@ -7214,8 +7372,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     setCreativeTask('image-generate');
     setMode('image');
   };
-  const workflowLabel =
-    creativeTask === 'upscale'
+  const workflowLabel = seedanceSelected
+    ? t(seedanceModes[videoWorkflow]?.name || '文生视频')
+    : creativeTask === 'upscale'
       ? t('高清放大')
       : mode === 'image'
         ? imageWorkflow === 'edit'
@@ -7251,7 +7410,11 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
   const videoReferenceText =
     videoWorkflow === 'first-last'
       ? selectedFrames.join(' + ') ||
-        (happyWanSelected ? t('至少上传一帧') : t('请上传首尾帧'))
+        (seedanceSelected
+          ? t('请上传首帧')
+          : happyWanSelected
+            ? t('至少上传一帧')
+            : t('请上传首尾帧'))
       : t('{{amount}} / {{referenceFileLimit}} 素材', {
           amount: visibleReferenceFiles.length,
           referenceFileLimit,
@@ -7317,8 +7480,17 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
     creativeTask === 'image-edit' ||
     creativeTask === 'reverse' ||
     (creativeTask === 'video' && videoWorkflow !== 'text');
-  const outputSpec =
-    creativeTask === 'upscale'
+  const outputSpec = seedanceSelected
+    ? [
+        seedanceConfig.ratio === 'adaptive'
+          ? t('自适应画幅')
+          : seedanceConfig.ratio,
+        resolution,
+        seedanceConfig.seconds === -1
+          ? t('自动时长')
+          : t('{{seconds}} 秒', { seconds: seedanceConfig.seconds }),
+      ].join(' · ')
+    : creativeTask === 'upscale'
       ? t('原图直传 · 最高 16 倍')
       : flux31Selected
         ? `${(FLUX_31_SIZES[aspectRatio] || activeImageModel.defaultSize).replace('x', ' × ')} · JPEG`
@@ -7434,15 +7606,25 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
       },
     },
   ];
-  const quote = generationQuote({
-    priceLabel: happyWanSelected
-      ? `¥${happyWanRate(videoModel, resolution)}/秒`
-      : activeModel.priceLabel,
-    resolution,
-    count: clampCount(count, activeImageModel),
-    duration,
-    bananaPrice: banana3Selected ? banana3Price : undefined,
-  });
+  const seedanceCost = seedanceSelected
+    ? seedanceQuote(
+        videoModel,
+        resolution,
+        seedanceConfig,
+        videoReferenceCounts(visibleReferenceFiles).video > 0,
+      )
+    : null;
+  const quote = seedanceSelected
+    ? ''
+    : generationQuote({
+        priceLabel: happyWanSelected
+          ? `¥${happyWanRate(videoModel, resolution)}/秒`
+          : activeModel.priceLabel,
+        resolution,
+        count: clampCount(count, activeImageModel),
+        duration,
+        bananaPrice: banana3Selected ? banana3Price : undefined,
+      });
   const promptLimit =
     mode === 'video'
       ? activeVideoModel.promptMaxLength || MEDIA_PROMPT_MAX_LENGTH
@@ -7684,6 +7866,25 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
             {usesStandardForm ? (
               <>
                 <div className='mp-creation-sheet'>
+                  {seedanceSelected && modelAllowed && (
+                    <>
+                      <div className='mp-control-grid'>
+                        <OptionChips
+                          label={t('生成方式')}
+                          value={videoWorkflow}
+                          options={workflowSelectOptions}
+                          onChange={handleWorkflowSelect}
+                          agentKey='media-workflow-select'
+                          className='mp-param-control is-workflow'
+                        />
+                      </div>
+                      <SeedanceGuide
+                        model={activeVideoModel}
+                        workflow={videoWorkflow}
+                        onSample={applySample}
+                      />
+                    </>
+                  )}
                   <div
                     id='mp-prompt-workbench'
                     className={
@@ -7808,7 +8009,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                             <div className='mp-material-zone-head'>
                               <strong>
                                 {videoWorkflow === 'first-last'
-                                  ? happyWanSelected
+                                  ? seedanceSelected
+                                    ? t('首帧必填，尾帧可选')
+                                    : happyWanSelected
                                     ? t('首帧或尾帧（至少一张）')
                                     : t('首尾帧素材')
                                   : t('视频参考素材')}
@@ -7831,7 +8034,11 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                               />
                               {videoWorkflow === 'first-last' ? (
                                 <FileDrop
-                                  label={t('上传尾帧图片')}
+                                  label={t(
+                                    seedanceSelected
+                                      ? '上传尾帧图片（可选）'
+                                      : '上传尾帧图片',
+                                  )}
                                   file={visibleLastFrameFile}
                                   onFile={setLastFrameFile}
                                 />
@@ -7912,6 +8119,7 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                       </div>
                       <div className='mp-control-grid'>
                         {mode === 'video' &&
+                        !seedanceSelected &&
                         workflowSelectOptions.length > 1 ? (
                           <OptionChips
                             label={t('生成方式')}
@@ -7939,13 +8147,31 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                           />
                         ) : mode === 'video' && activeModel.sizes.length > 1 ? (
                           <OptionChips
-                            label={t('视频尺寸')}
-                            value={size}
-                            options={toSizeSelectOptions(
-                              activeModel.sizes,
-                              activeModel,
-                            )}
+                            label={t(seedanceSelected ? '画幅' : '视频尺寸')}
+                            value={
+                              seedanceSelected ? seedanceConfig.ratio : size
+                            }
+                            options={
+                              seedanceSelected
+                                ? (seedanceConfig.lockRatio
+                                    ? ['adaptive']
+                                    : activeModel.sizes
+                                  ).map((value) => ({
+                                    value,
+                                    label:
+                                      value === 'adaptive'
+                                        ? t('自适应')
+                                        : value,
+                                  }))
+                                : toSizeSelectOptions(
+                                    activeModel.sizes,
+                                    activeModel,
+                                  )
+                            }
                             onChange={setSize}
+                            disabled={
+                              seedanceSelected && seedanceConfig.lockRatio
+                            }
                             agentKey='media-size'
                             className='mp-param-control'
                           />
@@ -7970,13 +8196,24 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                         {mode === 'video' ? (
                           <DurationField
                             label={t('时长')}
-                            value={duration}
-                            options={activeVideoModel.durations.map(
-                              (value) => ({
-                                value,
-                                label: t('{{seconds}} 秒', { seconds: value }),
-                              }),
-                            )}
+                            value={
+                              seedanceSelected
+                                ? seedanceConfig.seconds
+                                : duration
+                            }
+                            disabled={
+                              seedanceSelected && seedanceConfig.lockDuration
+                            }
+                            options={(seedanceSelected
+                              ? [-1, ...activeVideoModel.durations]
+                              : activeVideoModel.durations
+                            ).map((value) => ({
+                              value,
+                              label:
+                                value === -1
+                                  ? t('自动时长')
+                                  : t('{{seconds}} 秒', { seconds: value }),
+                            }))}
                             onChange={(value) => setDuration(Number(value))}
                             className='mp-param-control'
                             agentKey='media-duration'
@@ -8189,6 +8426,14 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                         ) : null}
                       </div>
                     ) : null}
+                    {seedanceSelected && modelAllowed && (
+                      <SeedanceCost
+                        quote={seedanceCost}
+                        seconds={seedanceConfig.seconds}
+                        watermark={watermark}
+                        onWatermark={setWatermark}
+                      />
+                    )}
                     <div className='mp-control-submit'>
                       <Button
                         type='primary'
@@ -8414,7 +8659,9 @@ const MediaPlaygroundSession = ({ userId, userGroup }) => {
                     ? 'auto'
                     : mode === 'image'
                       ? imageDisplayRatio
-                      : size
+                      : seedanceSelected
+                        ? seedanceConfig.ratio
+                        : size
                 }
                 frame={studioFrame}
                 frameRef={frameRef}

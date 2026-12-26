@@ -76,10 +76,7 @@ func validateSeedance26Request(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		counts[role]++
 	}
 
-	imageLimit, avLimit := 30, 10
-	if info.OriginModelName == dto.Seedance26FlashModel {
-		imageLimit, avLimit = 10, 5
-	}
+	imageLimit, avLimit := dto.Seedance26ReferenceLimits(info.OriginModelName)
 	hasVideo := counts["reference_video"] > 0
 	frames := counts["first_frame"] + counts["last_frame"]
 	hasOmni := counts["reference_image"]+counts["reference_video"]+counts["reference_audio"] > 0

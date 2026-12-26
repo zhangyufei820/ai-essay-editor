@@ -51,3 +51,7 @@ gpt-image-2.6-special
 支持 1K／2K／4K 超分
 gemini-nano-banana-3-special
 banana 3特价
+mp-seedance26
+sd26-cost
+doubao-seedance-2-6-261215
+doubao-seedance-2-6-flash-261215

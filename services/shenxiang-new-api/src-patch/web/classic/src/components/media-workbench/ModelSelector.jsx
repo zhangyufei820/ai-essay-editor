@@ -41,11 +41,16 @@ function modelCapabilityDetails(model, mode, t) {
   const details = [
     t('工坊支持：{{workflows}}', {
       workflows: workflows
-        .map((workflow) => workflowLabels[workflow] || workflow)
+        .map((workflow) =>
+          model.workflowLabels?.[workflow]
+            ? t(model.workflowLabels[workflow])
+            : workflowLabels[workflow] || workflow,
+        )
         .join(' / '),
     }),
   ];
   const labels = {
+    adaptive: t('自适应'),
     custom: t('自定义'),
     auto: t('自动'),
     跟随参考图: t('跟随参考图'),
@@ -134,6 +139,7 @@ function modelCapabilityDetails(model, mode, t) {
 function modelSearchText(model, mode, t) {
   return [
     modelOptionDisplayLabel(model, t),
+    model.seedance26 ? model.value : '',
     model.vendor,
     model.badge,
     model.statusLabel,

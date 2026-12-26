@@ -231,11 +231,26 @@ func validatePlaygroundVideoPromptLimit(c *gin.Context) *types.NewAPIError {
 		return nil
 	}
 	var payload struct {
-		Prompt string `json:"prompt"`
-		Model  string `json:"model"`
+		Prompt  string          `json:"prompt"`
+		Model   string          `json:"model"`
+		Content json.RawMessage `json:"content"`
 	}
 	if err := json.Unmarshal(bodyBytes, &payload); err != nil {
 		return nil
+	}
+	if dto.IsSeedance26Model(strings.TrimSpace(payload.Model)) {
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(payload.Content, &parts); err != nil {
+			return types.NewErrorWithStatusCode(errors.New("请提供视频提示词或参考素材"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		for _, part := range parts {
+			if strings.TrimSpace(part.Type) == "text" && playgroundPromptTooLong(part.Text) {
+				return types.NewErrorWithStatusCode(errors.New("视频提示词请控制在 10000 字以内"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+		}
 	}
 	maxRunes := playgroundVideoPromptMaxRunes(payload.Model)
 	if len([]rune(strings.TrimSpace(payload.Prompt))) > maxRunes {
@@ -347,7 +362,16 @@ func taskToPlaygroundVideoTask(task *model.Task, marker *playgroundVideoMediaMar
 	resultURL := ""
 	if task.Status == model.TaskStatusSuccess {
 		if rawResultURL := strings.TrimSpace(task.GetResultURL()); rawResultURL != "" {
-			resultURL = taskcommon.BuildProxyURL(task.TaskID)
+			if dto.IsSeedance26Model(task.Properties.OriginModelName) {
+				// Seedance polling already persisted a private, session-readable MP4.
+				// Never expose a supplier URL or send the player to a token-only proxy.
+				name, owned := strings.CutPrefix(rawResultURL, fmt.Sprintf("/pg/media/files/u-%d/", task.UserId))
+				if owned && strings.HasSuffix(name, ".mp4") && isValidPlaygroundMediaFilename(name) {
+					resultURL = rawResultURL
+				}
+			} else {
+				resultURL = taskcommon.BuildProxyURL(task.TaskID)
+			}
 		}
 	}
 	status := string(task.Status)
