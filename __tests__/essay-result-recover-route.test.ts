@@ -49,7 +49,7 @@ describe("GET /api/essay-result/recover", () => {
     const payload = await response.json()
     expect(response.status).toBe(200)
     expect(payload).toEqual({ ready: true, answer: report, sessionId: task.session_id })
-    expect(getTaskRunForUser).toHaveBeenCalledWith({ userId: "owner-1", taskId: requestId })
+    expect(getTaskRunForUser).toHaveBeenCalledWith({ userId: "owner-1", taskId: requestId, throwOnUnavailable: true })
     expect(String(internalDifyFetch.mock.calls[0][0])).toContain("user=owner-1")
     expect(JSON.stringify(payload)).not.toContain("test-credential")
   })
@@ -58,6 +58,12 @@ describe("GET /api/essay-result/recover", () => {
     const { GET } = await import("@/app/api/essay-result/recover/route")
     requireUser.mockResolvedValueOnce({ user: null, response: new Response("unauthorized", { status: 401 }) })
     expect((await GET(makeRequest())).status).toBe(401)
+    expect(internalDifyFetch).not.toHaveBeenCalled()
+
+    getTaskRunForUser.mockRejectedValueOnce(new Error("TASK_LOOKUP_UNAVAILABLE"))
+    const unavailable = await GET(makeRequest())
+    expect(unavailable.status).toBe(503)
+    expect(await unavailable.json()).toEqual({ ready: false })
     expect(internalDifyFetch).not.toHaveBeenCalled()
 
     getTaskRunForUser.mockResolvedValueOnce(null)

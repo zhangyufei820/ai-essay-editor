@@ -41,6 +41,7 @@ describe("essay grade fallback runner", () => {
     expect(grade).toHaveBeenCalledWith(expect.objectContaining({
       text: "可信作文正文",
       essayId: "chat-1",
+      allowLocalReport: true,
       metadata: expect.objectContaining({ reason: "visual_node_failure", file_count: 1 }),
     }))
 
@@ -74,11 +75,12 @@ describe("essay grade fallback runner", () => {
   })
 
   it("accepts a validated app-owned local fallback report", async () => {
+    const review = "## 本地初步分析（未评分）\n\nAI 批改没有完成，本次未扣积分。"
     const grade = jest.fn().mockResolvedValue({
-      markdownReport: validReport,
+      markdownReport: review,
       provider: "local",
       model: null,
-      promptVersion: "local-essay-grading-v1",
+      promptVersion: "local-essay-review-v2",
     })
     const runner = createEssayGradeFallbackRunner({
       verifiedOcr: { text: "可信作文正文包含足够多的有效文字内容", fileIds: ["page-1"] },
@@ -88,7 +90,7 @@ describe("essay grade fallback runner", () => {
 
     await expect(runner.attempt("visual_node_failure")).resolves.toMatchObject({
       provider: "local",
-      markdownReport: validReport,
+      markdownReport: review,
     })
     expect(runner.getState().errorCode).toBeNull()
   })

@@ -3544,6 +3544,7 @@ export async function POST(request: NextRequest) {
       essayFallbackProvider = result.provider
       essayFallbackModel = result.model
       essayFallbackPromptVersion = result.promptVersion
+      const stage = result.provider === "local" ? "本地初步分析完成，未评分" : "备用作文批改完成"
       fireAndForget(
         "AI Task Trace early essay fallback",
         taskRunCreatePromise
@@ -3553,7 +3554,7 @@ export async function POST(request: NextRequest) {
           .then(() => withTimeout(
             updateTaskRun(taskRun.id, {
               status: "succeeded",
-              stage: "备用作文批改完成",
+              stage,
               progress: 100,
               artifacts: extractArtifactsFromText(result.markdownReport),
               nodeEvents: [],
@@ -3577,12 +3578,13 @@ export async function POST(request: NextRequest) {
 
       const responseBody = new ReadableStream<Uint8Array>({
         start(controller) {
-          enqueueSseStatus(controller, { stage: "备用作文批改完成", progress: 100 })
+          enqueueSseStatus(controller, { stage, progress: 100 })
           enqueueSseAnswer(controller, result.markdownReport)
           enqueueSseEvent(controller, {
             event: "message_end",
             metadata: {
               essay_fallback_used: true,
+              essay_fallback_provider: result.provider,
               charged_credits: 0,
             },
           })
@@ -5042,7 +5044,8 @@ export async function POST(request: NextRequest) {
           hasReceivedContent = true
         }
 
-        if ((!essayUpstreamCompleted && !essayFallbackUsed) || !validateEssayCorrectionResponse(fullResponseText, "standard")) {
+        // The fallback runner already validated its result. A local review deliberately has no score.
+        if (!essayFallbackUsed && (!essayUpstreamCompleted || !validateEssayCorrectionResponse(fullResponseText, "standard"))) {
           const reason = essayUpstreamCompleted ? "invalid_or_empty_dify_report" : "incomplete_dify_essay_stream"
           const recovered = await tryEssayGradeFallback(reason, controller)
           if (!recovered) {
@@ -5141,6 +5144,7 @@ export async function POST(request: NextRequest) {
           conversation_id: conversationId || undefined,
           metadata: {
             essay_fallback_used: essayFallbackUsed || undefined,
+            essay_fallback_provider: essayFallbackProvider || undefined,
             charged_credits: essayFallbackUsed ? 0 : undefined,
             usage: latestParsedUsage?.rawUsage || null,
             usage_source: latestParsedUsage?.usageSource,
@@ -5161,9 +5165,11 @@ export async function POST(request: NextRequest) {
           .then(() => withTimeout(
             updateTaskRun(taskRun.id, {
               status: finalFailed ? "failed" : "succeeded",
-              stage: workflowNodeFailure ? "任务处理失败" : hasReceivedContent ? "任务完成" : "流结束但没有返回内容",
+              stage: workflowNodeFailure ? "任务处理失败" : !hasReceivedContent ? "流结束但没有返回内容"
+                : essayFallbackProvider === "local" ? "本地初步分析完成，未评分" : "任务完成",
               progress: 100,
               conversationId: conversationId || undefined,
+              upstreamTaskId: difyMessageId || undefined,
               artifacts: extractArtifactsFromText(fullResponseText),
               errorMessage: workflowNodeFailure?.message || (hasReceivedContent ? null : "流结束但没有返回内容"),
               errorCode: workflowNodeFailure?.code || (hasReceivedContent ? null : "EMPTY_STREAM"),
@@ -5398,6 +5404,7 @@ export async function POST(request: NextRequest) {
               stage: failure.stage,
               progress: 100,
               conversationId: conversationId || undefined,
+              upstreamTaskId: difyMessageId || undefined,
               errorMessage: failure.message,
               errorCode: failure.code,
               metadata: {
@@ -5429,6 +5436,32 @@ export async function POST(request: NextRequest) {
       outputs?: unknown
       status?: string
       workflow_run_id?: string
+    }
+
+    // Dify repeats these IDs on every token. Only publish a changed conversation and
+    // persist changes to recovery identifiers or the first content milestone.
+    let tracedContent = false
+    const trackConversation = (event: { conversation_id?: unknown; message_id?: unknown }, controller: SseByteController) => {
+      const nextConversation = typeof event.conversation_id === "string" && event.conversation_id || conversationId
+      const changed = nextConversation !== conversationId
+      const nextMessage = model === "standard" && typeof event.message_id === "string" && event.message_id
+        || (changed && conversationId ? "" : difyMessageId)
+      const messageChanged = nextMessage !== difyMessageId
+      difyMessageId = nextMessage
+      if (!nextConversation) return
+      if (changed) {
+        conversationId = nextConversation
+        enqueueSseEvent(controller, { event: "conversation", conversation_id: conversationId })
+      }
+      if (!changed && !messageChanged && (tracedContent || !hasReceivedContent)) return
+      tracedContent = hasReceivedContent
+      const patch = {
+        status: "running" as const,
+        conversationId,
+        upstreamTaskId: difyMessageId || undefined,
+        progress: hasReceivedContent ? 60 : 25,
+      }
+      fireAndForget("AI Task Trace conversation", taskRunCreatePromise.then(() => updateTaskRun(taskRun.id, patch)))
     }
 
     const processDifyTerminalEvent = async (
@@ -5476,6 +5509,8 @@ export async function POST(request: NextRequest) {
                 stage: "任务处理失败",
                 progress: 100,
                 workflowRunId,
+                conversationId: conversationId || undefined,
+                upstreamTaskId: difyMessageId || undefined,
                 errorMessage: terminalFailure.publicMessage,
                 errorCode: terminalFailure.code,
                 sanitizedError: sanitizeForTrace({ error: terminalFailure.rawMessage }) as Record<string, unknown>,
@@ -5708,23 +5743,7 @@ export async function POST(request: NextRequest) {
                     }
 	              }
 
-	              // 提取 conversation_id
-	              if (model === "standard" && typeof json.message_id === "string") {
-	                difyMessageId = json.message_id
-	              }
-	              if (json.conversation_id) {
-	                conversationId = json.conversation_id
-                  enqueueSseEvent(controller, {
-                    event: "conversation",
-                    conversation_id: conversationId,
-                  })
-	                updateTaskRun(taskRun.id, {
-	                  status: "running",
-	                  conversationId,
-	                  upstreamTaskId: difyMessageId || undefined,
-	                  progress: hasReceivedContent ? 60 : 25,
-	                }).catch((error) => console.warn("[AI Task Trace] conversation update failed:", error))
-	              }
+              trackConversation(json, controller)
 
               // 🔥 收集响应文本内容（Chat API）
 	              if (json.event === "message" && json.answer) {
@@ -5884,6 +5903,7 @@ export async function POST(request: NextRequest) {
             const data = line.slice(6).trim()
             try {
               const json = JSON.parse(data)
+              trackConversation(json, controller)
               if (await processDifyTerminalEvent(json, controller)) return
               // 处理最后一条消息的文本收集
               if (json.event === "message" && json.answer) {
@@ -5910,12 +5930,6 @@ export async function POST(request: NextRequest) {
                     enqueueSseAnswer(controller, answerText)
                   }
                 }
-              }
-              if (json.conversation_id) {
-                conversationId = json.conversation_id
-              }
-              if (model === "standard" && typeof json.message_id === "string") {
-                difyMessageId = json.message_id
               }
 	              if (json.metadata?.usage) {
 	                const parsedUsage = parseDifyUsage(json)

@@ -3,6 +3,7 @@ import "server-only"
 import { isValidEssayCorrectionResult } from "@/lib/essay-correction-result"
 import {
   gradeEssayWithFallback,
+  LOCAL_ESSAY_REVIEW_TITLE,
   type EssayFallbackGradeResult,
   type GradeEssayWithFallbackParams,
   type VerifiedEssayOcrText,
@@ -50,6 +51,7 @@ export function createEssayGradeFallbackRunner(
           text,
           essayId: params.requestId,
           signal: params.signal,
+          allowLocalReport: Boolean(params.verifiedOcr),
           metadata: {
             source: params.verifiedOcr ? "dify-chat-image-fallback" : "dify-chat-text-fallback",
             reason,
@@ -57,10 +59,12 @@ export function createEssayGradeFallbackRunner(
           },
         })
         if (params.signal?.aborted) return null
-        if (
-          (result.provider !== "llm" && !(params.verifiedOcr && result.provider === "local"))
-          || !isValidEssayCorrectionResult(result.markdownReport)
-        ) {
+        const valid = result.provider === "llm"
+          ? isValidEssayCorrectionResult(result.markdownReport)
+          : result.provider === "local" && params.verifiedOcr
+            && result.markdownReport.startsWith(`${LOCAL_ESSAY_REVIEW_TITLE}\n`)
+            && !isValidEssayCorrectionResult(result.markdownReport)
+        if (!valid) {
           state.errorCode = "ESSAY_FALLBACK_GRADE_INVALID"
           return null
         }

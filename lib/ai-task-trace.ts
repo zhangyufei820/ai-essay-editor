@@ -393,10 +393,11 @@ export async function updateTaskRun(id: string, input: UpdateTaskRunInput) {
     updateQuery = updateQuery.is("completed_at", null)
   }
 
-  const { error } = await updateQuery
+  const { error, status } = await updateQuery
   if (error) {
     if (error.code === "42P01") taskTableAvailable = false
-    console.warn("[AI Task Trace] update skipped:", error.message)
+    // Proxy failures can include entire HTML pages. Keep only bounded diagnostic fields.
+    console.warn("[AI Task Trace] update skipped:", { status, code: traceErrorCode(error.code) })
   }
 }
 
@@ -495,12 +496,21 @@ export async function getTaskRunsForUser(params: {
   return data || []
 }
 
+function traceErrorCode(code: string) {
+  return /^[A-Z0-9_]{1,32}$/.test(code) ? code : "UNKNOWN"
+}
+
 export async function getTaskRunForUser(params: {
   userId: string
   taskId: string
+  throwOnUnavailable?: boolean
 }) {
   const supabase = getSupabaseAdmin()
-  if (!supabase || taskTableAvailable === false) return null
+  const unavailable = () => {
+    if (params.throwOnUnavailable) throw new Error("TASK_LOOKUP_UNAVAILABLE")
+    return null
+  }
+  if (!supabase || taskTableAvailable === false) return unavailable()
 
   const selectFields = "id,user_id,session_id,message_id,model,kind,status,stage,progress,request_id,trace_id,conversation_id,workflow_run_id,upstream_task_id,current_tool,current_file,node_events,artifacts,error_message,error_code,metadata,created_at,updated_at,completed_at"
 
@@ -513,8 +523,8 @@ export async function getTaskRunForUser(params: {
 
   if (byId.error) {
     if (byId.error.code === "42P01") taskTableAvailable = false
-    console.warn("[AI Task Trace] single id query skipped:", byId.error.message)
-    return null
+    console.warn("[AI Task Trace] single id query skipped:", traceErrorCode(byId.error.code))
+    return unavailable()
   }
   if (byId.data) {
     taskTableAvailable = true
@@ -530,8 +540,8 @@ export async function getTaskRunForUser(params: {
 
   if (byRequestId.error) {
     if (byRequestId.error.code === "42P01") taskTableAvailable = false
-    console.warn("[AI Task Trace] single request query skipped:", byRequestId.error.message)
-    return null
+    console.warn("[AI Task Trace] single request query skipped:", traceErrorCode(byRequestId.error.code))
+    return unavailable()
   }
 
   taskTableAvailable = true
