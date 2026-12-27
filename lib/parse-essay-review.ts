@@ -1,4 +1,5 @@
 import type { EssayReviewArtifact } from "@/components/chat/v2/types"
+import { inspectEssayDraft } from "@/lib/essay-draft-length"
 
 function firstMatch(text: string, patterns: RegExp[]) {
   for (const pattern of patterns) {
@@ -36,6 +37,19 @@ function extractInlineItems(markdown: string, labels: string[]) {
 }
 
 function parseScore(markdown: string): EssayReviewArtifact["score"] | undefined {
+  // The production rubric puts the weight (100%) before the earned score.
+  // Read the total row before considering ratios from individual dimensions.
+  for (const line of markdown.split("\n")) {
+    if (!line.trimStart().startsWith("|")) continue
+    const [, label, weight, points] = line.split("|").map(cell => cell.replace(/[*_`~\s]/g, ""))
+    if (!/^综合(?:总分|评分|得分)$/.test(label) || !/^100[%％]$/.test(weight)) continue
+    const match = points?.match(/^(\d+(?:\.\d+)?)(?:[/／](\d+(?:\.\d+)?))?分?$/)
+    if (!match) continue
+    const value = Number(match[1])
+    const total = Number(match[2] || 100)
+    if (total > 0 && value <= total && Number.isFinite(total)) return { value, total }
+  }
+
   const ratio = markdown.match(/(?:评分|得分|总分)?\s*[：:]?\s*(\d+(?:\.\d+)?)\s*[/／]\s*(\d+(?:\.\d+)?)/i)
   if (ratio) {
     return { value: Number(ratio[1]), total: Number(ratio[2]) }
@@ -67,14 +81,15 @@ export function parseEssayReview(markdown: string): EssayReviewArtifact | null {
   const text = markdown.trim()
   if (!text) return null
 
-  const hasReviewMarkers = /评分|得分|问题诊断|修改建议|今日训练|训练任务|作文批改|已批阅/.test(text)
-  if (!hasReviewMarkers) return null
+  const hasReviewMarkers = /评分|得分|综合总分|问题诊断|修改建议|今日训练|训练任务|作文批改|已批阅/.test(text)
+  const hasCheckedDraft = text.includes("正文实测") && !!inspectEssayDraft(text, null).draft
+  if (!hasReviewMarkers && !hasCheckedDraft) return null
 
   const title =
     firstMatch(text, [/^#\s+(.+)$/m, /题目\s*[：:]\s*([^\n]+)/, /作文题目\s*[：:]\s*([^\n]+)/]) ||
     "作文批改报告"
 
-  const score = parseScore(text)
+  const score = hasReviewMarkers ? parseScore(text) : undefined
   const summary = firstMatch(text, [
     /(?:总体评价|综合评价|一句话总评|评语|总结)(?:\s|[*_`~])*[：:]\s*([^\n]+)/,
     /#{1,4}\s*(?:总体评价|综合评价|一句话总评|评语|总结)[^\n]*\n([^\n]+)/,
@@ -94,7 +109,7 @@ export function parseEssayReview(markdown: string): EssayReviewArtifact | null {
   const originalText = sectionBlock(text, ["原文", "学生原文", "作文原文"])
   const finalDraft = sectionBlock(text, ["修改后定稿", "最终定稿", "升格范文", "润色示范", "范文"])
 
-  if (!score && diagnosis.length === 0 && suggestions.length === 0 && trainingTasks.length === 0) {
+  if (!hasCheckedDraft && !score && diagnosis.length === 0 && suggestions.length === 0 && trainingTasks.length === 0) {
     return null
   }
 
