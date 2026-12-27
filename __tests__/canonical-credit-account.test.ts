@@ -24,7 +24,7 @@ describe("canonical credit account boundary", () => {
     ;(createClient as jest.Mock).mockReturnValue({ rpc: () => new Promise(() => {}) })
     const pending = GET(new NextRequest("https://www.shenxiang.school/api/user/credits"))
     await jest.advanceTimersByTimeAsync(4001)
-    expect(await (await pending).json()).toMatchObject({ degraded: true, creditStatus: "unavailable" })
+    expect(await (await pending).json()).toMatchObject({ userId: "legacy-user", degraded: true, creditStatus: "unavailable" })
     expect(getUserEntitlementSummary).not.toHaveBeenCalled()
   })
 

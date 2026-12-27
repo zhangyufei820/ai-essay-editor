@@ -11,7 +11,7 @@ jest.mock("@/lib/auth/verified-user", () => ({
   requireUser: async () => ({ user: { id: "essay-test-user" }, response: null }),
 }))
 jest.mock("@/lib/credit-account", () => ({
-  ensureCreditAccount: async () => ({ credit_user_id: "essay-test-user" }),
+  ensureCreditAccount: async () => ({ credit_user_id: "essay-test-user", credits: 100_000 }),
 }))
 jest.mock("@/lib/user-entitlements", () => ({
   getUserEntitlementSummary: async () => null,

@@ -9,7 +9,7 @@ test("Open Claw responds after its Dify model switches to GPT 5.6 Sol", async ({
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=/chat/open-claw", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat/open-claw", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })

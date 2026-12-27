@@ -144,7 +144,7 @@ export function ProfilePageV2({
             <div className="mt-2 flex items-center gap-2 text-[var(--ink-700)]">
               <IconCredits className="size-4" />
               <span className="font-[var(--font-mono-v2)] text-[18px] font-bold tabular-nums">
-                {user?.credits?.toLocaleString() ?? 0}
+                {user?.credits?.toLocaleString() ?? "—"}
               </span>
               <span className="text-[12px] text-[var(--ink-500)]">积分</span>
             </div>

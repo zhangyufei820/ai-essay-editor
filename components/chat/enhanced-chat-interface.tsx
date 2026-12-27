@@ -257,7 +257,7 @@ const MobileUserInfo = ({
   onMenuClick
 }: {
   userName: string
-  credits: number
+  credits: number | null
   onMenuClick: () => void
 }) => (
   <button
@@ -275,7 +275,7 @@ const MobileUserInfo = ({
         {userName || "用户"}
       </span>
       <span className="text-[10px] text-[var(--ink-600)] font-medium leading-none">
-        {credits.toLocaleString()} 积分
+        {credits?.toLocaleString() ?? "—"} 积分
       </span>
     </div>
   </button>
@@ -1419,7 +1419,8 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
   const [userId, setUserId] = useState<string>("")
   const [authResolved, setAuthResolved] = useState(false)
   const [userAvatar, setUserAvatar] = useState<string>("")
-  const [userCredits, setUserCredits] = useState<number>(0)
+  const [userCredits, setUserCredits] = useState<number | null>(null)
+  const [isMember, setIsMember] = useState(false)
   // 🔥 新增：用户显示名称（手机号/邮箱）
   const [userDisplayName, setUserDisplayName] = useState<string>("")
   const sessionIdRef = useRef<string | null>(null)
@@ -1457,8 +1458,6 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
     difyConversationIdRef.current = null
     sessionModelRef.current = null
   }
-
-  const isLuxury = userCredits > 1000
 
   // 🔥 历史会话侧边栏状态
   const [showHistorySidebar, setShowHistorySidebar] = useState(false)
@@ -1718,7 +1717,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
         })
       if (res.ok) {
         const data = await res.json()
-        console.log("✅ [积分查询] API 成功:", data.credits)
+        if (data.degraded) return
         if (typeof data.userId === "string" && data.userId && data.userId !== userId) {
           setUserId(data.userId)
           if (!uid) {
@@ -1726,7 +1725,8 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             recoverPendingTasks(data.userId)
           }
         }
-        setUserCredits(data.credits || 0)
+        if (typeof data.credits === "number") setUserCredits(data.credits)
+        if (typeof data.is_pro === "boolean") setIsMember(data.is_pro)
       } else {
         console.error("❌ [积分查询] API 失败:", res.status)
       }
@@ -1745,7 +1745,10 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
       const verifiedUserId = typeof data?.userId === "string" ? data.userId : ""
       if (!verifiedUserId) return false
       setUserId(verifiedUserId)
-      setUserCredits(typeof data.credits === "number" ? data.credits : 0)
+      if (!data.degraded) {
+        if (typeof data.credits === "number") setUserCredits(data.credits)
+        if (typeof data.is_pro === "boolean") setIsMember(data.is_pro)
+      }
       fetchChatSessions(verifiedUserId)
       recoverPendingTasks(verifiedUserId)
       return true
@@ -2256,13 +2259,6 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
     }
   }
 
-  const calculateCost = () => {
-    if (!userId) return 0
-    return calculatePreviewCost(workflowSkillId ? "general-chat" : selectedModel, {
-      estimatedInputTokens: input.length > 0 ? Math.ceil(input.length / 4) * 2 : undefined
-    })
-  }
-
   // ============================================
   // 🔥 大文件上传：使用通用上传服务
   // ============================================
@@ -2578,16 +2574,22 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
       hasDifyConversation: Boolean(difyConversationIdRef.current)
     })
 
-    const cost = calculateCost()
-    if (userCredits < cost) {
-      toast.error("积分不足", {
-        description: `需要 ${cost} 积分，当前 ${userCredits}`,
-        duration: 2000
-      })
-      return
-    }
-
     const isTeacherAgentSubmit = Boolean(teacherAgentShareCode)
+    // Shared teacher agents use a separate endpoint without the Dify billing preflight.
+    if (isTeacherAgentSubmit) {
+      if (userCredits === null) {
+        void fetchCredits(userId)
+        toast.error("正在核对积分，请稍后重试。")
+        return
+      }
+      const cost = calculatePreviewCost(workflowSkillId ? "general-chat" : selectedModel, {
+        estimatedInputTokens: input.length > 0 ? Math.ceil(input.length / 4) * 2 : undefined,
+      })
+      if (userCredits < cost) {
+        toast.error("积分不足", { description: `需要 ${cost} 积分，当前 ${userCredits}` })
+        return
+      }
+    }
 	    const requestId = createClientRequestId(isTeacherAgentSubmit ? "teacher-agent" : selectedModel === "gpt-image-2" ? "img" : selectedModel === "open-claw" ? "openclaw" : "chat")
 
 	    setFileProcessing({ status: "idle", progress: 0, message: "" })
@@ -2863,7 +2865,14 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             ? await res.json().catch(() => null)
             : null
 
-          if (res.status === 402) throw new Error(getChatErrorMessage("积分不足", res.status, selectedModel))
+          if (res.status === 402) {
+            const { current, required } = errorPayload ?? {}
+            if (Number.isFinite(current) && Number.isFinite(required)) {
+              setUserCredits(current)
+              toast.error("积分不足", { description: `需要 ${required} 积分，当前 ${current}` })
+            }
+            throw new Error(getChatErrorMessage("积分不足", res.status, selectedModel))
+          }
           throw new Error(getChatErrorMessage(errorPayload?.error || "没有权限使用该功能", res.status, selectedModel))
         }
         if (!res.ok) {
@@ -3518,7 +3527,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
               models={modelList}
               onModelChange={handleModelChange}
               disabled={isLoading}
-              isMember={isLuxury}
+              isMember={isMember}
               triggerPrefix=""
               triggerLabel="智能体广场"
               className="hidden h-8 align-middle md:inline-flex"

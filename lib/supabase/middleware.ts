@@ -35,30 +35,6 @@ export async function updateSession(request: NextRequest) {
     request,
   })
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({
-            request,
-          })
-          cookiesToSet.forEach(({ name, value, options }) => supabaseResponse.cookies.set(name, value, options))
-        },
-      },
-    },
-  )
-
-  // ========================================
-  // 🔐 API 路由身份验证检查
-  // ========================================
-  
-  // 检查是否是公开路由
   const isPublicRoute = PUBLIC_API_ROUTES.some(route => pathname.startsWith(route))
   if (isPublicRoute) {
     return supabaseResponse
@@ -76,6 +52,28 @@ export async function updateSession(request: NextRequest) {
       return supabaseResponse
     }
 
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          encode: "tokens-only",
+          getAll() {
+            return request.cookies.getAll()
+          },
+          setAll(cookiesToSet) {
+            const changes = cookiesToSet.filter(({ name, value }) => request.cookies.get(name)?.value !== value)
+            if (!changes.length) return
+            changes.forEach(({ name, value }) => request.cookies.set(name, value))
+            supabaseResponse = NextResponse.next({
+              request,
+            })
+            changes.forEach(({ name, value, options }) => supabaseResponse.cookies.set(name, value, options))
+          },
+        },
+      },
+    )
+
     const { data: { user } } = await supabase.auth.getUser()
 
     // 浏览器可以伪造 X-User-Id；受保护接口只能信任已验证的 Supabase session。
@@ -86,9 +84,6 @@ export async function updateSession(request: NextRequest) {
         { status: 401 }
       )
     }
-    
-    // 记录访问日志
-    console.log(`✅ [Middleware] 已授权访问: ${pathname} | User: ${user.id}`)
   }
 
   return supabaseResponse

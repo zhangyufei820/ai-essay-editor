@@ -1,4 +1,4 @@
-import { createBrowserClient } from "@supabase/ssr"
+import { createBrowserClient, memoryLocalStorageAdapter, parseCookieHeader, serializeCookieHeader } from "@supabase/ssr"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 // 🚀 单例模式 - 全局只创建一个 Supabase 客户端实例
@@ -19,9 +19,23 @@ export function createClient() {
     return null
   }
 
-  // 创建并缓存实例
-  supabaseInstance = createBrowserClient(supabaseUrl, supabaseAnonKey)
-  
+  // Keep the user object out of session cookies, including after a browser refresh.
+  supabaseInstance = createBrowserClient(supabaseUrl, supabaseAnonKey, {
+    auth: { userStorage: memoryLocalStorageAdapter() },
+    cookies: {
+      encode: "tokens-only",
+      getAll() {
+        if (typeof document === "undefined") return []
+        return parseCookieHeader(document.cookie).map(({ name, value }) => ({ name, value: value ?? "" }))
+      },
+      setAll(cookies) {
+        for (const { name, value, options } of cookies) {
+          document.cookie = serializeCookieHeader(name, value, options)
+        }
+      },
+    },
+  })
+
   return supabaseInstance
 }
 

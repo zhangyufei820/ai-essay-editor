@@ -189,7 +189,7 @@ export default function SettingsPage() {
   const [showDeleteAccountDialog, setShowDeleteAccountDialog] = useState(false)
   
   // 积分和会员信息
-  const [credits, setCredits] = useState(0)
+  const [credits, setCredits] = useState<number>()
   const [membershipType, setMembershipType] = useState("免费")
   const [inviteCount, setInviteCount] = useState(0)
   const [inviteRewards, setInviteRewards] = useState(0)
@@ -226,7 +226,7 @@ export default function SettingsPage() {
       if (controller.signal.aborted) return
       if (balance.status === 'fulfilled' && balance.value.ok) {
         const account = await balance.value.json()
-        if (!account.degraded) setCredits(account.credits || 0)
+        if (!account.degraded && typeof account.credits === "number") setCredits(account.credits)
       }
       if (membership.status === 'fulfilled' && membership.value.ok) {
         setMembershipType(normalizeMembershipLabel((await membership.value.json()).type))
@@ -393,7 +393,7 @@ export default function SettingsPage() {
         achievements={[
           { label: "首次批改", earned: true },
           { label: "连续7天", earned: false },
-          { label: "1000积分", earned: credits >= 1000 },
+          { label: "1000积分", earned: credits !== undefined && credits >= 1000 },
           { label: "邀请好友", earned: false },
           { label: "闪卡100张", earned: false },
           { label: "创作分享", earned: false },

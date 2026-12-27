@@ -46,10 +46,12 @@ function createSafeCreditsDegradedResponse({
 }
 
 export async function GET(request: NextRequest) {
+  let verifiedUserId: string | null = null
   try {
     const auth = await withTimeout(requireUser(request), AUTH_TIMEOUT_MS, "user-credits.auth")
     if (auth.response) return auth.response
     const userId = auth.user!.id
+    verifiedUserId = userId
 
     const account = await withTimeout(
       ensureCreditAccount(getSupabaseAdmin(), userId),
@@ -81,7 +83,7 @@ export async function GET(request: NextRequest) {
     console.error('[积分API] 异常:', error)
     if (isOperationTimeoutError(error)) {
       return createSafeCreditsDegradedResponse({
-        userId: null,
+        userId: verifiedUserId,
         code: error.code,
       })
     }
@@ -90,7 +92,7 @@ export async function GET(request: NextRequest) {
       : 'Internal Server Error'
     if (message === '积分服务未配置') {
       return createSafeCreditsDegradedResponse({
-        userId: null,
+        userId: verifiedUserId,
         code: "CREDITS_SERVICE_UNCONFIGURED",
       })
     }

@@ -7,7 +7,7 @@ async function login(page: Page) {
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=/chat", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone)
   await page.locator("#passworLogin_password").fill(password)

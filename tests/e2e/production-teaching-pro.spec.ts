@@ -9,7 +9,7 @@ const placeholder = "输入内容开始对话..."
 async function openTeachingPro(page: Page) {
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
-  await page.goto("/login?redirect=/chat/teaching-pro", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat/teaching-pro", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone)
   await page.locator("#passworLogin_password").fill(password)

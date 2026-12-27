@@ -51,6 +51,15 @@ describe("POST /api/auth/verify-email-otp", () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role"
   })
 
+  const previousLoginMode = process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN
+  beforeAll(() => {
+    process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN = "0"
+  })
+  afterAll(() => {
+    if (previousLoginMode === undefined) delete process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN
+    else process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN = previousLoginMode
+  })
+
   beforeEach(() => {
     jest.clearAllMocks()
     verifyChallengeMock.mockResolvedValue("valid")

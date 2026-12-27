@@ -36,6 +36,15 @@ function post(email: unknown = "student@example.com") {
 describe("POST /api/auth/send-email-otp", () => {
   const originalApiKey = process.env.RESEND_API_KEY
 
+  const previousLoginMode = process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN
+  beforeAll(() => {
+    process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN = "0"
+  })
+  afterAll(() => {
+    if (previousLoginMode === undefined) delete process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN
+    else process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN = previousLoginMode
+  })
+
   beforeEach(() => {
     jest.clearAllMocks()
     process.env.RESEND_API_KEY = "test-resend-key"

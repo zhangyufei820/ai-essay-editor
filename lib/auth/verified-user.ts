@@ -10,7 +10,7 @@ export type VerifiedUser = {
   metadata?: Record<string, unknown>
 }
 
-function createRequestSupabaseClient(request: NextRequest) {
+function createRequestSupabaseClient(request: NextRequest, hasBearer: boolean) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
@@ -18,8 +18,9 @@ function createRequestSupabaseClient(request: NextRequest) {
 
   return createServerClient(supabaseUrl, supabaseKey, {
     cookies: {
+      encode: "tokens-only",
       getAll() {
-        return request.cookies.getAll()
+        return hasBearer ? [] : request.cookies.getAll()
       },
       setAll() {
         // Route handlers in this project only need to verify the existing session.
@@ -75,7 +76,6 @@ async function getAuthingVerifiedUserFromBearer(bearerToken: string): Promise<Ve
 }
 
 export async function getVerifiedUser(request: NextRequest): Promise<VerifiedUser | null> {
-  const supabase = createRequestSupabaseClient(request)
   const bearerToken = readBearerToken(request)
 
   const authingFirst = bearerToken ? shouldVerifyAuthingBeforeSupabase(bearerToken) : false
@@ -84,6 +84,7 @@ export async function getVerifiedUser(request: NextRequest): Promise<VerifiedUse
     if (authingUser) return authingUser
   }
 
+  const supabase = createRequestSupabaseClient(request, Boolean(bearerToken))
   if (supabase) {
     const result = bearerToken
       ? await supabase.auth.getUser(bearerToken)

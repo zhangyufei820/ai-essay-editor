@@ -133,7 +133,9 @@ describe("chat think rendering and composer layout", () => {
     const source = read("components/chat/enhanced-chat-interface.tsx")
 
     expect(source).toContain("if (userCredits < cost)")
-    expect(source).toContain("description: `需要 ${cost} 积分，当前 ${userCredits}`")
+    expect(source).toContain("const { current, required } = errorPayload ?? {}")
+    expect(source).toContain("setIsMember(data.is_pro)")
+    expect(source).toContain("description: `需要 ${required} 积分，当前 ${current}`")
   })
 
   it("keeps local history sessions separate from Dify memory conversations", () => {

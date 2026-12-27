@@ -627,7 +627,7 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
   }, [initialMode, initialSize, isGeminiGatewayWorkspace])
 
   const [userId, setUserId] = useState("")
-  const [userCredits, setUserCredits] = useState(0)
+  const [userCredits, setUserCredits] = useState<number | null>(null)
   const [mode, setMode] = useState<ImageTaskMode>(initialInputs.mode)
   const [prompt, setPrompt] = useState(initialPrompt)
   const [model, setModel] = useState<GptImageModel>(initialInputs.model)
@@ -751,7 +751,7 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
           const data = res.ok ? await res.json().catch(() => null) : null
           if (typeof data?.userId === "string" && data.userId) {
             setUserId(data.userId)
-            setUserCredits(typeof data.credits === "number" ? data.credits : 0)
+            if (!data.degraded && typeof data.credits === "number") setUserCredits(data.credits)
             setAuthChecked(true)
             return
           }
@@ -803,7 +803,7 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
       const res = await fetch(`${API_BASE}/api/user/credits`, { headers: await getVerifiedAuthHeaders() })
       if (!res.ok) return
       const data = await res.json()
-      setUserCredits(data.credits || 0)
+      if (!data.degraded && typeof data.credits === "number") setUserCredits(data.credits)
     } catch {
       // Credit display is helpful but should not block the image workspace.
     }
@@ -1372,7 +1372,7 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
           </div>
           {userId ? (
             <div className="hidden rounded-[var(--radius-pill)] bg-[var(--ink-50)] px-3 py-1 text-xs font-medium text-[var(--ink-700)] sm:block">
-              {userCredits.toLocaleString()} 积分
+              {userCredits?.toLocaleString() ?? "—"} 积分
             </div>
           ) : (
             <Button size="sm" onClick={() => router.push("/login")} className="h-9 rounded-[var(--radius-pill)] px-3 text-xs" style={{ backgroundColor: BRAND_GREEN }}>

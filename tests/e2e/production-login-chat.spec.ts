@@ -18,7 +18,7 @@ test.describe("production authenticated chat", () => {
       }
     })
 
-    await page.goto("/login?redirect=/chat", { waitUntil: "domcontentloaded" })
+    await page.goto("/login?method=phone&redirect=/chat", { waitUntil: "domcontentloaded" })
     await page.locator("#passworLogin_account").fill(phone)
     await page.locator("#passworLogin_password").fill(password)
     await page.locator("button[type='submit']").filter({ hasText: "Sign In" }).click()

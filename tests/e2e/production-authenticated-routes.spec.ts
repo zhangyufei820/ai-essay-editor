@@ -16,7 +16,7 @@ async function loginToRoute(page: Page, route: string) {
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto(`/login?redirect=${encodeURIComponent(route)}`, { waitUntil: "domcontentloaded" })
+  await page.goto(`/login?method=phone&redirect=${encodeURIComponent(route)}`, { waitUntil: "domcontentloaded" })
   await page.locator("#passworLogin_account").fill(phone)
   await page.locator("#passworLogin_password").fill(password)
   await page.locator("button[type='submit']").filter({ hasText: "Sign In" }).click()

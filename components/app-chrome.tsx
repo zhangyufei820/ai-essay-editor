@@ -121,7 +121,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
         }
         if (!response.ok) return
         const data = await response.json()
-        if (cancelled) return
+        if (cancelled || data.degraded) return
         setUser((current) => ({
           ...(current ?? storedUser ?? { name: "用户" }),
           credits: typeof data.credits === "number" ? data.credits : current?.credits,

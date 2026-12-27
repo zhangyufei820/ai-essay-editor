@@ -40,10 +40,7 @@ export default function CreditsPage() {
       const supabase = createClient()
       const localUserRaw = window.localStorage.getItem("currentUser")
       const localUser = localUserRaw ? JSON.parse(localUserRaw) : null
-      const { data: sessionData } = supabase
-        ? await supabase.auth.getSession()
-        : { data: { session: null } }
-      const activeUser = localUser || sessionData.session?.user
+      const activeUser = localUser || (await supabase?.auth.getUser())?.data.user
 
       if (!activeUser) {
         if (mounted) {

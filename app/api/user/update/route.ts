@@ -99,12 +99,15 @@ export async function POST(req: NextRequest) {
 
     // 2. 如果是 Supabase UUID，再同步 auth.users 元数据
     if (isUUID(userId)) {
+      const profileOnly = Boolean(avatarUrl && (/^data:/i.test(avatarUrl) || avatarUrl.length > 256))
       const authUpdate = await supabaseAdmin.auth.admin.updateUserById(
         userId,
         {
           user_metadata: {
-            name: name,
-            avatar_url: avatarUrl
+            // Inline images belong in user_profiles. Auth metadata is duplicated into every JWT.
+            name: typeof name === 'string' && name.length <= 64 ? name : undefined,
+            avatar_url: profileOnly ? null : avatarUrl,
+            avatar_in_profile: profileOnly,
           }
         }
       )

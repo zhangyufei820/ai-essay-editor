@@ -3741,28 +3741,10 @@ export async function POST(request: NextRequest) {
         return Response.json({ error: message }, { status: 503 })
       }
     }
-    // --- 2. 获取用户积分（用于预检查） ---
+    // The account RPC has already resolved the billing identity and validated its balance.
     const modelType = requestedModelType
-    
-    // 🔍 详细日志：查询用户积分
-    console.log("🔍 [积分查询] 开始查询")
-    
-    // 🔥 修复：只查询存在的字段 credits 和 user_id（移除不存在的 total_spent）
-    const { data: userCredits, error: creditsError } = await getSupabaseAdmin()
-      .from("user_credits")
-      .select("credits, user_id, is_pro")
-      .eq("user_id", realCreditUserId)
-      .single()
-    
-    if (creditsError) {
-      console.error(`❌ [积分查询] 查询失败:`, creditsError)
-      console.log(`📋 [调试] 错误代码: ${creditsError.code}, 错误信息: ${creditsError.message}`)
-    } else {
-      console.log(`✅ [积分查询] 成功: user_id=${userCredits?.user_id}, credits=${userCredits?.credits}`)
-    }
-    
-    const currentCredits = userCredits?.credits || 0
-    
+    const currentCredits = creditAccount.credits
+
     const estimatedMinCost = imageInputsForBilling
       ? calculateGptImageGatewayCredits(imageInputsForBilling)
       : getMinimumRequiredCredits(modelType)

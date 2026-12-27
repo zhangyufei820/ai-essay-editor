@@ -50,55 +50,48 @@ export function Header() {
   useEffect(() => {
     const supabase = createClient()
 
-    const fetchCredits = async (activeUser?: unknown) => {
-      try {
-        const response = await fetch("/api/user/credits", {
-          headers: await getVerifiedAuthHeaders(activeUser),
+    let revision = 0
+    let pending: ReturnType<typeof setTimeout> | undefined
+
+    const refreshAccount = async (hasSession: boolean, current: number) => {
+      const activeUser = hasSession && supabase
+        ? (await supabase.auth.getUser()).data.user
+        : parseStoredUser(window.localStorage.getItem("currentUser"))
+      if (current !== revision) return
+      setUser(activeUser)
+      setCredits(null)
+      if (!activeUser) return
+
+      const response = await fetch("/api/user/credits", {
+        headers: await getVerifiedAuthHeaders(activeUser),
+      })
+      if (!response.ok) return
+      const data = await response.json()
+      if (current === revision && !data.degraded && typeof data.credits === "number") {
+        setCredits(data.credits)
+      }
+    }
+
+    const scheduleRefresh = (hasSession: boolean) => {
+      const current = ++revision
+      clearTimeout(pending)
+      // Supabase holds its auth lock while notifying subscribers.
+      pending = setTimeout(() => {
+        void refreshAccount(hasSession, current).catch(() => {
+          if (current === revision) setCredits(null)
         })
-        if (!response.ok) return
-        const data = await response.json()
-        setCredits(data.credits || 0)
-      } catch (error) {
-        console.error("[Header] 获取积分失败:", error)
-      }
+      }, 0)
     }
+    const subscription = supabase?.auth.onAuthStateChange((_event, session) => {
+      scheduleRefresh(Boolean(session))
+    }).data.subscription
+    if (!supabase) scheduleRefresh(false)
 
-    const storedUser = parseStoredUser(window.localStorage.getItem("currentUser"))
-    if (storedUser) {
-      setUser(storedUser)
-      fetchCredits(storedUser)
+    return () => {
+      revision++
+      clearTimeout(pending)
+      subscription?.unsubscribe()
     }
-
-    if (!supabase) {
-      return
-    }
-
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (user) setUser(user)
-      if (user) {
-        fetchCredits(user)
-      }
-    })
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null)
-      if (session?.user) {
-        fetchCredits(session.user)
-      } else {
-        const storedUser = parseStoredUser(window.localStorage.getItem("currentUser"))
-        if (storedUser) {
-          setUser(storedUser)
-          fetchCredits(storedUser)
-          return
-        }
-        setUser(null)
-        setCredits(null)
-      }
-    })
-
-    return () => subscription.unsubscribe()
   }, [])
 
   return (

@@ -111,7 +111,7 @@ function AppSidebarInner() {
   
   // --- 状态管理 ---
   const [user, setUser] = useState<any>(null)
-  const [credits, setCredits] = useState<number>(0)
+  const [credits, setCredits] = useState<number | null>(null)
   const [sessions, setSessions] = useState<ChatSession[]>([])
   const [currentUserId, setCurrentUserId] = useState<string>("")
   
@@ -151,12 +151,7 @@ function AppSidebarInner() {
       
       if (res.ok) {
         const data = await res.json()
-        console.log("✅ [侧边栏] 积分查询成功:", data)
-        setCredits(data.credits || 0)
-        
-        if (data.isNew) {
-          console.log("🆕 [侧边栏] 新用户，已自动初始化 1000 积分")
-        }
+        if (!data.degraded && typeof data.credits === "number") setCredits(data.credits)
       } else {
         const errorData = await res.json().catch(() => ({}))
         console.error("❌ [侧边栏] 积分 API 返回错误:", res.status, errorData)
@@ -536,7 +531,7 @@ function AppSidebarInner() {
               className="text-sm font-semibold"
               style={{ color: COLORS.primary.dark }}
             >
-              {credits.toLocaleString()}
+              {credits?.toLocaleString() ?? "—"}
             </span>
             <span
               className="text-xs"

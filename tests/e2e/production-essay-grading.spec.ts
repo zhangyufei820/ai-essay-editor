@@ -25,7 +25,7 @@ test("uploads an essay image and renders a grading report in production", async 
   const essayImage = await imagePage.screenshot({ fullPage: true })
   await imagePage.close()
 
-  await page.goto("/login?redirect=/chat/standard", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat/standard", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })
@@ -83,7 +83,7 @@ test("recovers a completed grading report when the browser response is lost", as
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=/chat/standard", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat/standard", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })
@@ -129,7 +129,7 @@ test("routes the default chat entry to deep chat and completes an essay request"
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=/chat", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=/chat", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })
@@ -159,7 +159,7 @@ test("completes a long essay through the writing skill route", async ({ page }) 
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=%2Fchat%3Fagent%3Dshenxiang-zuowen-shengge", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=%2Fchat%3Fagent%3Dshenxiang-zuowen-shengge", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })
@@ -201,7 +201,7 @@ test("routes a long quoted argument essay to the selected writing skill", async 
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
 
-  await page.goto("/login?redirect=%2Fchat%3Fagent%3Dshenxiang-gaozhong-lunshuowen", { waitUntil: "domcontentloaded" })
+  await page.goto("/login?method=phone&redirect=%2Fchat%3Fagent%3Dshenxiang-gaozhong-lunshuowen", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: "Password" }).click({ timeout: 30_000 })
   await page.locator("#passworLogin_account").fill(phone, { timeout: 30_000 })
   await page.locator("#passworLogin_password").fill(password, { timeout: 30_000 })

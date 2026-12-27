@@ -292,6 +292,14 @@ export async function getVerifiedBrowserUser() {
     replaceLegacyAuthWithSupabaseIdentity({ id: user.id, email: user.email })
     dispatchClientUserProfileUpdated()
   }
+  if (user?.user_metadata?.avatar_in_profile) {
+    const profile = await fetch("/api/user/update", { cache: "no-store" })
+      .then(response => response.ok ? response.json() : null)
+      .catch(() => null)
+    if (profile?.id === user.id && profile.avatar_url) {
+      return { ...user, user_metadata: { ...user.user_metadata, avatar_url: profile.avatar_url } }
+    }
+  }
   return user
 }
 

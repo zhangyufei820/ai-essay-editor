@@ -167,6 +167,16 @@ const nextConfig = {
         source: '/:path*',
         headers: securityHeaders,
       },
+      // These routes only return redirects or data. Leave room for session cookies
+      // and the removal of legacy cookie chunks in the upstream header buffer.
+      ...['/auth/callback', '/auth/confirm', '/api/auth/email-login', '/api/auth/verify-email-otp'].map(source => ({
+        source,
+        headers: [
+          { key: 'Content-Security-Policy', value: "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'no-store' },
+        ],
+      })),
       // 静态资源缓存
       {
         source: '/images/:path*',
