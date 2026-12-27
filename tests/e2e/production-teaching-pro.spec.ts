@@ -6,6 +6,33 @@ test.skip(process.env.RUN_PRODUCTION_E2E !== "1", "Only run against production e
 
 const placeholder = "输入内容开始对话..."
 
+async function captureTranscription(page: Page) {
+  // Chromium may discard the network response body when the app cancels its
+  // reader after the terminal SSE record. Observe a browser-side clone instead.
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const response = await originalFetch(input, init)
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.href)
+      if (url.pathname === "/api/voice/stt" && response.headers.get("content-type")?.startsWith("text/event-stream")) {
+        const captured = response.clone().text()
+        Object.assign(window, { teachingTranscriptionBody: captured })
+      }
+      return response
+    }
+  })
+}
+
+async function readTranscription(page: Page) {
+  await page.waitForFunction(() => "teachingTranscriptionBody" in window)
+  const body = await page.evaluate(async () => await (window as Window & { teachingTranscriptionBody?: Promise<string> }).teachingTranscriptionBody)
+  expect(body).toBeTruthy()
+  const terminal = body!.split("\n\n").filter((frame) => frame.startsWith("data: ")).map((frame) => JSON.parse(frame.slice(6))).pop()
+  expect(terminal?.type).toBe("result")
+  expect(typeof terminal.text).toBe("string")
+  return terminal.text as string
+}
+
 async function openTeachingPro(page: Page) {
   const { phone, password } = readE2eCredentials()
   test.skip(!password, "SHENXIANG_E2E_TEST_PASSWORD is not configured")
@@ -56,6 +83,7 @@ test("transcribes a Chinese recording and delivers a teaching evaluation", async
   test.setTimeout(390_000)
   const audioPath = process.env.TEACHING_E2E_AUDIO_PATH
   test.skip(!audioPath, "A synthetic Chinese speech fixture is required")
+  await captureTranscription(page)
   await openTeachingPro(page)
   const transcription = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/voice/stt" && response.request().method() === "POST",
@@ -65,8 +93,8 @@ test("transcribes a Chinese recording and delivers a teaching evaluation", async
   const response = await transcription
   expect(response.ok(), `transcription HTTP ${response.status()}`).toBe(true)
   expect(response.headers()["content-type"]).toContain("text/event-stream")
-  const body = await response.text()
-  expect(body).toMatch(/分数|苹果|四分之一/)
+  const transcript = await readTranscription(page)
+  expect(transcript).toMatch(/分数|苹果|四分之一/)
   await expect(page.getByText(audioPath!.split("/").pop()!, { exact: true })).toBeVisible()
   await page.getByPlaceholder(placeholder).fill("请依据课堂录音分析学习目标的达成证据，并给出一项具体改进建议。")
   await expect(page.getByRole("button", { name: "发送消息" })).toBeEnabled({ timeout: 15_000 })
@@ -77,6 +105,7 @@ test("keeps a long classroom recording upload connected until transcription comp
   test.setTimeout(180_000)
   const audioPath = process.env.TEACHING_E2E_LONG_AUDIO_PATH
   test.skip(!audioPath, "A synthetic long recording fixture is required")
+  await captureTranscription(page)
   await openTeachingPro(page)
   const transcription = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/voice/stt" && response.request().method() === "POST",
@@ -86,10 +115,10 @@ test("keeps a long classroom recording upload connected until transcription comp
   const response = await transcription
   expect(response.ok(), `transcription HTTP ${response.status()}`).toBe(true)
   expect(response.headers()["content-type"]).toContain("text/event-stream")
-  const body = await response.text()
-  expect(body).toMatch(/苹果/)
-  expect(body).toMatch(/正方形/)
-  expect(body).toMatch(/纸条/)
+  const transcript = await readTranscription(page)
+  expect(transcript).toMatch(/苹果/)
+  expect(transcript).toMatch(/正方形/)
+  expect(transcript).toMatch(/纸条/)
   await expect(page.getByText(audioPath!.split("/").pop()!, { exact: true })).toBeVisible()
 })
 
