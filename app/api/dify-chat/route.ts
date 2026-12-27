@@ -59,6 +59,8 @@ import {
   getVerifiedEssayOcrTextFromAttachments,
   MAX_ESSAY_OCR_TEXT_LENGTH,
 } from "@/lib/essay-image-fallback"
+import { parseEssayLengthGoal } from "@/lib/essay-draft-length"
+import { finalizeEssayDraft } from "@/lib/essay-draft-revision"
 import { createEssayGradeFallbackRunner } from "@/lib/essay-grade-fallback-runner"
 import { shouldAttemptEssayFallbackForHttpStatus } from "@/lib/essay-fallback-policy"
 import { rewriteOpenClawMediaReferences } from "@/lib/openclaw-media"
@@ -3406,6 +3408,10 @@ export async function POST(request: NextRequest) {
       ? query.trim()
       : ""
     const shouldBufferEssayCorrection = model === "standard" && (hasRequestAttachments || Boolean(pastedEssay))
+    const essayLengthGoal = model === "standard" && !workflowSkillId && typeof query === "string"
+      ? parseEssayLengthGoal(query) : null
+    // A short follow-up can request a rewrite without asking for a new scored report.
+    const holdEssayAnswer = shouldBufferEssayCorrection || !!essayLengthGoal
     const difyFailurePublicMessage = model === "standard"
       ? "作文批改服务暂时不可用，请稍后重试。本次未扣费。"
       : "服务暂时不可用，请稍后重试。本次未扣费。"
@@ -3558,6 +3564,10 @@ export async function POST(request: NextRequest) {
       const result = await attempt
       if (!result || clientAborted) return null
 
+      const report = result.provider === "local" ? result.markdownReport : await finalizeEssayDraft(
+        result.markdownReport, essayLengthGoal, essayFallbackAbortController.signal,
+      )
+      if (clientAborted) return null
       essayFallbackUsed = true
       essayFallbackProvider = result.provider
       essayFallbackModel = result.model
@@ -3574,11 +3584,11 @@ export async function POST(request: NextRequest) {
               status: "succeeded",
               stage,
               progress: 100,
-              artifacts: extractArtifactsFromText(result.markdownReport),
+              artifacts: extractArtifactsFromText(report),
               nodeEvents: [],
               metadata: {
                 ...initialTaskMetadata,
-                response_length: result.markdownReport.length,
+                response_length: report.length,
                 has_received_content: true,
                 essay_fallback_attempted: true,
                 essay_fallback_used: true,
@@ -3597,7 +3607,7 @@ export async function POST(request: NextRequest) {
       const responseBody = new ReadableStream<Uint8Array>({
         start(controller) {
           enqueueSseStatus(controller, { stage, progress: 100 })
-          enqueueSseAnswer(controller, result.markdownReport)
+          enqueueSseAnswer(controller, report)
           enqueueSseEvent(controller, {
             event: "message_end",
             metadata: {
@@ -5006,7 +5016,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (answer.trim()) {
-        if (!shouldBufferEssayCorrection && !shouldBufferWorkflowSkill) {
+        if (!holdEssayAnswer && !shouldBufferWorkflowSkill) {
           enqueueSseAnswer(controller, answer)
         }
         fullResponseText = answer
@@ -5059,7 +5069,7 @@ export async function POST(request: NextRequest) {
       if (taskCompleted || clientAborted) return
       clearFirstByteTimeout()
 
-      if (shouldBufferEssayCorrection && !workflowNodeFailure) {
+      if (holdEssayAnswer && !workflowNodeFailure) {
         // A workflow may expose its final answer only on node_finished. Fold
         // that fallback into the same validation path as streamed chunks.
         if (!hasReceivedContent && finalNodeOutputText.trim()) {
@@ -5068,7 +5078,7 @@ export async function POST(request: NextRequest) {
         }
 
         // The fallback runner already validated its result. A local review deliberately has no score.
-        if (!essayFallbackUsed && (!essayUpstreamCompleted || !validateEssayCorrectionResponse(fullResponseText, "standard"))) {
+        if (shouldBufferEssayCorrection && !essayFallbackUsed && (!essayUpstreamCompleted || !validateEssayCorrectionResponse(fullResponseText, "standard"))) {
           const reason = essayUpstreamCompleted ? "invalid_or_empty_dify_report" : "incomplete_dify_essay_stream"
           const recovered = await tryEssayGradeFallback(reason, controller)
           if (!recovered) {
@@ -5080,15 +5090,26 @@ export async function POST(request: NextRequest) {
             enqueueSseError(controller, fallbackFailure.message, fallbackFailure.code)
           }
         }
-        if (!workflowNodeFailure && fullResponseText.trim() && !essayDisplaySent) {
-          enqueueSseAnswer(controller, fullResponseText)
-          essayDisplaySent = true
-        }
       }
 
       if (model === "standard" && !shouldBufferEssayCorrection && !essayUpstreamCompleted && !workflowNodeFailure) {
         workflowNodeFailure = { message: "作文批改回复未完整送达，请重试。本次未扣费。", code: "DIFY_INCOMPLETE_ESSAY_STREAM" }
         enqueueSseError(controller, workflowNodeFailure.message, workflowNodeFailure.code)
+      }
+
+      if (holdEssayAnswer && !workflowNodeFailure && fullResponseText.trim() && !essayDisplaySent) {
+        if (essayFallbackProvider !== "local") {
+          fullResponseText = await finalizeEssayDraft(
+            fullResponseText, essayLengthGoal, essayFallbackAbortController.signal,
+            {
+              onRevision: () => enqueueSseStatus(controller, { stage: "正在按要求调整正文并复核字数", progress: 96 }),
+              task: essayFallbackUsed ? undefined : { userId, requestId: taskRun.requestId, conversationId },
+            },
+          )
+        }
+        if (taskCompleted || clientAborted) return
+        enqueueSseAnswer(controller, fullResponseText)
+        essayDisplaySent = true
       }
 
       if (shouldBufferWorkflowSkill) {
@@ -5122,7 +5143,7 @@ export async function POST(request: NextRequest) {
           if (openClawDisplayText) {
             console.log(`🎨 [OpenClaw] ${stagePrefix}前展示内容:`, { length: openClawDisplayText.length })
           }
-        } else if (!shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !hasReceivedContent && finalNodeOutputText.trim()) {
+        } else if (!holdEssayAnswer && !shouldBufferWorkflowSkill && !hasReceivedContent && finalNodeOutputText.trim()) {
           const displayText = isAllInOneAgent ? normalizeAllInOneAgentDisplay(finalNodeOutputText) : finalNodeOutputText
           enqueueSseAnswer(controller, displayText)
           fullResponseText = displayText
@@ -5574,7 +5595,7 @@ export async function POST(request: NextRequest) {
             const isCompleteDeepChatAnswer = model === "gpt-5" && !workflowSkillId
               && (json.data?.status || json.status) === "succeeded"
               && (!fullResponseText.trim() || fullResponseText.trim() === outputText.trim())
-            if (shouldBufferEssayCorrection) {
+            if (holdEssayAnswer) {
               if (!isValidEssayCorrectionResult(fullResponseText) && isValidEssayCorrectionResult(outputText)) {
                 fullResponseText = outputText
               } else if (!fullResponseText.includes(outputText) && !outputText.includes(fullResponseText)) {
@@ -5592,7 +5613,7 @@ export async function POST(request: NextRequest) {
             console.log("🎨 [Workflow完成] 收集到输出文本:", { length: outputText.length })
             if (shouldBufferForDisplay && !allInOneStreamedAnswer) {
               enqueueAllInOneDisplayOnce(controller, outputText)
-            } else if (!shouldBufferForDisplay && !shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
+            } else if (!shouldBufferForDisplay && !holdEssayAnswer && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
               enqueueSseEvent(controller, {
                 event: "workflow_finished",
                 data: { outputs: { text: outputText } },
@@ -5791,7 +5812,7 @@ export async function POST(request: NextRequest) {
                   } else if (shouldBufferForDisplay && shouldStreamAllInOneAnswer(json)) {
                     allInOneStreamedAnswer = true
                     enqueueSseAnswer(controller, answerText)
-                  } else if (!shouldBufferForDisplay && !shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
+                  } else if (!shouldBufferForDisplay && !holdEssayAnswer && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
                     enqueueSseAnswer(controller, answerText)
                   }
               }
@@ -5808,7 +5829,7 @@ export async function POST(request: NextRequest) {
                       if (model === "vocab-card") {
                         const cleanedAnswer = cleanVocabAnswer(text)
                         if (cleanedAnswer) enqueueSseAnswer(controller, cleanedAnswer)
-                      } else if (!shouldBufferForDisplay && !shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
+                      } else if (!shouldBufferForDisplay && !holdEssayAnswer && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
                         enqueueSseEvent(controller, {
                           event: json.event,
                           text,
@@ -5839,7 +5860,7 @@ export async function POST(request: NextRequest) {
                 if (openClawDisplayText) {
                   console.log(`🎨 [OpenClaw] 消息结束后展示内容:`, { length: openClawDisplayText.length })
                 }
-              } else if (json.event === "message_end" && !shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !hasReceivedContent && finalNodeOutputText.trim()) {
+              } else if (json.event === "message_end" && !holdEssayAnswer && !shouldBufferWorkflowSkill && !hasReceivedContent && finalNodeOutputText.trim()) {
                 const displayText = isAllInOneAgent ? normalizeAllInOneAgentDisplay(finalNodeOutputText) : finalNodeOutputText
                 enqueueSseAnswer(controller, displayText)
                 fullResponseText = displayText
@@ -5949,7 +5970,7 @@ export async function POST(request: NextRequest) {
                   } else if (shouldBufferForDisplay && shouldStreamAllInOneAnswer(json)) {
                     allInOneStreamedAnswer = true
                     enqueueSseAnswer(controller, answerText)
-                  } else if (!shouldBufferForDisplay && !shouldBufferEssayCorrection && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
+                  } else if (!shouldBufferForDisplay && !holdEssayAnswer && !shouldBufferWorkflowSkill && !workflowNodeFailure) {
                     enqueueSseAnswer(controller, answerText)
                   }
                 }

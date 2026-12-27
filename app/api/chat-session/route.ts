@@ -1,3 +1,4 @@
+import { inspectEssayDraft, parseEssayLengthGoal } from "@/lib/essay-draft-length"
 import { downloadChatAttachment, readChatAttachments } from "@/lib/chat-history-attachments"
 import { getHistoryOwnerIds, ownsHistoryRecord } from "@/lib/user-entitlements"
 import { type NextRequest, NextResponse } from "next/server"
@@ -331,9 +332,16 @@ export async function GET(request: NextRequest) {
         )
       }
       const { user_id: _userId, ...safeSession } = session
-      const history = (messages || []).map(message => {
+      const history = (messages || []).map((message, index) => {
         const files = attachments.filter(item => item.messageId === message.id).map(({ id, name }) => ({ id, name }))
         const result = toPublicChatMessage(message)
+        // Recount old reports on read only. Never regenerate, charge, or rewrite stored history.
+        if (session.ai_model === "standard" && message.role === "assistant" && typeof result.content === "string") {
+          const previous = messages?.[index - 1]
+          const goal = previous?.role === "user" && typeof previous.content === "string"
+            ? parseEssayLengthGoal(previous.content) : null
+          result.content = inspectEssayDraft(result.content, goal).report
+        }
         return files.length ? { ...result, attachments: files } : result
       })
       return NextResponse.json({ session: safeSession, messages: history }, { headers: { "Cache-Control": "private, no-store" } })

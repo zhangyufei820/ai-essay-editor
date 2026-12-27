@@ -54,7 +54,7 @@ async function recoverEssay(request: NextRequest) {
     })
     if (!response.ok) return NextResponse.json({ ready: false }, { status: 503 })
     const payload = await response.json()
-    const answer = selectRecoveredEssayResult(payload?.data, task)
+    const answer = selectRecoveredEssayResult(payload?.data, task, { userId: auth.user!.id, requestId })
     return NextResponse.json(answer ? { ready: true, answer, sessionId: task.session_id } : { ready: false }, {
       headers: { "Cache-Control": "no-store" },
     })

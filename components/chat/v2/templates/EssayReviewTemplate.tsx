@@ -11,6 +11,8 @@
 "use client"
 
 import * as React from "react"
+import { toast } from "sonner"
+import { inspectEssayDraft, plainEssayBody } from "@/lib/essay-draft-length"
 import { IconAllInOne, IconCopy, IconExportPdf, IconFollowup, IconShare } from "@/components/icons/v2"
 import { ButtonV2 } from "@/components/ui/v2/button"
 import { ScoreSeal, SealStamp } from "@/components/ui/v2/seal"
@@ -37,6 +39,16 @@ export function EssayReviewTemplate({
   onShare,
   onAskFollowup,
 }: EssayReviewTemplateProps) {
+  const draft = React.useMemo(() => inspectEssayDraft(artifact.rawMarkdown || "", null).draft, [artifact.rawMarkdown])
+  const copyDraft = async () => {
+    if (!draft) return
+    try {
+      await navigator.clipboard.writeText(plainEssayBody(draft.body))
+      toast.success(`已复制正文，共 ${draft.count} 字`)
+    } catch {
+      toast.error("复制失败，请选中正文手动复制。")
+    }
+  }
   return (
     <article
       data-slot="v2-essay-review"
@@ -207,6 +219,11 @@ export function EssayReviewTemplate({
 
       {/* 工具栏 */}
       <footer className="flex flex-wrap items-center gap-2 px-6 py-4 sm:px-8 bg-[var(--paper-50)]">
+        {draft ? (
+          <ButtonV2 variant="ghost" size="sm" onClick={copyDraft}>
+            <IconCopy className="size-3.5" aria-hidden="true" /> 复制正文（{draft.count} 字）
+          </ButtonV2>
+        ) : null}
         <ButtonV2 variant="ghost" size="sm" onClick={onCopy}>
           <IconCopy className="size-3.5" aria-hidden="true" /> 复制
         </ButtonV2>
