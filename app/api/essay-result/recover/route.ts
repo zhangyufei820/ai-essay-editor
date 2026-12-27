@@ -10,6 +10,16 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function GET(request: NextRequest) {
+  try {
+    return await recoverEssay(request)
+  } catch (error) {
+    // A failed lookup is not proof the task is missing. The browser retries 503s.
+    console.warn("[Essay Recovery] Lookup unavailable", { name: error instanceof Error ? error.name : "unknown" })
+    return NextResponse.json({ ready: false }, { status: 503, headers: { "Cache-Control": "no-store" } })
+  }
+}
+
+async function recoverEssay(request: NextRequest) {
   const auth = await withTimeout(requireUser(request), 5_000, "essay-result.auth")
   if (auth.response) return auth.response
 
@@ -18,7 +28,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "无效的任务编号" }, { status: 400 })
   }
 
-  const task = await withTimeout(getTaskRunForUser({ userId: auth.user!.id, taskId: requestId }), 5_000, "essay-result.task")
+  const task = await withTimeout(getTaskRunForUser({
+    userId: auth.user!.id,
+    taskId: requestId,
+    throwOnUnavailable: true,
+  }), 5_000, "essay-result.task")
   if (!task || task.model !== "standard" || task.kind !== "dify") {
     return NextResponse.json({ error: "没有可恢复的作文批改任务" }, { status: 404 })
   }

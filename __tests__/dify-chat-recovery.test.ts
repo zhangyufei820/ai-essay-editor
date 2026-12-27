@@ -115,15 +115,27 @@ describe("Dify chat recovery", () => {
   it.each(["streaming", "blocking"])("acknowledges standard essay success only after delivering the %s report", async (mode) => {
     const usage = { prompt_tokens: 45, completion_tokens: 16 }
     jest.mocked(internalDifyFetch).mockResolvedValueOnce(mode === "streaming"
-      ? difyStream({ event: "message", answer: gradingReport }, { event: "message_end", metadata: { usage } })
+      ? difyStream(
+          ...Array.from(gradingReport, answer => ({ event: "message", answer, conversation_id: "conversation-1", message_id: "message-1" })),
+          { event: "message_end", conversation_id: "conversation-1", message_id: "message-1", metadata: { usage } },
+        )
       : Response.json({ answer: gradingReport, metadata: { usage } }))
 
     const response = await POST(requestEssay(pastedEssay))
     const events = getEvents(await response.text()).filter(({ event }) => event !== "status")
 
-    expect(events.map(({ event }) => event)).toEqual(["message", "message_end"])
-    expect(events[0].answer).toBe(gradingReport)
-    expect(events[1].metadata).toMatchObject({ prompt_tokens: 45, completion_tokens: 16 })
+    if (mode === "streaming") {
+      expect(events.filter(({ event }) => event === "conversation")).toHaveLength(1)
+      const writes = jest.mocked(updateTaskRun).mock.calls.filter(([, patch]) => patch.status === "running" && patch.conversationId)
+      expect(writes.length).toBeLessThanOrEqual(2)
+      expect(updateTaskRun).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        status: "succeeded", conversationId: "conversation-1", upstreamTaskId: "message-1",
+      }))
+    }
+    const result = events.filter(({ event }) => event !== "conversation")
+    expect(result.map(({ event }) => event)).toEqual(["message", "message_end"])
+    expect(result[0].answer).toBe(gradingReport)
+    expect(result[1].metadata).toMatchObject({ prompt_tokens: 45, completion_tokens: 16 })
     expect(chargeCreditsSafely).toHaveBeenCalledTimes(1)
   })
 

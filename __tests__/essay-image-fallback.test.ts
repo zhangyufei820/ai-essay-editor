@@ -426,7 +426,7 @@ describe("essay image fallback", () => {
     expect(callEssayAiSuiteMock).not.toHaveBeenCalled()
   })
 
-  it("returns a validated local report when the configured direct model is unavailable", async () => {
+  it("uses the suite before giving up when the direct model is unavailable", async () => {
     process.env.VECOAI_LLM_BASE_URL = "http://vecoai:3000/v1"
     process.env.VECOAI_LLM_API_KEY = "test-vecoai-key"
     internalDifyFetchMock.mockResolvedValue(new Response(JSON.stringify({
@@ -447,14 +447,10 @@ describe("essay image fallback", () => {
       text: "春天来了，我和同学一起去公园观察花草，记录了许多有趣的细节。",
     })
 
-    expect(result).toMatchObject({
-      provider: "local",
-      model: null,
-      promptVersion: "local-essay-grading-v1",
-    })
-    expect(isValidEssayCorrectionResult(result.markdownReport)).toBe(true)
+    expect(result).toMatchObject({ provider: "llm", markdownReport: validReport, model: "sx-chinese-text" })
     expect(internalDifyFetchMock).toHaveBeenCalledTimes(1)
-    expect(callEssayAiSuiteMock).not.toHaveBeenCalled()
+    expect(callEssayAiSuiteMock).toHaveBeenCalledTimes(1)
+    expect(callEssayAiSuiteMock.mock.calls[0][2]).toBeLessThanOrEqual(35_000)
   })
 
   it("does not present a token-truncated direct report as complete", async () => {
@@ -464,16 +460,10 @@ describe("essay image fallback", () => {
       choices: [{ finish_reason: "length", message: { content: validReport } }],
     }), { status: 200, headers: { "Content-Type": "application/json" } }))
 
-    const result = await gradeEssayWithFallback({
+    callEssayAiSuiteMock.mockResolvedValue({ ok: false })
+    await expect(gradeEssayWithFallback({
       text: "春天来了，我和同学一起去公园观察花草，记录了许多有趣的细节。",
-    })
-
-    expect(result).toMatchObject({
-      provider: "local",
-      model: null,
-      promptVersion: "local-essay-grading-v1",
-    })
-    expect(isValidEssayCorrectionResult(result.markdownReport)).toBe(true)
+    })).rejects.toMatchObject({ code: "ESSAY_FALLBACK_GRADE_INVALID" })
   })
 
   it("rejects unusable OCR text before calling the grading service", async () => {
@@ -533,14 +523,17 @@ describe("essay image fallback", () => {
 
     const result = await gradeEssayWithFallback({
       text: "这是一篇用于回退批改测试的完整作文正文。",
+      allowLocalReport: true,
     })
 
     expect(result).toMatchObject({
       provider: "local",
       model: null,
-      promptVersion: "local-essay-grading-v1",
+      promptVersion: "local-essay-review-v2",
     })
     expect(result.markdownReport).not.toBe(validReport)
-    expect(isValidEssayCorrectionResult(result.markdownReport)).toBe(true)
+    expect(result.markdownReport).toContain("本地初步分析")
+    expect(result.markdownReport).not.toMatch(/\d+\s*\/\s*100|综合评分/)
+    expect(isValidEssayCorrectionResult(result.markdownReport)).toBe(false)
   })
 })
