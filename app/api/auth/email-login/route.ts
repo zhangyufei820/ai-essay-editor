@@ -41,14 +41,16 @@ export async function POST(request: NextRequest) {
       const supabase = await createServerClient()
       const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } })
       // Give existing and unknown addresses the same public reply.
+      if (error?.status === 429) return respond({ error: "发送太频繁，请稍后重试。" }, 429)
       if (error && (error.status === undefined || error.status >= 500)) {
         logger.warn("[auth] native sign-in email delivery failed", { status: error.status })
+        return respond({ error: "验证码暂时无法发送，请稍后重试。" }, 503)
       }
       return respond({ success: true })
     }
 
     const code = normalizeEmailCode(payload?.code)
-    if (!code) return respond({ error: "请输入邮件中的 6 位验证码。" }, 400)
+    if (!code) return respond({ error: "请输入邮件中完整的验证码。" }, 400)
 
     const supabase = await createServerClient()
     // Scope verification to login codes. GoTrue's generic "email" type also accepts signup codes.
@@ -67,7 +69,6 @@ export async function POST(request: NextRequest) {
     return respond({ user: { id: data.user.id, email: data.user.email ?? null } })
   } catch {
     logger.warn("[auth] native email sign-in unavailable")
-    if (action === "send") return respond({ success: true })
     return respond({ error: "邮箱登录暂时不可用，请稍后重试。" }, 503)
   }
 }

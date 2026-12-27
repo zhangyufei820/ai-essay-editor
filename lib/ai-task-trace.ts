@@ -1,3 +1,4 @@
+import { getHistoryOwnerIds } from "@/lib/user-entitlements"
 import { createHash, randomUUID } from "crypto"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import { sanitizePublicAiError, sanitizePublicAiErrorCode, sanitizePublicAiStatus } from "@/lib/chat-error-sanitizer"
@@ -476,10 +477,11 @@ export async function getTaskRunsForUser(params: {
   const supabase = getSupabaseAdmin()
   if (!supabase || taskTableAvailable === false) return []
 
+  const ownerIds = await getHistoryOwnerIds(params.userId, supabase)
   let query = supabase
     .from("ai_task_runs")
     .select("id,user_id,session_id,message_id,model,kind,status,stage,progress,request_id,trace_id,conversation_id,workflow_run_id,upstream_task_id,current_tool,current_file,node_events,artifacts,error_message,error_code,metadata,created_at,updated_at,completed_at")
-    .eq("user_id", params.userId)
+    .in("user_id", ownerIds)
     .order("updated_at", { ascending: false })
     .limit(params.limit || 10)
 
@@ -514,10 +516,11 @@ export async function getTaskRunForUser(params: {
 
   const selectFields = "id,user_id,session_id,message_id,model,kind,status,stage,progress,request_id,trace_id,conversation_id,workflow_run_id,upstream_task_id,current_tool,current_file,node_events,artifacts,error_message,error_code,metadata,created_at,updated_at,completed_at"
 
+  const ownerIds = await getHistoryOwnerIds(params.userId, supabase)
   const byId = await supabase
     .from("ai_task_runs")
     .select(selectFields)
-    .eq("user_id", params.userId)
+    .in("user_id", ownerIds)
     .eq("id", params.taskId)
     .maybeSingle()
 
@@ -534,7 +537,7 @@ export async function getTaskRunForUser(params: {
   const byRequestId = await supabase
     .from("ai_task_runs")
     .select(selectFields)
-    .eq("user_id", params.userId)
+    .in("user_id", ownerIds)
     .eq("request_id", params.taskId)
     .maybeSingle()
 

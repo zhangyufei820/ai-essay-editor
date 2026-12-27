@@ -24,7 +24,7 @@ async function finishConfirmation(tokenHash: string, type: EmailOtpType, next: s
   }
   if (!verification.error) {
     // Only settle against the user from this verification.
-    await settleVerifiedReferral(verification.data.user)
+    if (type === "signup") await settleVerifiedReferral(verification.data.user)
     return confirmationRedirect(redirectTo, status)
   }
 
@@ -35,7 +35,7 @@ async function finishConfirmation(tokenHash: string, type: EmailOtpType, next: s
 
 async function settleVerifiedReferral(user: User | null) {
   const referralCode = user?.user_metadata?.referral_code
-  if (!user?.email_confirmed_at || typeof referralCode !== "string" || !referralCode.trim()) return
+  if (!user?.email_confirmed_at || user.app_metadata?.legacy_email_binding || typeof referralCode !== "string" || !referralCode.trim()) return
 
   try {
     if (!(await handleReferralSignup(user.id, referralCode.trim()))) {
@@ -60,7 +60,7 @@ async function confirmRegistrationCode(request: NextRequest) {
   const payload = await readEmailCodeRequest(request)
   const email = normalizeEmailAddress(payload?.email)
   const code = normalizeEmailCode(payload?.code)
-  if (!email || !code) return jsonConfirmation({ error: "请检查邮箱地址和 6 位注册验证码。" }, 400)
+  if (!email || !code) return jsonConfirmation({ error: "请检查邮箱地址和邮件中的注册验证码。" }, 400)
 
   try {
     const supabase = await createClient()

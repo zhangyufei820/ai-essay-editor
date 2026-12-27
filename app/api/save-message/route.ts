@@ -1,3 +1,4 @@
+import { ownsHistoryRecord } from "@/lib/user-entitlements"
 import { type NextRequest, NextResponse } from "next/server"
 import { createClient as createSupabaseClient } from "@supabase/supabase-js"
 import { createHash } from "crypto"
@@ -90,7 +91,7 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "会话不存在" }, { status: 404 })
     }
-    if (session.user_id !== user.id) {
+    if (!(await ownsHistoryRecord(user.id, session.user_id, supabase))) {
       return NextResponse.json({ error: "无权访问该会话" }, { status: 403 })
     }
 
@@ -99,6 +100,17 @@ export async function POST(request: NextRequest) {
       : content
     if (role === "assistant" && (getWritingAnswerFailure(content) || getWritingAnswerFailure(safeContent))) {
       return NextResponse.json({ error: "回复未完成，暂时无法保存" }, { status: 400 })
+    }
+
+    if (role === "assistant" && typeof body.imagePrompt === "string" && body.imagePrompt.trim()) {
+      // Keep the prompt and its generated answer together in one database statement.
+      const now = Date.now()
+      const pair = await withTimeout(Promise.resolve(supabase.from("chat_messages").insert([
+        { session_id, role: "user", content: body.imagePrompt, created_at: new Date(now).toISOString() },
+        { session_id, role, content: safeContent, created_at: new Date(now + 1).toISOString() },
+      ])), MESSAGE_INSERT_TIMEOUT_MS, "save-message.image-pair")
+      if (pair.error) throw pair.error
+      return NextResponse.json({ saved: true })
     }
 
     const { data: message, error: messageError } = await withTimeout(
@@ -176,7 +188,7 @@ async function persistUploadedFileMetadata({
 
         if (!storageUrl) return
 
-        await supabase.from("uploaded_files").insert({
+        const { error } = await supabase.from("uploaded_files").insert({
           user_id: userId,
           session_id: sessionId,
           message_id: messageId,
@@ -185,11 +197,14 @@ async function persistUploadedFileMetadata({
           file_size: record.size || 0,
           storage_url: storageUrl,
         })
+        // Some deployments only have Dify's original message_files, read through chat-session.
+        if (error?.code === "PGRST205" || error?.code === "42P01") return
+        if (error) throw error
       }
 
       await withTimeout(saveOne(), FILE_METADATA_TIMEOUT_MS, "save-message.file-metadata")
     } catch (fileError) {
-      console.error("[v0] File save error:", fileError)
+      console.warn("[save-message] Could not index attachment", { timeout: isOperationTimeoutError(fileError) })
     }
   }
 }

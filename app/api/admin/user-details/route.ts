@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
+import { resolveExactAuthingBridge } from '@/lib/user-entitlements'
 import { verifyAdminToken } from '@/lib/admin-auth'
 
 export const dynamic = 'force-dynamic'
@@ -38,11 +39,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: '用户不存在' }, { status: 404 })
     }
 
+    const bridge = await resolveExactAuthingBridge(userId, supabaseAdmin)
+    const legacyId = bridge?.provider_user_id || (/^[a-f0-9]{24}$/.test(userId) ? userId : null)
+    const ownerIds = bridge ? [bridge.provider_user_id, bridge.supabase_user_id] : [userId]
+
     // 获取用户的交易记录
     const { data: transactions, error: transactionsError } = await supabaseAdmin
       .from('credit_transactions')
       .select('*')
-      .eq('user_id', userId)
+      .in('user_id', ownerIds)
       .order('created_at', { ascending: false })
       .limit(50)
 
@@ -54,7 +59,7 @@ export async function GET(req: NextRequest) {
     const { data: orders, error: ordersError } = await supabaseAdmin
       .from('orders')
       .select('*')
-      .eq('user_id', userId)
+      .in('user_id', ownerIds)
       .order('created_at', { ascending: false })
       .limit(20)
 
@@ -74,6 +79,7 @@ export async function GET(req: NextRequest) {
       data: {
         user: {
           user_id: user.user_id,
+          legacy_id: legacyId,
           credits: user.credits || 0,
           is_pro: user.is_pro || false,
           updated_at: user.updated_at

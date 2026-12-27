@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth/verified-user'
+import { getHistoryOwnerIds } from '@/lib/user-entitlements'
 
 // 🔥 移除 edge runtime，使用 Node.js runtime 以支持 admin API
 export const dynamic = 'force-dynamic'
@@ -34,10 +35,34 @@ function normalizeAvatarUrl(value: unknown) {
   throw new Error('头像格式不支持')
 }
 
-// 暴力提取纯数字 (把 +86, -, 空格全部干掉)
+// Restore a profile from the verified identity, including sign-ins on a new device.
+export async function GET(req: NextRequest) {
+  try {
+    const auth = await requireUser(req)
+    if (auth.response) return auth.response
+    const user = auth.user!
+    const db = getSupabaseAdmin()
+    const owners = await getHistoryOwnerIds(user.id, db)
+    const { data, error } = await db.from('user_profiles')
+      .select('user_id,nickname,avatar_url')
+      .in('user_id', owners)
+    if (error) throw error
+    const current = data.find(row => row.user_id === user.id)
+    const original = data.find(row => row.user_id === owners[1])
+    const metadata = user.metadata || {}
+    return NextResponse.json({
+      id: user.id,
+      email: user.email,
+      phone: user.phone,
+      nickname: current?.nickname || original?.nickname || metadata.name || metadata.display_name,
+      avatar_url: current?.avatar_url ?? original?.avatar_url ?? metadata.avatar_url,
+    }, { headers: { 'Cache-Control': 'private, no-store' } })
+  } catch {
+    return NextResponse.json({ error: '暂时无法读取个人资料，请刷新后重试。' }, { status: 503 })
+  }
+}
+
 export async function POST(req: NextRequest) {
-  console.log('[Admin Update] 收到更新请求')
-  
   try {
     const auth = await requireUser(req)
     if (auth.response) return auth.response
@@ -50,16 +75,12 @@ export async function POST(req: NextRequest) {
     }
     const supabaseAdmin = getSupabaseAdmin()
     let { userId: requestedUserId, name, avatarUrl } = await req.json()
-    let userId = auth.user!.id
+    const userId = auth.user!.id
     avatarUrl = normalizeAvatarUrl(avatarUrl)
-
-    console.log('[Admin Update] 请求参数:', { userId: userId?.slice(0, 10), name, hasAvatar: !!avatarUrl })
 
     if (requestedUserId && requestedUserId !== userId) {
       return NextResponse.json({ error: "无权更新其他用户资料" }, { status: 403 })
     }
-
-    console.log(`[Admin Update] 正在寻找用户: ${userId}`)
 
     // 1. 先更新数据库中的 profile，避免依赖 auth.users 的 UUID 假设
     const { error: profileUpdateError } = await supabaseAdmin
@@ -71,11 +92,8 @@ export async function POST(req: NextRequest) {
       }, { onConflict: 'user_id' })
 
     if (profileUpdateError) {
-      console.error("Supabase profile 更新失败:", profileUpdateError)
-      return NextResponse.json({ error: profileUpdateError.message }, { status: 500 })
+      return NextResponse.json({ error: '用户资料更新失败，请稍后重试' }, { status: 500 })
     }
-
-    console.log('[Admin Update] 执行更新:', { userId, name, hasAvatar: !!avatarUrl })
 
     let data: any = { user: { id: userId } }
 
@@ -92,17 +110,14 @@ export async function POST(req: NextRequest) {
       )
 
       if (authUpdate.error) {
-        console.error("Supabase 更新失败:", authUpdate.error)
         return NextResponse.json({ error: "用户资料更新失败，请稍后重试" }, { status: 500 })
       }
       data = authUpdate.data
     }
 
-    console.log(`[Admin Update] ✅ 更新成功!`)
     return NextResponse.json({ success: true, user: data.user })
 
-  } catch (error: any) {
-    console.error("API 内部错误:", error)
+  } catch {
     return NextResponse.json({ error: "用户资料更新失败，请稍后重试" }, { status: 500 })
   }
 }

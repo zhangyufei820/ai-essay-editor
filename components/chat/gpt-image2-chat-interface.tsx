@@ -8,13 +8,12 @@ import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Camera, ChevronDown, ChevronLeft, FileImage, Image as ImageIcon, Loader2, Trash2, Wand2, X } from "lucide-react"
 import { IconAllInOne, IconCopy, IconExportPdf, IconHistory, IconInkDot, IconSealCheck } from "@/components/icons/v2"
-import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import { toast } from "sonner"
 
 import { ModelLogo } from "@/components/ModelLogo"
 import { GridWaveLoader } from "@/components/chat/GridWaveLoader"
 import { collapseSidebar, navigateHomeWithSidebar, refreshCredits, refreshSessionList } from "@/lib/workspace-events"
-import { getRequiredAuthHeaders, getStoredClientIdentity, getVerifiedAuthHeaders } from "@/lib/client-auth"
+import { getRequiredAuthHeaders, getStoredClientIdentity, getVerifiedAuthHeaders, getVerifiedBrowserUser } from "@/lib/client-auth"
 import { buildChatSessionRouteFromSession } from "@/lib/chat-session-routes"
 import type { ModelType } from "@/lib/pricing"
 import { calculatePreviewCost } from "@/lib/pricing"
@@ -62,19 +61,6 @@ const IMAGE_UPLOAD_ACCEPT = ".png,.jpg,.jpeg,.webp,.heic,.heif,image/png,image/j
 function isAcceptedImageFile(file: File) {
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
   return ACCEPTED_IMAGE_TYPES.includes(file.type) || [".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"].includes(extension)
-}
-
-let supabaseClient: SupabaseClient | undefined
-
-function getSupabaseClient() {
-  if (supabaseClient) return supabaseClient
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  if (!supabaseUrl || !supabaseAnonKey) {
-    throw new Error("SUPABASE_CLIENT_UNAVAILABLE")
-  }
-  supabaseClient = createClient(supabaseUrl, supabaseAnonKey)
-  return supabaseClient
 }
 
 type UploadKind = "edit" | "mask"
@@ -748,7 +734,7 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
 
   useEffect(() => {
     const initUser = async () => {
-      const { data: { user: verifiedUser } } = await getSupabaseClient().auth.getUser()
+      const verifiedUser = await getVerifiedBrowserUser()
       if (verifiedUser?.id) {
         setUserId(verifiedUser.id)
         void fetchCreditsRef.current(verifiedUser.id)
@@ -852,15 +838,12 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
       setErrorMessage("")
       setResult(null)
 
-      const { data, error } = await getSupabaseClient()
-        .from("chat_messages")
-        .select("role, content, created_at")
-        .eq("session_id", sid)
-        .order("created_at", { ascending: true })
-
-      if (error) throw error
-
-      const messages = Array.isArray(data) ? data : []
+      const response = await fetch(`/api/chat-session?sessionId=${encodeURIComponent(sid)}`, {
+        headers: await getVerifiedAuthHeaders(),
+      })
+      if (!response.ok) throw new Error("Image history unavailable")
+      const { messages } = await response.json()
+      if (!Array.isArray(messages)) throw new Error("Image history missing")
       const historyItems: ImageResult[] = []
       let lastUserPrompt = ""
 
@@ -1335,36 +1318,27 @@ function GptImage2ChatInterfaceInner({ workspaceModel = "gpt-image-2" }: GptImag
     if (!userId) return
 
     try {
-      const sid = currentSessionIdRef.current || Date.now().toString()
+      const sid = currentSessionIdRef.current || crypto.randomUUID()
       currentSessionIdRef.current = sid
       const preview = cleanPrompt.slice(0, 40)
       const content = nextResult.imageUrls.length > 0
         ? nextResult.imageUrls.map((url) => `![Generated Image](${url})`).join("\n\n")
         : nextResult.sourceText
 
-      const supabase = getSupabaseClient()
-      const { data: existing } = await supabase.from("chat_sessions").select("id").eq("id", sid).maybeSingle()
-
-      if (!existing) {
-        await supabase.from("chat_sessions").insert({
-          id: sid,
-          user_id: userId,
-          title: copy.saveTitle,
-          preview,
-          ai_model: workspaceModel,
-        })
-      } else {
-        await supabase.from("chat_sessions").update({ preview, ai_model: workspaceModel }).eq("id", sid)
-      }
-
-      await supabase.from("chat_messages").insert([
-        { session_id: sid, role: "user", content: cleanPrompt },
-        { session_id: sid, role: "assistant", content },
-      ])
-
+      const headers = { "Content-Type": "application/json", ...(await getRequiredAuthHeaders()) }
+      const session = await fetch("/api/chat-session", {
+        method: "POST", headers,
+        body: JSON.stringify({ id: sid, title: copy.saveTitle, preview, ai_model: workspaceModel }),
+      })
+      if (session.status !== 200) throw new Error("Session save pending")
+      const pair = await fetch("/api/save-message", {
+        method: "POST", headers,
+        body: JSON.stringify({ session_id: sid, role: "assistant", content, imagePrompt: cleanPrompt }),
+      })
+      if (pair.status !== 200) throw new Error("Image history save pending")
       refreshSessionList()
     } catch {
-      // History persistence should not make a successful image task fail.
+      toast.error("图片已生成，历史记录保存失败，请先下载图片。")
     }
   }
 

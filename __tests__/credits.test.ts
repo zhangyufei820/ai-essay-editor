@@ -17,6 +17,7 @@ function makeChain(response: any) {
   const chain: any = {
     select: jest.fn(() => chain),
     eq: jest.fn(() => chain),
+    in: jest.fn(() => chain),
     order: jest.fn(() => chain),
     limit: jest.fn(() => chain),
     upsert: jest.fn(() => chain),
@@ -312,6 +313,8 @@ describe('credits helpers', () => {
     })
 
     await expect(getReferralStats('referrer-1')).resolves.toEqual({ uses: 2, totalReward: 1500 })
+    expect(referralQuery.in).toHaveBeenCalledWith('referrer_id', ['referrer-1'])
+    expect(referralQuery.eq).toHaveBeenCalledWith('status', 'completed')
   })
 
   it('keeps invite registration copy aligned with confirmation and reward rules', () => {

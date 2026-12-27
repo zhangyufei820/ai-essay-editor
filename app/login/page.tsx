@@ -7,11 +7,11 @@ type LoginParams = Record<string, string | string[] | undefined>
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<LoginParams> }) {
   await connection()
-  if (process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN !== "1") {
+  const params = await searchParams
+  if (process.env.SHENXIANG_SUPABASE_EMAIL_LOGIN !== "1" || params.method === "phone") {
     return <LegacyAuthingLogin />
   }
 
-  const params = await searchParams
   const emailLoginParams = new URLSearchParams()
   if (typeof params.redirect === "string") {
     emailLoginParams.set("redirect", safeInternalRedirectPath(params.redirect, "/chat"))

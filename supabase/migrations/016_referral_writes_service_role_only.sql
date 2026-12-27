@@ -6,6 +6,14 @@ revoke insert, update, delete, truncate, references, trigger
   on table public.referral_codes, public.referrals
   from public, anon, authenticated;
 
+-- PostgreSQL 17 added a separate privilege for table maintenance.
+do $$
+begin
+  if current_setting('server_version_num')::integer >= 170000 then
+    execute 'revoke maintain on table public.referral_codes, public.referrals from public, anon, authenticated';
+  end if;
+end $$;
+
 drop policy if exists "Allow service role write referral_codes" on public.referral_codes;
 drop policy if exists "Allow service role update referral_codes" on public.referral_codes;
 drop policy if exists "Allow service role write referrals" on public.referrals;

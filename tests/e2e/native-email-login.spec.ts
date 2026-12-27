@@ -14,7 +14,7 @@ async function interceptLogin(page: Page) {
     if (request.action === "send") {
       return route.fulfill({ json: { success: true } })
     }
-    if (request.code !== "001234") {
+    if (request.code !== "00123456") {
       return route.fulfill({ status: 400, json: { error: "验证码无效或已过期，请检查后重试。" } })
     }
     return route.fulfill({ json: { user: { id: "test-supabase-user", email } } })
@@ -48,17 +48,17 @@ test("retains the invite, verifies resend cooldown and lets another browser ente
     })
     await receivingPage.getByLabel("邮箱地址").fill(email)
     await receivingPage.getByRole("button", { name: "我已有验证码" }).click()
-    await receivingPage.getByLabel("6 位验证码").fill("123456")
+    await receivingPage.getByLabel("邮箱验证码").fill("123456")
     await receivingPage.getByRole("button", { name: "确认登录" }).click()
     await expect(receivingPage.getByRole("alert").filter({ hasText: "验证码无效或已过期" })).toBeVisible()
     expect(await receivingPage.evaluate(() => localStorage.getItem("_authing_user"))).not.toBeNull()
 
-    await receivingPage.getByLabel("6 位验证码").fill("001234")
+    await receivingPage.getByLabel("邮箱验证码").fill("00123456")
     await receivingPage.getByRole("button", { name: "确认登录" }).click()
     await expect(receivingPage).toHaveURL(/\/terms$/)
     expect(receiverRequests).toEqual([
       { action: "verify", email, code: "123456" },
-      { action: "verify", email, code: "001234" },
+      { action: "verify", email, code: "00123456" },
     ])
     expect(await receivingPage.evaluate(() => localStorage.getItem("_authing_user"))).toBeNull()
   } finally {

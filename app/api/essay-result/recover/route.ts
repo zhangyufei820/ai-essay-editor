@@ -42,7 +42,7 @@ async function recoverEssay(request: NextRequest) {
   if (!credential) return NextResponse.json({ ready: false }, { status: 503 })
   const baseUrl = (process.env.DIFY_INTERNAL_URL || process.env.DIFY_BASE_URL || "https://api.dify.ai/v1").replace(/\/$/, "")
   const url = new URL(`${baseUrl}/messages`)
-  url.searchParams.set("user", auth.user!.id)
+  url.searchParams.set("user", task.user_id || auth.user!.id)
   url.searchParams.set("conversation_id", task.conversation_id)
   url.searchParams.set("limit", "100")
 

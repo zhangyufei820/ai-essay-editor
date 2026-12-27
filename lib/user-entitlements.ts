@@ -91,13 +91,37 @@ export async function resolveExactAuthingBridge(
     : null
 }
 
+// Only the server-maintained bridge proves ownership of legacy history.
+export async function getHistoryOwnerIds(userId: string, supabase: SupabaseAdminClient): Promise<string[]> {
+  if (!UUID_PATTERN.test(userId)) return [userId]
+  const bridge = await resolveExactAuthingBridge(userId, supabase)
+  if (bridge?.supabase_user_id !== userId || !/^[0-9a-f]{24}$/i.test(bridge.provider_user_id)) {
+    return [userId]
+  }
+  return [userId, bridge.provider_user_id]
+}
+
+export async function ownsHistoryRecord(userId: string, owner: unknown, supabase: SupabaseAdminClient) {
+  if (typeof owner !== "string" || !owner) return false
+  if (userId === owner) return true
+  return (await getHistoryOwnerIds(userId, supabase)).includes(owner)
+}
+
 export async function resolveRelatedUserIds(
   userId: string,
   identity?: EntitlementIdentity | null,
   supabase: SupabaseAdminClient = getSupabaseAdmin(),
+  bridge?: AuthUserBridge | null,
 ): Promise<RelatedUserResolution> {
   const userIds = new Set<string>([userId])
   const { emails, phones } = collectIdentityContacts(identity)
+
+  // Email accounts can only inherit entitlements from the immutable identity mapping.
+  if (UUID_PATTERN.test(userId)) {
+    const mapped = bridge === undefined ? await resolveExactAuthingBridge(userId, supabase) : bridge
+    if (mapped?.supabase_user_id === userId) userIds.add(mapped.provider_user_id)
+    return { userIds: Array.from(userIds), emails: Array.from(emails), phones: Array.from(phones) }
+  }
 
   for (const email of emails) {
     const { data, error } = await supabase
@@ -139,10 +163,8 @@ export async function getUserEntitlementSummary(
   identity?: EntitlementIdentity | null,
 ): Promise<UserEntitlementSummary | null> {
   const supabase = getSupabaseAdmin()
-  const [related, bridge] = await Promise.all([
-    resolveRelatedUserIds(userId, identity, supabase),
-    resolveExactAuthingBridge(userId, supabase),
-  ])
+  const bridge = await resolveExactAuthingBridge(userId, supabase)
+  const related = await resolveRelatedUserIds(userId, identity, supabase, bridge)
   const relatedUserIds = new Set(related.userIds)
   if (bridge) {
     relatedUserIds.add(bridge.provider_user_id)

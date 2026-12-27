@@ -2,6 +2,7 @@ import { randomUUID } from "crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { NextRequest } from "next/server"
 
+import { findAuthUserIdByEmail } from "@/lib/auth/find-user-by-email"
 import { requireUser, type VerifiedUser } from "@/lib/auth/verified-user"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 
@@ -16,11 +17,11 @@ function normalizePhone(value?: string | null) {
   return String(value || "").replace(/\D/g, "")
 }
 
-function syntheticEmailForUser(userId: string) {
+export function syntheticEmailForUser(userId: string) {
   return `authing-${userId}@users.shenxiang.local`
 }
 
-async function findBridgedUserId(supabase: SupabaseClient, providerUserId: string) {
+export async function findBridgedUserId(supabase: SupabaseClient, providerUserId: string) {
   const { data, error } = await supabase
     .from("auth_user_bridges")
     .select("supabase_user_id")
@@ -33,16 +34,20 @@ async function findBridgedUserId(supabase: SupabaseClient, providerUserId: strin
 }
 
 async function saveAuthingProfile(supabase: SupabaseClient, supabaseUserId: string, user: VerifiedUser) {
+  const { data: original, error: lookupError } = await supabase.from("user_profiles")
+    .select("nickname,avatar_url,phone").eq("user_id", user.id).maybeSingle()
+  if (lookupError) throw lookupError
   const payload = {
     user_id: supabaseUserId,
     email: user.email || syntheticEmailForUser(user.id),
-    phone: user.phone || null,
-    nickname: user.email || user.phone || "学习用户",
+    phone: user.phone || original?.phone || null,
+    nickname: original?.nickname || user.email || user.phone || "学习用户",
+    avatar_url: original?.avatar_url || null,
   }
 
   const { error } = await supabase
     .from("user_profiles")
-    .upsert(payload, { onConflict: "user_id" })
+    .upsert(payload, { onConflict: "user_id", ignoreDuplicates: true })
 
   if (error) throw error
 }
@@ -70,7 +75,7 @@ async function mergeLegacyCredits(supabase: SupabaseClient, providerUserId: stri
   })
 
   if (error) {
-    throw new Error(`合并桥接账号积分失败: ${error.message}`)
+    throw new Error("合并桥接账号积分失败")
   }
 }
 
@@ -87,6 +92,7 @@ export async function resolveLearningUserId(user: VerifiedUser): Promise<string>
 
   const syntheticEmail = syntheticEmailForUser(user.id)
   const { data, error } = await supabase.auth.admin.createUser({
+    app_metadata: { bridge_provider: AUTHING_PROVIDER, bridge_subject: user.id },
     email: syntheticEmail,
     email_confirm: true,
     password: randomUUID(),
@@ -99,14 +105,23 @@ export async function resolveLearningUserId(user: VerifiedUser): Promise<string>
     },
   })
 
+  let candidateId = data.user?.id
   if (error) {
-    const concurrentUserId = await findBridgedUserId(supabase, user.id)
-    if (concurrentUserId) return concurrentUserId
-    throw error
+    // A retry can arrive after Auth created the placeholder but before the bridge was saved.
+    candidateId = await findBridgedUserId(supabase, user.id) || undefined
+    if (!candidateId) {
+      const orphanId = await findAuthUserIdByEmail(supabase, syntheticEmail)
+      if (!orphanId) throw error
+      const orphan = await supabase.auth.admin.getUserById(orphanId)
+      const metadata = orphan.data.user?.app_metadata
+      if (orphan.error || orphan.data.user?.email !== syntheticEmail ||
+          metadata?.bridge_provider !== AUTHING_PROVIDER || metadata.bridge_subject !== user.id) throw error
+      candidateId = orphanId
+    }
   }
-  if (!data.user?.id) throw new Error("创建学习用户失败")
+  if (!candidateId) throw new Error("创建学习用户失败")
 
-  const bridgedUserId = await saveBridge(supabase, user.id, data.user.id)
+  const bridgedUserId = await saveBridge(supabase, user.id, candidateId)
   await saveAuthingProfile(supabase, bridgedUserId, user)
   await mergeLegacyCredits(supabase, user.id, bridgedUserId)
   return bridgedUserId

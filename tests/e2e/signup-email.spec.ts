@@ -131,11 +131,11 @@ test("a returning signup user can enter the email code without submitting anothe
   await page.getByLabel("邮箱", { exact: true }).fill("Student@Example.com")
   await expect(async () => {
     await page.getByRole("button", { name: "我已有注册验证码" }).click()
-    await expect(page.getByLabel("6 位注册验证码")).toBeVisible({ timeout: 500 })
+    await expect(page.getByLabel("注册验证码")).toBeVisible({ timeout: 500 })
   }).toPass({ timeout: 10_000 })
-  await page.getByLabel("6 位注册验证码").fill("001234")
+  await page.getByLabel("注册验证码").fill("00123456")
   await page.getByRole("button", { name: "用验证码确认注册" }).click()
 
   await expect(page).toHaveURL(/\/terms$/)
-  expect(requests).toEqual([{ email: "student@example.com", code: "001234" }])
+  expect(requests).toEqual([{ email: "student@example.com", code: "00123456" }])
 })

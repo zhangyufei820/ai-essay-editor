@@ -57,10 +57,9 @@ import { containsRawDifyWordCardPayload, normalizeDifyWordCardResponse, type Fro
 import { buildVocabCardWorkflowInputs, cleanVocabAnswer, resolveVocabCardResult } from "@/lib/vocab-card-workflow"
 import { resolveChatAgentParam } from "@/lib/teacher-agent-route"
 import { isWorkflowSkillAgent, type WorkflowSkillId } from "@/lib/workflow-skill-agents"
-import { createClient } from "@supabase/supabase-js"
 import { collapseSidebar, navigateHomeWithSidebar, refreshCredits, refreshSessionList, SESSION_LIST_REFRESH_EVENT } from "@/lib/workspace-events"
 import { useSelectedModelStore } from "@/hooks/useSelectedModelStore"
-import { getRequiredAuthHeaders, getStoredClientIdentity, getVerifiedAuthHeaders, hasStoredVerifiedAuthToken } from "@/lib/client-auth"
+import { getRequiredAuthHeaders, getStoredClientIdentity, getVerifiedAuthHeaders, getVerifiedBrowserUser } from "@/lib/client-auth"
 import { validateFileForUpload, MAX_FILE_SIZE } from "@/lib/upload-service"
 import { getTeachingAudioUploadMime } from "@/lib/teaching-audio-upload"
 import { VoiceRecorder, getDifyTTS, transcribeAudio, transcribeTeachingAudio } from "@/lib/voice-service"
@@ -282,12 +281,6 @@ const MobileUserInfo = ({
   </button>
 )
 
-// --- Supabase 初始化 ---
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
 function ChatSkeleton() {
   return (
     <div className="flex flex-col gap-6 px-3 py-6 sm:px-4 md:px-6 lg:px-10">
@@ -331,6 +324,7 @@ type Message = {
   content: string
   timestamp?: string | Date
   files?: UploadedFile[]  // 🔥 新增：用户消息携带的文件
+  historyAttachments?: { id: string; name: string; sessionId: string }[]
   metadata?: {
     type?: "music" | "word_card"
     taskId?: string
@@ -1562,7 +1556,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
 	  useEffect(() => {
 	    if (typeof window !== 'undefined') {
       const initUser = async () => {
-        const { data: { user: verifiedUser } } = await supabase.auth.getUser()
+        const verifiedUser = await getVerifiedBrowserUser()
         if (verifiedUser?.id) {
           setUserId(verifiedUser.id)
           setAuthResolved(true)
@@ -1594,7 +1588,6 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             record.user_metadata?.name ||
             "用户"
           setUserDisplayName(displayName)
-          console.log("👤 [用户初始化] 显示名称:", displayName)
         } else {
           console.warn("⚠️ [用户初始化] localStorage 中无 currentUser")
         }
@@ -1854,6 +1847,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
            id: m.id,
            role: m.role,
            content: m.role === "assistant" ? sanitizeAssistantMessageForPublicDisplay(redactAssistantRoutingPayload(m.content)) : m.content,
+           historyAttachments: m.attachments?.map((file: { id: string; name: string }) => ({ ...file, sessionId: sid })),
            metadata: m.metadata || null,  // 🔥 包含音乐等附加数据
            wordCard: m.metadata?.wordCard || normalizeDifyWordCardResponse(m.content)
         }))
@@ -3666,6 +3660,7 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                               <UserMessageBubble
                                 content={message.content}
                                 files={message.files}
+                                historyAttachments={message.historyAttachments}
                                 onEdit={(content, files) => {
                                   setInput(content)
                                   setUploadedFiles((files as UploadedFile[]) ?? [])

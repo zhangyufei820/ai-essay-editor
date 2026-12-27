@@ -1,3 +1,4 @@
+import { dispatchClientUserProfileUpdated } from "@/lib/client-user-profile"
 import { extractUserId } from "@/lib/auth-user"
 import { createClient } from "@/lib/supabase/client"
 
@@ -239,6 +240,10 @@ export function getStoredClientIdentity() {
 }
 
 export async function getVerifiedAuthHeaders(currentUser?: unknown): Promise<Record<string, string>> {
+  if (hasSupabaseSessionCookie()) {
+    const token = await getSupabaseSessionAccessTokenWithTimeout()
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  }
   const authingToken =
     collectTokenCandidates(currentUser).sort((a, b) => a.priority - b.priority)[0]?.value ||
     getStoredAuthingToken()
@@ -270,9 +275,30 @@ export async function getRequiredAuthHeaders(currentUser?: unknown): Promise<Rec
   throw error
 }
 
+function hasSupabaseSessionCookie() {
+  const ref = getSupabaseProjectRef()
+  if (!ref || typeof document === "undefined") return false
+  const name = `sb-${ref}${SUPABASE_AUTH_TOKEN_SUFFIX}`
+  return document.cookie.split(";").some((pair) => {
+    const key = pair.trim().split("=", 1)[0]
+    return key === name || key === `${name}.0`
+  })
+}
+
+export async function getVerifiedBrowserUser() {
+  const result = await createClient()?.auth.getUser().catch(() => null)
+  const user = result?.data.user
+  if (user?.id && extractUserId(getStoredCurrentUser()) !== user.id) {
+    replaceLegacyAuthWithSupabaseIdentity({ id: user.id, email: user.email })
+    dispatchClientUserProfileUpdated()
+  }
+  return user
+}
+
 export function hasStoredVerifiedAuthToken() {
   if (typeof window === "undefined") return false
   return Boolean(
+    hasSupabaseSessionCookie() ||
     getStoredAuthingToken() ||
     getStoredSupabaseAccessToken() ||
     AUTH_TOKEN_STORAGE_KEYS.some((key) => readStoredToken(key)),

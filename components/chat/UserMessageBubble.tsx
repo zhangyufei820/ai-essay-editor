@@ -13,10 +13,31 @@
 import { Check, Pencil, X } from "lucide-react"
 import { IconCopy, IconEssay } from "@/components/icons/v2"
 import { useState, useRef, useEffect } from 'react'
+import { getVerifiedAuthHeaders } from '@/lib/client-auth'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 
+type HistoryAttachment = { id: string; name: string; sessionId: string }
+
+async function downloadAttachment(file: HistoryAttachment) {
+  try {
+    const query = new URLSearchParams({ sessionId: file.sessionId, attachmentId: file.id })
+    const response = await fetch(`/api/chat-session?${query}`, { headers: await getVerifiedAuthHeaders() })
+    if (!response.ok || !response.headers.get("content-disposition")?.startsWith("attachment")) {
+      throw new Error("Attachment unavailable")
+    }
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(await response.blob())
+    link.download = file.name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 30_000)
+  } catch {
+    toast.error("附件暂时无法下载，请稍后再试。")
+  }
+}
+
 interface UserMessageBubbleProps {
+  historyAttachments?: HistoryAttachment[]
   content: string
   files?: Array<{
     name: string
@@ -31,7 +52,7 @@ interface UserMessageBubbleProps {
   onSend?: (content: string, files?: UserMessageBubbleProps["files"]) => void
 }
 
-export function UserMessageBubble({ content, files, onEdit, onSend }: UserMessageBubbleProps) {
+export function UserMessageBubble({ content, files, historyAttachments, onEdit, onSend }: UserMessageBubbleProps) {
   const [copied, setCopied] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [editContent, setEditContent] = useState(content)
@@ -98,6 +119,17 @@ export function UserMessageBubble({ content, files, onEdit, onSend }: UserMessag
             : "border border-[var(--paper-200)]"
         )}
       >
+        {historyAttachments?.map(file => (
+          <button
+            key={file.id}
+            type="button"
+            className="mb-2 flex max-w-full items-center gap-2 text-sm text-[var(--ink-700)] underline underline-offset-4"
+            onClick={() => void downloadAttachment(file)}
+          >
+            <IconEssay className="size-4 shrink-0" />
+            <span className="truncate">下载 {file.name}</span>
+          </button>
+        ))}
         {/* 文件预览 */}
         {files && files.length > 0 && (
           <div className="mb-2 sm:mb-2.5 flex flex-wrap gap-1.5 sm:gap-2">

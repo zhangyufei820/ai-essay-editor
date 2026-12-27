@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import { LoginPageV2 } from "@/components/auth/v2/LoginPageV2"
 import { safeInternalRedirectPath } from '@/lib/security/redirect'
-import { hasStoredVerifiedAuthToken } from "@/lib/client-auth"
+import { createClient } from "@/lib/supabase/client"
+import { clearStoredAuthTokens, hasStoredVerifiedAuthToken } from "@/lib/client-auth"
 
 function isUsableToken(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value !== "null" && value !== "undefined"
@@ -83,7 +84,7 @@ function AuthingLoginComponent() {
     // 1. 检查是否已经登录
     // 如果已经有用户信息，直接跳转，不再显示登录框
     const user = localStorage.getItem('currentUser')
-    if (user && hasStoredVerifiedAuthToken()) {
+    if (user && hasStoredVerifiedAuthToken() && searchParams.get('method') !== 'phone') {
       const redirectPath = safeInternalRedirectPath(searchParams.get('redirect'))
       router.replace(redirectPath || '/')
       return
@@ -152,6 +153,12 @@ function AuthingLoginComponent() {
 
         // [关键] 保存用户信息到浏览器，以便支付页面能看到
         const finalUser = userInfo.data || userInfo
+        const signedOut = await createClient()?.auth.signOut({ scope: "local" })
+        if (signedOut?.error) {
+          setLoadError("请先退出当前邮箱账号，再切换手机号登录。")
+          return
+        }
+        clearStoredAuthTokens()
         localStorage.setItem('currentUser', JSON.stringify(finalUser))
         localStorage.setItem('_authing_user', JSON.stringify(finalUser))
         const authingToken = persistAuthingTokens(userInfo)
@@ -277,6 +284,7 @@ function AuthingLoginComponent() {
 export default function LoginPage() {
   return (
     <LoginPageV2>
+      <a href="/auth/email-login" className="block text-center text-sm underline underline-offset-4">使用邮箱登录</a>
       <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>加载中...</div>}>
         <AuthingLoginComponent />
       </Suspense>

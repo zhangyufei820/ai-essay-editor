@@ -12,6 +12,7 @@ import {
   InputV2 as Input,
   LabelV2 as Label,
 } from "@/components/ui/v2"
+import { normalizeEmailCode } from "@/lib/auth/email-code-request"
 import { replaceLegacyAuthWithSupabaseIdentity } from "@/lib/client-auth"
 
 const RESEND_WAIT_SECONDS = 60
@@ -81,7 +82,7 @@ export default function EmailCodeLogin({
         setResendAfter(Date.now() + RESEND_WAIT_SECONDS * 1000)
         setShowCode(true)
         setCode("")
-        setNotice("如果该邮箱可用于登录，验证码将发送到你的邮箱。也可以检查垃圾邮件箱。")
+        setNotice("如果该邮箱可用于登录，验证码将发送到你的邮箱。首次使用请注册，原手机号用户请先找回原账号。")
         return
       }
 
@@ -130,17 +131,17 @@ export default function EmailCodeLogin({
             </div>
             {showCode && (
               <div className="space-y-2">
-                <Label htmlFor="email-login-code">6 位验证码</Label>
+                <Label htmlFor="email-login-code">邮箱验证码</Label>
                 <Input
                   id="email-login-code"
                   type="text"
                   inputMode="numeric"
-                  pattern="[0-9]{6}"
+                  pattern="[0-9]{6}([0-9]{2})?"
                   autoComplete="one-time-code"
-                  maxLength={6}
+                  maxLength={8}
                   required
                   value={code}
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 8))}
                   disabled={!ready || !!pending}
                   autoFocus
                 />
@@ -148,7 +149,7 @@ export default function EmailCodeLogin({
             )}
             {notice && <p className="text-sm text-[var(--ink-700)]" role="status">{notice}</p>}
             {error && <p className="text-sm text-[var(--seal-600)]" role="alert">{error}</p>}
-            <Button type="submit" className="w-full" disabled={!ready || !!pending || (showCode ? code.length !== 6 : seconds > 0)}>
+            <Button type="submit" className="w-full" disabled={!ready || !!pending || (showCode ? !normalizeEmailCode(code) : seconds > 0)}>
               {showCode ? verifyLabel : sendLabel}
             </Button>
             <div className="flex flex-wrap justify-center gap-2 text-sm">
@@ -193,6 +194,7 @@ export default function EmailCodeLogin({
             </div>
           </form>
           <div className="flex flex-wrap justify-center gap-4 text-sm">
+            <Link href={`/login?method=phone&redirect=${encodeURIComponent(destination)}`} className="underline underline-offset-4">原手机号登录</Link>
             <Link href="/auth/recover-account" className="underline underline-offset-4">找回原账号</Link>
             <Link href={signupHref} className="underline underline-offset-4">注册新账号</Link>
           </div>

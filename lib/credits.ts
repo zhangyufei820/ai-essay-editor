@@ -1,3 +1,4 @@
+import { getHistoryOwnerIds } from "@/lib/user-entitlements"
 import { ensureCreditAccount } from "@/lib/credit-account"
 import { createClient } from "@supabase/supabase-js"
 import {
@@ -301,14 +302,13 @@ export async function getCreditTransactions(userId: string, limit: number = 50):
 export async function getUserReferralCode(userId: string): Promise<string | null> {
   const supabase = getSupabaseAdmin()
 
-  const { data, error } = await supabase.from("referral_codes").select("code").eq("user_id", userId).maybeSingle()
-
-  if (error) {
-    console.error("[积分系统] 获取推荐码失败:", error)
-    return null
+  const owners = await getHistoryOwnerIds(userId, supabase)
+  for (const owner of owners) {
+    const { data, error } = await supabase.from("referral_codes").select("code").eq("user_id", owner).maybeSingle()
+    if (error) throw error
+    if (data?.code) return data.code
   }
-
-  return data?.code || null
+  return null
 }
 
 // 🎯 邀请奖励配置
@@ -324,7 +324,7 @@ export async function getReferralRewardTotal(userId: string): Promise<number> {
   const { data, error } = await supabase
     .from("referrals")
     .select("reward_credits")
-    .eq("referrer_id", userId)
+    .in("referrer_id", await getHistoryOwnerIds(userId, supabase))
     .eq("status", "completed")
   
   if (error || !data) return 0
@@ -337,7 +337,7 @@ export async function getReferralStats(userId: string): Promise<{ uses: number; 
   const { data, error } = await supabase
     .from("referrals")
     .select("reward_credits")
-    .eq("referrer_id", userId)
+    .in("referrer_id", await getHistoryOwnerIds(userId, supabase))
     .eq("status", "completed")
 
   if (error) {
@@ -363,7 +363,7 @@ export async function handleReferralSignup(newUserId: string, referralCode: stri
   })
 
   if (error) {
-    console.error("[积分系统] 推荐注册原子结算失败:", error)
+    console.error("[积分系统] 推荐注册原子结算失败", { code: error.code })
     return false
   }
 
@@ -373,7 +373,7 @@ export async function handleReferralSignup(newUserId: string, referralCode: stri
     return false
   }
 
-  console.log(`[积分系统] 推荐注册结算完成 | referee=${newUserId}, referrer=${result.referrer_id || "unknown"}, applied=${result.applied === true}`)
+  console.log("[积分系统] 推荐注册结算完成", { applied: result.applied === true })
   return true
 }
 
@@ -399,17 +399,16 @@ export async function createUserReferralCode(userId: string): Promise<string | n
         user_id: userId,
         code: code,
         uses: 0,
-      }, { onConflict: 'user_id' })
+      }, { onConflict: 'user_id', ignoreDuplicates: true })
     
     if (error) {
-      console.error("[积分系统] 创建推荐码失败:", error)
+      console.error("[积分系统] 创建推荐码失败", { code: error.code })
       return null
     }
     
-    console.log(`[积分系统] 用户 ${userId} 推荐码创建成功: ${code}`)
-    return code
-  } catch (error) {
-    console.error("[积分系统] 创建推荐码异常:", error)
+    return await getUserReferralCode(userId)
+  } catch {
+    console.error("[积分系统] 创建推荐码异常")
     return null
   }
 }

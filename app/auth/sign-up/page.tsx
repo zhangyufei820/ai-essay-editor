@@ -15,6 +15,7 @@ import {
 import type React from "react"
 
 import { isAuthError } from "@supabase/supabase-js"
+import { normalizeEmailCode } from "@/lib/auth/email-code-request"
 import { replaceLegacyAuthWithSupabaseIdentity } from "@/lib/client-auth"
 import { safeInternalRedirectPath } from "@/lib/security/redirect"
 import { createClient } from "@/lib/supabase/client"
@@ -177,7 +178,7 @@ export default function SignUpPage() {
 
   const handleConfirmCode = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isSending.current || !/^\d{6}$/.test(signupCode)) return
+    if (isSending.current || !normalizeEmailCode(signupCode)) return
 
     isSending.current = true
     setSending("confirm")
@@ -234,28 +235,28 @@ export default function SignUpPage() {
             <Alert>
               <IconInvite className="h-4 w-4" />
               <AlertDescription className="space-y-2">
-                <p>输入邮件中的 6 位注册验证码，或点击邮件中的确认链接。收不到时请检查垃圾邮件，也可以重发。</p>
+                <p>输入邮件中的 注册验证码，或点击邮件中的确认链接。收不到时请检查垃圾邮件，也可以重发。</p>
               </AlertDescription>
             </Alert>
 
             <form method="post" className="space-y-3" onSubmit={handleConfirmCode}>
               <div className="space-y-2">
-                <Label htmlFor="signup-email-code">6 位注册验证码</Label>
+                <Label htmlFor="signup-email-code">注册验证码</Label>
                 <Input
                   id="signup-email-code"
                   type="text"
                   inputMode="numeric"
-                  pattern="[0-9]{6}"
+                  pattern="[0-9]{6}([0-9]{2})?"
                   autoComplete="one-time-code"
-                  maxLength={6}
+                  maxLength={8}
                   required
                   value={signupCode}
-                  onChange={(event) => setSignupCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(event) => setSignupCode(event.target.value.replace(/\D/g, "").slice(0, 8))}
                   disabled={Boolean(sending)}
                 />
               </div>
               {error && <p role="alert" className="text-sm text-[var(--seal-500)]">{error}</p>}
-              <Button type="submit" className="w-full" disabled={Boolean(sending) || signupCode.length !== 6}>
+              <Button type="submit" className="w-full" disabled={Boolean(sending) || !normalizeEmailCode(signupCode)}>
                 {sending === "confirm" ? "正在确认…" : "用验证码确认注册"}
               </Button>
             </form>

@@ -28,7 +28,7 @@ export async function GET(request: Request) {
         const { data } = await supabase.auth.getUser()
         const referralCode = data.user?.user_metadata?.referral_code
 
-        if (data.user?.id && typeof referralCode === "string" && referralCode.trim()) {
+        if (data.user?.email_confirmed_at && !data.user.app_metadata?.legacy_email_binding && typeof referralCode === "string" && referralCode.trim()) {
           const referralSuccess = await handleReferralSignup(data.user.id, referralCode.trim())
           if (referralSuccess) {
             console.log("[Auth Callback] 推荐注册奖励处理成功")
@@ -36,8 +36,8 @@ export async function GET(request: Request) {
             console.warn("[Auth Callback] 推荐注册奖励处理失败")
           }
         }
-      } catch (referralError) {
-        console.error("[Auth Callback] 推荐注册奖励处理异常:", referralError)
+      } catch {
+        console.error("[Auth Callback] 推荐注册奖励处理异常")
       }
 
       return NextResponse.redirect(`${publicAppUrl}${next}`)

@@ -3,7 +3,7 @@
 import { ButtonV2 as Button, InputV2 as Input, LabelV2 as Label } from "@/components/ui/v2"
 
 import { useState, useEffect, useRef } from "react"
-import { createClient } from "@supabase/supabase-js"
+import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import Link from "next/link"
@@ -12,11 +12,6 @@ import { extractUserId } from "@/lib/auth-user"
 import { dispatchClientUserProfileUpdated } from "@/lib/client-user-profile"
 import { clearStoredAuthTokens, getVerifiedAuthHeaders } from "@/lib/client-auth"
 import { ProfilePageV2 } from "@/components/settings/v2/ProfilePageV2"
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // 设计系统颜色
 const COLORS = {
@@ -206,57 +201,48 @@ export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    const controller = new AbortController()
     const initUser = async () => {
-      if (typeof window !== 'undefined') {
-        const localStr = localStorage.getItem('currentUser')
-        if (localStr) {
-          try {
-            const localUser = JSON.parse(localStr)
-            const normalizedUser = normalizeSettingsUser(localUser)
-            setUser(localUser)
-            setDisplayName(normalizedUser.name)
-            setAvatarUrl(normalizedUser.avatar)
-            
-            const userId = normalizedUser.id
-            if (userId) {
-              const authHeaders = await getVerifiedAuthHeaders()
-              // 获取积分
-              const creditsRes = await fetch(`/api/user/credits`, { headers: authHeaders })
-              if (creditsRes.ok) {
-                const data = await creditsRes.json()
-                setCredits(data.credits || 0)
-              }
-              
-              // 获取会员信息
-              const memberRes = await fetch(`/api/user/membership`, { headers: authHeaders })
-              if (memberRes.ok) {
-                const data = await memberRes.json()
-                setMembershipType(normalizeMembershipLabel(data.type))
-              }
-              
-              // 获取邀请统计
-              const { data: inviteData } = await supabase
-                .from('invite_codes')
-                .select('used_count, total_rewards')
-                .eq('user_id', userId)
-                .single()
-              
-              if (inviteData) {
-                setInviteCount(inviteData.used_count || 0)
-                setInviteRewards(inviteData.total_rewards || 0)
-              }
-              
-              // 获取积分变化记录
-              await fetchTransactions(userId)
-            }
-          } catch (e) {
-            console.error("初始化用户失败:", e)
-          }
-        }
+      const headers = await getVerifiedAuthHeaders()
+      const options = { headers, signal: controller.signal }
+      const profile = await fetch('/api/user/update', options)
+      if (profile.status === 401) {
+        router.replace('/login?redirect=%2Fsettings')
+        return
       }
+      if (!profile.ok) throw new Error('profile unavailable')
+      const verified = await profile.json()
+      const normalized = normalizeSettingsUser(verified)
+      if (!normalized.id || controller.signal.aborted) return
+      setUser(verified)
+      setDisplayName(normalized.name)
+      setAvatarUrl(normalized.avatar)
+
+      const [balance, membership, invites] = await Promise.allSettled([
+        fetch('/api/user/credits', options),
+        fetch('/api/user/membership', options),
+        fetch('/api/referral/get-code', options),
+      ])
+      if (controller.signal.aborted) return
+      if (balance.status === 'fulfilled' && balance.value.ok) {
+        const account = await balance.value.json()
+        if (!account.degraded) setCredits(account.credits || 0)
+      }
+      if (membership.status === 'fulfilled' && membership.value.ok) {
+        setMembershipType(normalizeMembershipLabel((await membership.value.json()).type))
+      }
+      if (invites.status === 'fulfilled' && invites.value.ok) {
+        const stats = await invites.value.json()
+        setInviteCount(stats.uses || 0)
+        setInviteRewards(stats.totalReward || 0)
+      }
+      await fetchTransactions(normalized.id)
     }
-    initUser()
-  }, [])
+    void initUser().catch(() => {
+      if (!controller.signal.aborted) toast.error('个人资料加载失败，请刷新后重试。')
+    })
+    return () => controller.abort()
+  }, [router])
 
   const fetchTransactions = async (userId: string) => {
     setLoadingTransactions(true)
@@ -304,6 +290,7 @@ export default function SettingsPage() {
     try {
       const normalizedUser = normalizeSettingsUser(user)
       const userId = normalizedUser.id
+      if (!userId) throw new Error("请等待个人资料加载完成。")
       
       const response = await fetch('/api/user/update', {
         method: 'POST',
@@ -324,8 +311,9 @@ export default function SettingsPage() {
       }
 
       const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}')
+      const cachedProfile = extractUserId(currentUser) === userId ? currentUser : user
       const updatedUser = {
-        ...currentUser,
+        ...cachedProfile,
         avatar: avatarUrl,
         name: displayName,
         nickname: displayName,
@@ -334,7 +322,7 @@ export default function SettingsPage() {
         photo: avatarUrl,
         picture: avatarUrl,
         user_metadata: {
-          ...currentUser.user_metadata,
+          ...cachedProfile.user_metadata,
           name: displayName,
           avatar: avatarUrl,
           avatar_url: avatarUrl
@@ -359,7 +347,7 @@ export default function SettingsPage() {
   }
 
   const handleLogout = async () => {
-    await supabase.auth.signOut()
+    await createClient()?.auth.signOut({ scope: "local" })
     localStorage.removeItem('currentUser')
     clearStoredAuthTokens()
     router.push("/login")
@@ -372,7 +360,7 @@ export default function SettingsPage() {
 
   const getLoginMethod = () => {
     if (user?.phone) return "手机+密码"
-    if (user?.email) return "邮箱+密码"
+    if (user?.email) return "邮箱验证码"
     return "未知"
   }
 
@@ -413,14 +401,10 @@ export default function SettingsPage() {
         displayName={displayName}
         onDisplayNameChange={setDisplayName}
         onSaveProfile={handleSave}
-        savingProfile={loading}
+        savingProfile={loading || !user}
         avatarInputId="settings-avatar-upload"
         avatarUploading={uploading}
-        onLogout={() => {
-          supabase?.auth.signOut()
-          localStorage.clear()
-          window.location.href = "/login"
-        }}
+        onLogout={handleLogout}
       />
     </>
   )

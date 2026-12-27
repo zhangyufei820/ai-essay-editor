@@ -28,7 +28,7 @@ import {
 } from "@/lib/billing"
 import { assertSecureTlsConfiguration } from "@/lib/runtime-security"
 import { requireUser } from "@/lib/auth/verified-user"
-import { getUserEntitlementSummary, resolveRelatedUserIds } from "@/lib/user-entitlements"
+import { getUserEntitlementSummary, ownsHistoryRecord, resolveRelatedUserIds } from "@/lib/user-entitlements"
 import { isConfiguredAdminUser } from "@/lib/admin-auth"
 import { withTimeout } from "@/lib/server-timeout"
 import { internalDifyFetch } from "@/lib/internal-dify-fetch"
@@ -1270,6 +1270,23 @@ function normalizeDifyConversationId(value: unknown, modelPrefix: string): strin
   }
 
   return DIFY_CONVERSATION_ID_PATTERN.test(trimmed) ? trimmed : null
+}
+
+// Verify with the original app key and Dify end user before continuing a bridged conversation.
+async function canResumeLegacyConversation(credential: string, user: string, conversationId: string) {
+  const query = new URLSearchParams({ user, conversation_id: conversationId, limit: "1" })
+  try {
+    const response = await internalDifyFetch(`${DIFY_BASE_URL}/messages?${query}`, {
+      headers: { Authorization: `Bearer ${credential}` },
+      signal: AbortSignal.timeout(5_000),
+      redirect: "error",
+    })
+    if (!response.ok) return false
+    const result = await response.json()
+    return Array.isArray(result?.data) && result.data[0]?.conversation_id === conversationId
+  } catch {
+    return false
+  }
 }
 
 async function shouldRetryDifyWithNewConversation(response: Response, conversationId: string | null) {
@@ -3436,6 +3453,7 @@ export async function POST(request: NextRequest) {
     const isGeminiImageGatewayRequest = isGeminiImageGatewayModel(model)
     const isDirectImageGatewayRequest = isGptImageGatewayRequest || isGeminiImageGatewayRequest
     const requestId = request.headers.get("X-Request-Id") || body.requestId || createRequestId(isDirectImageGatewayRequest ? "img" : "chat")
+    let legacyServiceUser: string | null = null
     const difyServiceUser = buildDifyServiceUser({
       model,
       userId,
@@ -3605,12 +3623,18 @@ export async function POST(request: NextRequest) {
     }
 
     if (typeof sessionId === "string" && sessionId.trim()) {
-      const { data: sessionOwner, error: sessionOwnerError } = await getSupabaseAdmin()
+      let { data: sessionOwner, error: sessionOwnerError } = await getSupabaseAdmin()
         .from("chat_sessions")
-        .select("user_id")
+        .select("user_id,ai_model,dify_conversation_id")
         .eq("id", sessionId)
         .maybeSingle()
 
+      if (sessionOwnerError?.code === "42703") {
+        const fallback = await getSupabaseAdmin().from("chat_sessions")
+          .select("user_id,ai_model").eq("id", sessionId).maybeSingle()
+        sessionOwner = fallback.data ? { ...fallback.data, dify_conversation_id: null } : null
+        sessionOwnerError = fallback.error
+      }
       if (sessionOwnerError) {
         console.error("[Dify-Chat] 会话 owner 校验失败:", sessionOwnerError.message)
         await settlePreflightFailure({
@@ -3622,7 +3646,7 @@ export async function POST(request: NextRequest) {
         return Response.json({ error: "会话权限校验失败", code: sanitizePublicAiErrorCode("CHAT_SESSION_OWNER_LOOKUP_FAILED") }, { status: 500 })
       }
 
-      if (sessionOwner && sessionOwner.user_id !== userId) {
+      if (sessionOwner && !(await ownsHistoryRecord(userId, sessionOwner.user_id, getSupabaseAdmin()))) {
         console.warn(`🚫 [Dify-Chat] 会话越权访问被拦截: requestId=${requestId}`)
         await settlePreflightFailure({
           stage: "无权访问该会话",
@@ -3631,6 +3655,15 @@ export async function POST(request: NextRequest) {
           metadata: { session_id: sessionId },
         })
         return Response.json({ error: "无权访问该会话", code: sanitizePublicAiErrorCode("CHAT_SESSION_FORBIDDEN") }, { status: 403 })
+      }
+      if (sessionOwner && sessionOwner.user_id !== userId && effectiveConvId && !isDirectImageGatewayRequest && !WORKFLOW_MODELS.has(model || "")) {
+        const storedId = normalizeDifyConversationId(sessionOwner.dify_conversation_id, modelPrefix)
+        if (storedId !== effectiveConvId || sessionOwner.ai_model !== model) {
+          const message = "历史会话与当前应用不匹配，请重新打开原对话。"
+          await settlePreflightFailure({ stage: message, errorMessage: message, errorCode: "CHAT_SESSION_FORBIDDEN" })
+          return Response.json({ error: message }, { status: 409 })
+        }
+        legacyServiceUser = buildDifyServiceUser({ model, userId: sessionOwner.user_id, sessionId, conversationId: storedId })
       }
     }
 
@@ -3699,6 +3732,14 @@ export async function POST(request: NextRequest) {
           status: MISSING_DIFY_CREDENTIAL_STATUS,
           headers: { "Content-Type": "application/json" }
         });
+    }
+    if (legacyServiceUser && effectiveConvId) {
+      const verified = await canResumeLegacyConversation(selectedCredential, legacyServiceUser, effectiveConvId)
+      if (!verified) {
+        const message = "暂时无法确认原对话，请稍后重试或新建对话。"
+        await settlePreflightFailure({ stage: message, errorMessage: message, errorCode: "CHAT_SESSION_OWNER_LOOKUP_FAILED" })
+        return Response.json({ error: message }, { status: 503 })
+      }
     }
     // --- 2. 获取用户积分（用于预检查） ---
     const modelType = requestedModelType
@@ -4202,7 +4243,7 @@ export async function POST(request: NextRequest) {
                 inputs: chatInputs,
                 query: difyQuery,
                 response_mode: useBlockingDifyChat ? "blocking" : isGptImage2 ? "blocking" : "streaming",
-                user: difyServiceUser,
+                user: currentConvId && legacyServiceUser ? legacyServiceUser : difyServiceUser,
                 conversation_id: currentConvId,
                 auto_generate_name: false,
             }
@@ -4366,7 +4407,7 @@ export async function POST(request: NextRequest) {
         console.warn(`📡 [Dify响应] body类型: ${typeof response.body} | body是否为null: ${response.body === null}`)
 
         const shouldRetryWithNewConversation =
-          retryCount === 0 && await shouldRetryDifyWithNewConversation(response, effectiveConvId)
+          !legacyServiceUser && retryCount === 0 && await shouldRetryDifyWithNewConversation(response, effectiveConvId)
 
         if (shouldRetryWithNewConversation) {
             retryCount++;

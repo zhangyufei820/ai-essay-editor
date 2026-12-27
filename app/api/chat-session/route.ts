@@ -1,3 +1,5 @@
+import { downloadChatAttachment, readChatAttachments } from "@/lib/chat-history-attachments"
+import { getHistoryOwnerIds, ownsHistoryRecord } from "@/lib/user-entitlements"
 import { type NextRequest, NextResponse } from "next/server"
 import { createClient as createSupabaseClient } from "@supabase/supabase-js"
 import { randomUUID } from "crypto"
@@ -98,7 +100,8 @@ export async function POST(request: NextRequest) {
     const effectiveSessionId = requestedId || randomUUID()
     const effectiveTitle = title || "新对话"
     const effectivePreview = preview || null
-    if (requestedId && !UUID_RE.test(requestedId)) {
+    const legacyImageId = requestedId && /^\d{12,15}$/.test(requestedId)
+    if (requestedId && !legacyImageId && !UUID_RE.test(requestedId)) {
       return NextResponse.json({ error: "会话 ID 格式无效" }, { status: 400 })
     }
 
@@ -131,7 +134,8 @@ export async function POST(request: NextRequest) {
         }
         throw existingError
       }
-      if (existing && existing.user_id !== user.id) {
+      if (!existing && legacyImageId) return NextResponse.json({ error: "原图像会话不存在" }, { status: 404 })
+      if (existing && !(await ownsHistoryRecord(user.id, existing.user_id, supabase))) {
         return NextResponse.json({ error: "无权访问该会话" }, { status: 403 })
       }
       if (existing) {
@@ -150,7 +154,7 @@ export async function POST(request: NextRequest) {
               .from("chat_sessions")
               .update(updatePayload)
               .eq("id", requestedId)
-              .eq("user_id", user.id)
+              .eq("user_id", existing.user_id)
               .select()
               .single(),
           ),
@@ -169,7 +173,7 @@ export async function POST(request: NextRequest) {
                   ai_model: updatePayload.ai_model,
                 })
                 .eq("id", requestedId)
-                .eq("user_id", user.id)
+                .eq("user_id", existing.user_id)
                 .select()
                 .single(),
             ),
@@ -300,7 +304,7 @@ export async function GET(request: NextRequest) {
 
       if (sessionError) throw sessionError
       if (!session) return NextResponse.json({ error: "会话不存在" }, { status: 404 })
-      if (session.user_id !== user.id) {
+      if (!(await ownsHistoryRecord(user.id, session.user_id, supabase))) {
         return NextResponse.json({ error: "无权访问该会话" }, { status: 403 })
       }
 
@@ -317,16 +321,31 @@ export async function GET(request: NextRequest) {
       )
 
       if (messagesError) throw messagesError
+      const attachmentId = request.nextUrl.searchParams.get("attachmentId")
+      const attachments = await readChatAttachments(session, messages || []).catch(() => [])
+      if (attachmentId !== null) {
+        const file = attachments.find(item => item.id === attachmentId)
+        if (!file) return NextResponse.json({ error: "附件暂时不可用" }, { status: 404 })
+        return downloadChatAttachment(file).catch(() =>
+          NextResponse.json({ error: "附件暂时无法下载，请稍后再试。" }, { status: 503 }),
+        )
+      }
       const { user_id: _userId, ...safeSession } = session
-      return NextResponse.json({ session: safeSession, messages: (messages || []).map(toPublicChatMessage) })
+      const history = (messages || []).map(message => {
+        const files = attachments.filter(item => item.messageId === message.id).map(({ id, name }) => ({ id, name }))
+        const result = toPublicChatMessage(message)
+        return files.length ? { ...result, attachments: files } : result
+      })
+      return NextResponse.json({ session: safeSession, messages: history }, { headers: { "Cache-Control": "private, no-store" } })
     }
 
+    const ownerIds = await getHistoryOwnerIds(user.id, supabase)
     let { data: sessions, error }: { data: Array<Record<string, unknown>> | null; error: unknown } = await withTimeout(
       Promise.resolve(
         supabase
           .from("chat_sessions")
           .select(SESSION_LIST_FIELDS)
-          .eq("user_id", user.id)
+          .in("user_id", ownerIds)
           .order("created_at", { ascending: false })
           .limit(limit),
       ),
@@ -340,7 +359,7 @@ export async function GET(request: NextRequest) {
           supabase
             .from("chat_sessions")
             .select(SESSION_LIST_FIELDS_LEGACY)
-            .eq("user_id", user.id)
+            .in("user_id", ownerIds)
             .order("created_at", { ascending: false })
             .limit(limit),
         ),

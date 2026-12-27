@@ -7,7 +7,7 @@ import { rejectUntrustedOrigin } from "@/lib/security/request"
 
 export const dynamic = "force-dynamic"
 
-export async function checkMembership(userId: string, identity: EntitlementIdentity = {}) {
+async function checkMembership(userId: string, identity: EntitlementIdentity = {}) {
   const entitlement = await getUserEntitlementSummary(userId, {
     email: identity.email || null,
     phone: identity.phone || null,

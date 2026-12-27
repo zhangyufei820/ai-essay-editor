@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { createServerClient } from "@/lib/supabase/server"
+import { requireUser } from "@/lib/auth/verified-user"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { getHistoryOwnerIds } from "@/lib/user-entitlements"
 
 type PaymentStatus = "pending" | "paid" | "failed" | "cancelled" | string
 
@@ -17,25 +19,20 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: "缺少订单号" }, { status: 400 })
     }
 
-    const supabase = await createServerClient()
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser()
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "未登录" }, { status: 401 })
-    }
+    const auth = await requireUser(_request)
+    if (auth.response) return auth.response
+    const supabase = getSupabaseAdmin()
+    const ownerIds = await getHistoryOwnerIds(auth.user!.id, supabase)
 
     const { data: order, error } = await supabase
       .from("orders")
       .select("id, order_no, user_id, product_name, amount, credits_amount, status, created_at, updated_at")
       .eq("order_no", orderNo)
-      .eq("user_id", user.id)
+      .in("user_id", ownerIds)
       .maybeSingle()
 
     if (error) {
-      console.error("[查询订单状态] 数据库错误:", error)
+      console.error("[查询订单状态] 数据库错误", { code: error.code })
       return NextResponse.json({ error: "查询失败" }, { status: 500 })
     }
 
@@ -62,8 +59,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
             ? "支付未完成或已关闭"
             : "等待支付结果确认",
     })
-  } catch (error) {
-    console.error("[查询订单状态] 错误:", error)
+  } catch {
+    console.error("[查询订单状态] 错误")
     return NextResponse.json({ error: "查询失败" }, { status: 500 })
   }
 }

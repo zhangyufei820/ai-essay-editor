@@ -18,6 +18,7 @@ import {
   TabsV2List as TabsList,
   TabsV2Trigger as TabsTrigger
 } from "@/components/ui/v2"
+import BindEmail from "@/app/auth/recover-account/bind-email"
 import { useState, useEffect, useCallback } from "react"
 import { Users, CreditCard, BarChart3, Lock, Eye, EyeOff, RefreshCw, Search, DollarSign, TrendingUp, UserCheck, Activity, AlertCircle } from "lucide-react"
 
@@ -57,6 +58,7 @@ interface OrderData {
 interface UserDetails {
   user: {
     user_id: string
+    legacy_id?: string | null
     credits: number
     is_pro: boolean
     updated_at: string
@@ -836,6 +838,13 @@ export default function AdminPage() {
 
           {!userDetailsLoading && userDetails && (
             <div className="space-y-6">
+              {userDetails.user.legacy_id && (
+                <details key={userDetails.user.user_id} className="space-y-3 rounded-[var(--radius-soft)] bg-[var(--paper-50)] p-4">
+                  <summary className="cursor-pointer text-sm font-medium">为原手机号账号发送邮箱绑定申请</summary>
+                  <p className="break-all font-mono text-sm">{userDetails.user.legacy_id}</p>
+                  <BindEmail legacyId={userDetails.user.legacy_id} />
+                </details>
+              )}
               {/* 用户基本信息 */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <Card>

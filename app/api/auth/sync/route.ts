@@ -41,7 +41,8 @@ export async function POST(request: NextRequest) {
 
     // 1. 获取前端传来的用户信息
     const body = await request.json()
-    const { user_id, email, nickname, avatar, phone, referralCode } = body
+    const { user_id, nickname, avatar, referralCode } = body
+    const { email, phone } = auth.auth.user!
 
     const rawVerifiedUserId = auth.auth.user!.id
     const verifiedUserId = auth.userId!
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
                           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verifiedUserId)
     
     if (!isValidUserId) {
-      console.warn(`🚫 [Auth/Sync] 无效的 verified user_id 格式: ${verifiedUserId}`)
+      console.warn("[Auth/Sync] 用户标识格式错误")
       return NextResponse.json({ error: 'Invalid user_id format' }, { status: 400 })
     }
 
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest) {
     if (!existingCreditAccount) {
       console.log("[Sync] 新用户初始化中", {
         authProvider: auth.auth.user!.provider,
-        hasEmail: Boolean(auth.auth.user!.email || email),
+        hasEmail: Boolean(email),
         hasPhone: Boolean(phone),
       })
 
@@ -88,7 +89,7 @@ export async function POST(request: NextRequest) {
         .from('user_profiles')
         .upsert({
           user_id: verifiedUserId,
-          email: auth.auth.user!.email || email || null, // 确保如果是手机注册，email 存为 null 而不是 undefined
+          email: email || null, // 确保如果是手机注册，email 存为 null 而不是 undefined
           phone: phone || null, // 【修改点 2】: 将手机号写入数据库
           
           // 【修改点 3】: 智能昵称逻辑
@@ -96,10 +97,10 @@ export async function POST(request: NextRequest) {
           nickname: nickname || email?.split('@')[0] || phone || '新用户',
           
           avatar_url: avatar
-        }, { onConflict: 'user_id' })
+        }, { onConflict: 'user_id', ignoreDuplicates: true })
       
       if (profileError) {
-        console.error('创建 Profile 失败:', profileError)
+        console.error('创建 Profile 失败', { code: profileError.code })
         // 如果这里报错，通常是因为数据库没有 phone 列，或者字段类型不对
       }
 
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
           ? auth.auth.user.metadata.referral_code
           : null)
 
-      if (resolvedReferralCode) {
+      if (auth.auth.user!.provider === "authing" && typeof resolvedReferralCode === "string" && resolvedReferralCode) {
         try {
           const referralSuccess = await handleReferralSignup(verifiedUserId, resolvedReferralCode)
           if (referralSuccess) {
@@ -119,8 +120,8 @@ export async function POST(request: NextRequest) {
           } else {
             console.warn("[Sync] 推荐注册奖励处理失败，用户初始化已继续")
           }
-        } catch (referralError) {
-          console.error("[Sync] 推荐注册奖励异常:", referralError)
+        } catch {
+          console.error("[Sync] 推荐注册奖励异常")
         }
       }
 
@@ -131,7 +132,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, message: 'User already exists' })
 
   } catch (error) {
-    console.error('[Sync API Error]', error)
+    console.error('[Sync API Error]')
     if (isTransientSyncError(error)) {
       return createSyncDegradedResponse("用户资料同步暂时降级，登录态已保留")
     }

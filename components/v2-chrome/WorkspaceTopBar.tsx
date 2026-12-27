@@ -47,7 +47,7 @@ export function WorkspaceTopBar({
   const router = useRouter()
 
   const handleLogout = React.useCallback(async () => {
-    await createClient()?.auth.signOut().catch(() => null)
+    await createClient()?.auth.signOut({ scope: "local" }).catch(() => null)
     if (typeof window !== "undefined") {
       clearStoredAuthState()
       window.dispatchEvent(new Event("credits-refresh"))

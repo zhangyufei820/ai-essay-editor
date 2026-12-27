@@ -113,7 +113,10 @@ services:
       - "127.0.0.1:3000:3000"
     env_file:
       - .env.production
+      - path: /data/shenxiang-secrets/recovery.env
+        required: false
     environment:
+      - SHENXIANG_SUPABASE_EMAIL_LOGIN=${SHENXIANG_SUPABASE_EMAIL_LOGIN:-1}
       - NODE_ENV=production
       - NODE_OPTIONS=--max-old-space-size=2560
       - DIFY_INTERNAL_URL=http://docker-api-1:5001/v1

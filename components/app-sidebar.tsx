@@ -38,10 +38,10 @@ import { ModelPanel } from "./chat/ModelPanel"
 import { CreativePanel } from "./chat/CreativePanel"
 import { EducationPanel } from "./chat/EducationPanel"
 import { AIPanel } from "./chat/AIPanel"
-import { createClient } from "@supabase/supabase-js"
+import { createClient } from "@/lib/supabase/client"
 import { shouldSidebarOpenForRoute } from "@/lib/app-chrome-routes"
 import { extractUserId } from "@/lib/auth-user"
-import { clearStoredAuthTokens, getVerifiedAuthHeaders, hasStoredVerifiedAuthToken } from "@/lib/client-auth"
+import { clearStoredAuthTokens, getVerifiedAuthHeaders, getVerifiedBrowserUser, hasStoredVerifiedAuthToken } from "@/lib/client-auth"
 
 // --- 设计系统颜色常量 ---
 const COLORS = {
@@ -91,12 +91,6 @@ type ChatSession = {
   preview: string
   ai_model?: string
 }
-
-// --- 初始化 Supabase ---
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // 🔥 全局状态：用于跨组件控制侧边栏折叠
 const SIDEBAR_COLLAPSE_EVENT = 'sidebar-collapse'
@@ -267,7 +261,7 @@ function AppSidebarInner() {
 
     const loadData = async () => {
       let userId = ""
-      const { data: { user: verifiedUser } } = await supabase.auth.getUser()
+      const verifiedUser = await getVerifiedBrowserUser()
       if (verifiedUser?.id) {
         setUser(verifiedUser)
         userId = verifiedUser.id
@@ -344,7 +338,7 @@ function AppSidebarInner() {
 
   // --- 交互处理 ---
   const handleLogout = async () => {
-    await supabase.auth.signOut()
+    await createClient()?.auth.signOut({ scope: "local" })
     localStorage.removeItem('currentUser')
     clearStoredAuthTokens()
     window.location.href = "/login"

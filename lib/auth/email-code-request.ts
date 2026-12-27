@@ -8,7 +8,7 @@ export function normalizeEmailAddress(value: unknown) {
 
 export function normalizeEmailCode(value: unknown) {
   const code = typeof value === "string" ? value.trim() : ""
-  return /^\d{6}$/.test(code) ? code : null
+  return /^(?:\d{6}|\d{8})$/.test(code) ? code : null
 }
 
 export function isEmailCodeJsonRequest(request: Request) {
