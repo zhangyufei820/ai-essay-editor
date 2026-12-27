@@ -4,7 +4,7 @@ model_list:
   # Credentials are injected at runtime.
   - model_name: sx-fast-chat
     litellm_params:
-      model: openai/claude-sonnet-4-6
+      model: openai/claude-opus-5-6
       api_base: os.environ/SHENXIANG_NEW_API_BASE_URL
       api_key: os.environ/SHENXIANG_NEW_API_CLAUDE_API_KEY
       extra_headers: &managed_new_api_headers
@@ -12,7 +12,7 @@ model_list:
       timeout: 45
       stream_timeout: 45
     model_info:
-      id: deploy-new-api-claude-sonnet-4-6-fast
+      id: deploy-new-api-claude-opus-5-6-fast
       mode: chat
       health_check_timeout: 8
       health_check_max_tokens: 3
@@ -33,14 +33,14 @@ model_list:
 
   - model_name: sx-chinese-text
     litellm_params:
-      model: openai/claude-sonnet-4-6
+      model: openai/claude-opus-5-6
       api_base: os.environ/SHENXIANG_NEW_API_BASE_URL
       api_key: os.environ/SHENXIANG_NEW_API_CLAUDE_API_KEY
       extra_headers: *managed_new_api_headers
       timeout: 45
       stream_timeout: 45
     model_info:
-      id: deploy-new-api-claude-sonnet-4-6
+      id: deploy-new-api-claude-opus-5-6
       mode: chat
       health_check_timeout: 8
       health_check_max_tokens: 3
