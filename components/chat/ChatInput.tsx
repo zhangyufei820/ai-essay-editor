@@ -1,6 +1,9 @@
 "use client"
 
-import { ButtonV2 as Button, TextareaV2 as Textarea } from "@/components/ui/v2"
+import {
+  ButtonV2 as Button, TextareaV2 as Textarea, DialogV2, DialogV2Content,
+  DialogV2Description, DialogV2Title, DialogV2Trigger,
+} from "@/components/ui/v2"
 /* eslint-disable @next/next/no-img-element -- Dynamic/user-generated/external image surfaces: keep native img to preserve sizing, blob/data/proxy URLs, payment QR codes, and chat preview behavior. */
 /**
  * 📝 沈翔学校 - 聊天输入组件 (ChatInput)
@@ -26,7 +29,7 @@ import { IconEssay, IconMic, IconUpload } from "@/components/icons/v2"
 import { cn } from "@/lib/utils"
 import { ModelSelector, type Model } from "./ModelSelector"
 import { getDifyTTS } from "@/lib/voice-service"
-import { TEACHING_AUDIO_FILE_ACCEPT } from "@/lib/teaching-audio-upload"
+import { TEACHING_AUDIO_FILE_ACCEPT, TEACHING_TRANSCRIPT_MAX_CHARS } from "@/lib/teaching-audio-upload"
 import { toast } from "sonner"
 
 // ============================================
@@ -78,6 +81,7 @@ interface UploadedFile {
   preview?: string
   type?: string
   size?: number
+  teachingAudioTranscript?: string
 }
 
 interface ChatInputProps {
@@ -91,6 +95,7 @@ interface ChatInputProps {
   onFileUpload?: (files: FileList) => void
   /** 已上传的文件列表 */
   uploadedFiles?: UploadedFile[]
+  onTranscriptChange?: (index: number, text: string) => void
   /** 移除文件回调 */
   onRemoveFile?: (index: number) => void
   /** 是否正在加载 */
@@ -169,14 +174,42 @@ function getClipboardFiles(dataTransfer: DataTransfer): File[] {
 // 附件预览卡片
 // ============================================
 
-function FilePreviewCard({ 
-  file, 
-  index, 
-  onRemove 
-}: { 
+function TranscriptEditor({ text, onSave }: { text: string; onSave: (text: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState("")
+  return (
+    <DialogV2 open={open} onOpenChange={(next) => { setDraft(next ? text : ""); setOpen(next) }}>
+      <DialogV2Trigger type="button" className="block text-xs font-medium text-[var(--ink-700)] underline underline-offset-2">
+        校对转写稿 · {text.length} 字
+      </DialogV2Trigger>
+      <DialogV2Content className="min-w-0 max-w-2xl">
+        <DialogV2Title>校对转写稿</DialogV2Title>
+        <DialogV2Description>发送后，教学评将依据这份文字分析课堂。</DialogV2Description>
+        <Textarea
+          aria-label="课堂转写稿"
+          className="h-[40dvh] resize-none text-base leading-relaxed"
+          value={draft}
+          maxLength={TEACHING_TRANSCRIPT_MAX_CHARS}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-[var(--ink-600)]">{draft.trim().length} 字</span>
+          <Button type="button" disabled={!draft.trim()} onClick={() => {
+            onSave(draft.trim())
+            setOpen(false)
+            setDraft("")
+          }}>保存校对</Button>
+        </div>
+      </DialogV2Content>
+    </DialogV2>
+  )
+}
+
+function FilePreviewCard({ file, index, onRemove, onTranscriptChange }: {
   file: UploadedFile
   index: number
-  onRemove: (index: number) => void 
+  onRemove: (index: number) => void
+  onTranscriptChange?: ChatInputProps["onTranscriptChange"]
 }) {
   const isImage = file.type?.startsWith("image/") || file.preview
   const sizeLabel = typeof file.size === "number" && file.size > 0
@@ -209,7 +242,7 @@ function FilePreviewCard({
           className="h-8 w-8 rounded flex items-center justify-center shrink-0"
           style={{ backgroundColor: "color-mix(in srgb, var(--ink-600) 15%, transparent)" }}
         >
-          <IconEssay className="h-4 w-4" style={{ color: "var(--ink-600)" }} />
+          {file.teachingAudioTranscript ? <IconMic className="h-4 w-4" /> : <IconEssay className="h-4 w-4" style={{ color: "var(--ink-600)" }} />}
         </div>
       )}
       
@@ -220,9 +253,11 @@ function FilePreviewCard({
         >
           {file.name}
         </span>
-        <span className="block truncate text-[11px] leading-4 text-[var(--ink-400)]">
-          已上传 · {sizeLabel}
-        </span>
+        {file.teachingAudioTranscript && onTranscriptChange ? (
+          <TranscriptEditor text={file.teachingAudioTranscript} onSave={(text) => onTranscriptChange(index, text)} />
+        ) : (
+          <span className="block truncate text-[11px] leading-4 text-[var(--ink-400)]">已上传 · {sizeLabel}</span>
+        )}
       </div>
       
       {/* 删除按钮 */}
@@ -247,6 +282,7 @@ export function ChatInput({
   onSubmit,
   onFileUpload,
   uploadedFiles = [],
+  onTranscriptChange,
   onRemoveFile,
   isLoading = false,
   disabled = false,
@@ -717,6 +753,10 @@ export function ChatInput({
         </div>
       )}
 
+      {selectedModel === "teaching-pro" && !uploadedFiles.length && !isLoading && (
+        <p className="px-3 pt-2 text-xs text-[var(--ink-600)]">可上传课堂录音（最大 100 MB，2 小时），转写后可校对。</p>
+      )}
+
       {/* 附件预览区 */}
       <AnimatePresence mode="popLayout">
         {uploadedFiles.length > 0 && (
@@ -737,6 +777,7 @@ export function ChatInput({
                     key={`${file.name}-${index}`}
                     file={file}
                     index={index}
+                    onTranscriptChange={onTranscriptChange}
                     onRemove={onRemoveFile || (() => {})}
                   />
                 ))}

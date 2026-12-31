@@ -6,6 +6,7 @@
  * 2. 调用语音网关 TTS 获取音频
  */
 
+import { TEACHING_TRANSCRIPT_MAX_CHARS } from "./teaching-audio-upload"
 import { getApiUrl } from "./api-config"
 import { getRequiredAuthHeaders, getVerifiedAuthHeaders } from "./client-auth"
 
@@ -85,7 +86,29 @@ async function readTeachingTranscriptionStream(response: Response): Promise<{ te
   }
 }
 
-export async function transcribeTeachingAudio(file: File): Promise<string> {
+export async function transcribeTeachingAudio(
+  file: File,
+  onProgress?: (part: number, progress: number) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (file.size <= 512 * 1024) return transcribeSegment(file, signal)
+  const { teachingAudioSegments } = await import("./teaching-audio-segments")
+  let transcript = ""
+  let part = 0
+  for await (const segment of teachingAudioSegments(file, signal)) {
+    signal?.throwIfAborted()
+    onProgress?.(++part, segment.progress)
+    const text = await transcribeSegment(segment.file, signal)
+    transcript += (transcript ? "\n" : "") + text
+    if (transcript.length > TEACHING_TRANSCRIPT_MAX_CHARS) {
+      throw new Error("转写内容超过 8 万字，请将录音分开分析。")
+    }
+  }
+  if (!transcript) throw new Error(TEACHING_TRANSCRIPTION_FAILED)
+  return transcript
+}
+
+async function transcribeSegment(file: File, signal?: AbortSignal): Promise<string> {
   const formData = new FormData()
   formData.set("file", file)
   formData.set("mode", "teaching")
@@ -93,6 +116,7 @@ export async function transcribeTeachingAudio(file: File): Promise<string> {
   const response = await fetch("/api/voice/stt", {
     method: "POST",
     headers: { ...(await getRequiredAuthHeaders()), Accept: "text/event-stream" },
+    signal,
     body: formData,
   })
   const isStream = response.ok && response.headers.get("content-type")?.startsWith("text/event-stream")

@@ -1896,6 +1896,8 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
   const [showDeepThinkingHint, setShowDeepThinkingHint] = useState(false)
   const deepThinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
+  const teachingUpload = useRef<AbortController | null>(null)
+  useEffect(() => () => teachingUpload.current?.abort(), [selectedModel, userId])
   const [fileProcessing, setFileProcessing] = useState<FileProcessingState>({ status: "idle", progress: 0, message: "" })
   // 🔥 动态状态消息（用于轮播显示）
   const [dynamicStatusMessage, setDynamicStatusMessage] = useState("")
@@ -2267,7 +2269,6 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
     if (isUploading) return
     console.log("📎 [handleFileUpload] 触发文件上传事件")
     const files = event.target.files;
-    console.log("📎 [handleFileUpload] 选择的文件:", files?.length, files)
 
     if (!files || !files.length) {
       console.log("📎 [handleFileUpload] 没有选择文件，退出")
@@ -2311,7 +2312,15 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
             const teachingAudioType = selectedModel === "teaching-pro" ? getTeachingAudioUploadMime(fileToUpload) : null
             if (teachingAudioType) {
               setFileProcessing({ status: "recognizing", progress: 0, message: "正在转写课堂音频…" })
-              const transcript = await transcribeTeachingAudio(fileToUpload)
+              const controller = new AbortController()
+              teachingUpload.current = controller
+              const transcript = await transcribeTeachingAudio(fileToUpload, (part, fraction) => {
+                const progress = Math.floor(((index + fraction) / totalFiles) * 100)
+                setFileProcessing({ status: "recognizing", progress, message: `正在转写课堂音频 · 第 ${part} 段…` })
+                setUploadProgress(progress)
+              }, controller.signal)
+              controller.signal.throwIfAborted()
+              teachingUpload.current = null
               results.push({
                 name: fileToUpload.name,
                 type: teachingAudioType,
@@ -2404,11 +2413,15 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
         setFileProcessing({ status: "idle", progress: 0, message: "" })
         setDynamicStatusMessage("")
     } catch(e: any) {
-        console.error("上传错误:", e);
         setDynamicStatusMessage("")
+        if (teachingUpload.current?.signal.aborted) {
+          setFileProcessing({ status: "idle", progress: 0, message: "" })
+          return
+        }
         toast.error(e.message || "上传失败")
         setFileProcessing({ status: "error", progress: 0, message: e.message || "上传失败" })
     } finally {
+        teachingUpload.current = null
         setIsUploading(false)
         setUploadProgress(0)
     }
@@ -3799,15 +3812,18 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                   <span role="status" className="text-[10px] sm:text-xs font-medium text-[var(--ink-600)]">
                     {fileProcessing.status === "recognizing" ? fileProcessing.message : "上传中..."}
                   </span>
-                  <span className="text-[10px] sm:text-xs font-medium" style={{ color: BRAND_GREEN }}>{uploadProgress}%</span>
+                  {fileProcessing.status === "recognizing" && (
+                    <button type="button" className="ml-auto mr-3 text-xs underline" onClick={() => teachingUpload.current?.abort()}>取消转写</button>
+                  )}
+                  {uploadProgress > 0 && <span className="text-[10px] sm:text-xs font-medium" style={{ color: BRAND_GREEN }}>{uploadProgress}%</span>}
                 </div>
                 <div className="w-full h-1.5 sm:h-2 bg-[var(--paper-200)] rounded-[var(--radius-pill)] overflow-hidden">
                   <motion.div
                     className="h-full rounded-[var(--radius-pill)]"
                     style={{ backgroundColor: BRAND_GREEN }}
                     initial={{ width: 0 }}
-                    animate={{ width: `${uploadProgress}%` }}
-                    transition={{ duration: 0.3 }}
+                    animate={uploadProgress ? { width: `${uploadProgress}%`, x: 0 } : { width: "25%", x: ["-100%", "400%"] }}
+                    transition={uploadProgress ? { duration: 0.3 } : { duration: 1.5, repeat: Infinity }}
                   />
                 </div>
               </div>
@@ -3839,6 +3855,9 @@ function ChatInterfaceInner({ initialModel }: ChatInterfaceInnerProps) {
                 onChange={setInput}
                 onSubmit={onSubmit}
                 uploadedFiles={uploadedFiles}
+                onTranscriptChange={(index, text) => setUploadedFiles((files) => files.map((file, i) =>
+                  i === index && file.teachingAudioTranscript ? { ...file, teachingAudioTranscript: text } : file
+                ))}
                 onRemoveFile={(i) => setUploadedFiles((p) => p.filter((_, idx) => idx !== i))}
                 isLoading={isLoading || (isUploading && selectedModel === "teaching-pro")}
                 disabled={isLoading || isAuthPending || !isAuthenticated}

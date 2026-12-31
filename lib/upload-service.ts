@@ -10,7 +10,7 @@
  * const result = await universalUpload(file, userId, model)
  */
 
-import { isTeachingAudioUpload, TEACHING_AUDIO_MAX_BYTES } from "@/lib/teaching-audio-upload"
+import { isTeachingAudioUpload } from "@/lib/teaching-audio-upload"
 
 // ============================================
 // 配置常量
@@ -114,8 +114,9 @@ export function validateFile(file: File): { valid: boolean; error?: string } {
  */
 export function validateFileForUpload(file: File, model?: string): { valid: boolean; error?: string } {
   if (model === "teaching-pro" && isTeachingAudioUpload(file)) {
-    if (file.size > TEACHING_AUDIO_MAX_BYTES) {
-      const maxMB = Math.floor(TEACHING_AUDIO_MAX_BYTES / (1024 * 1024))
+    if (!file.size) return { valid: false, error: "录音文件为空，请重新选择。" }
+    if (file.size > MAX_FILE_SIZE) {
+      const maxMB = Math.floor(MAX_FILE_SIZE / (1024 * 1024))
       return { valid: false, error: `课堂音频不能超过 ${maxMB} MB，请分段后上传。` }
     }
     return { valid: true }
