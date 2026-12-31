@@ -7,6 +7,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { usePathname } from "next/navigation"
 import { motion, AnimatePresence } from "framer-motion"
 import { X, Smartphone, Share, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -46,6 +47,7 @@ function getDeviceInfo() {
 // ============================================
 
 export function InstallPrompt() {
+  const pathname = usePathname()
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null)
   const [showPrompt, setShowPrompt] = useState(false)
   const [showIOSGuide, setShowIOSGuide] = useState(false)
@@ -128,7 +130,9 @@ export function InstallPrompt() {
     localStorage.setItem("pwa-dismissed", (Date.now() - 23 * 60 * 60 * 1000).toString())
   }
 
-  if (dismissed) return null
+  // The floating guide covers the chat composer’s attachment menu on small screens.
+  // Keep the install event for later, without interrupting the conversation.
+  if (dismissed || pathname === "/chat" || pathname.startsWith("/chat/")) return null
 
   return (
     <>
